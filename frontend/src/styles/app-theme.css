@@ -193,3 +193,23 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
 @media (hover: hover) and (pointer: fine) { .vtabs button:hover { background: var(--color-nav-hover); } }
 .vtabs button[aria-selected="true"] { background: var(--color-chip-on); color: var(--color-chip-on-ink); font-weight: 600; }
 @media (max-width: 1100px) { .vtabs { display: flex; overflow-x: auto; gap: 6px; padding-bottom: 6px; } .vtabs button { width: auto; white-space: nowrap; } }
+
+/* Shared interaction feel for every signed-in page: anything pressable answers a
+   press (scale .97, 150ms, strong ease-out); only transform and colour change.
+   Page-level hover styles are gated by tailwind's hoverOnlyWhenSupported. */
+html[data-app] main :is(a[href], button, [role="tab"], summary):not(:disabled):not([aria-disabled="true"]) {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+html[data-app] main :is(a[href], button, [role="tab"], summary):not(:disabled):not([aria-disabled="true"]):active {
+  transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-app] main :is(a[href], button, [role="tab"], summary) {
+    transition-duration: 0.01ms;
+  }
+  html[data-app] main :is(a[href], button, [role="tab"], summary):active {
+    transform: none;
+  }
+}

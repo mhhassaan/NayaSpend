@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 import { Button, Card, Pill, SidePanelLayout, showError, showSuccess } from "../components";
-import { CheckIcon, SpinnerIcon, StatementUploadIcon } from "../components/icons";
+import { CheckIcon, PlusIcon, SpinnerIcon, StatementUploadIcon } from "../components/icons";
+import { NavLink } from "react-router-dom";
+import { artSrc } from "../components/dashboard/model";
 
 import { MutationFeedback } from "../components/MutationFeedback";
 import { useReducedMotion } from "motion/react";
@@ -91,7 +93,7 @@ export function StatementUpload() {
             <div
               role="region"
               aria-label="Statement file drop zone"
-              className={`flex flex-col items-center gap-4 rounded-xl border-2 border-dashed p-8 text-center ${isDragging ? "border-accent" : "border-mid-grey"}`}
+              className={`flex flex-col items-center gap-4 rounded-xl border-2 border-dashed p-8 text-center transition-colors duration-150 ${isDragging ? "border-accent bg-light-purple" : "border-mid-grey"}`}
               onDragOver={(e) => {
                 e.preventDefault();
                 setIsDragging(true);
@@ -179,13 +181,18 @@ export function StatementUpload() {
         </Card>
       }
       panel={
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col items-start gap-3">
+          <img src={artSrc("budget-buffer")} alt="" draggable={false} className="h-24 w-auto" />
           <h2 className="font-body text-[15px] font-semibold">What happens next</h2>
           <ul className="flex flex-col gap-2 font-body text-[13px] text-text-secondary">
-            <li>We read the Date, Description, and Amount columns from your bank's CSV export.</li>
+            <li>We read the Date, Description, and Amount columns from your bank&apos;s CSV export.</li>
             <li>Possible duplicates are flagged for review, never silently double-counted.</li>
-            <li>Everything stays in your own account — nothing is shared with anyone else.</li>
+            <li>Everything stays in your own account, and nothing is shared with anyone else.</li>
           </ul>
+          <NavLink to="/log-transaction" className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border px-4 font-body text-[14px] font-semibold text-text-primary">
+            <PlusIcon aria-hidden="true" width={16} height={16} />
+            Log a single transaction instead
+          </NavLink>
         </div>
       }
     />

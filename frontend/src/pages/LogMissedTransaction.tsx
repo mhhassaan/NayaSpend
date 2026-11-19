@@ -1,12 +1,14 @@
 import { ApiError, errorText } from "../api/errors";
 import { parseRupeesToCents } from "../utils/money";
 import { useState } from "react";
+import { NavLink } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 import { Button, Card, Pill, SidePanelLayout, showError, showSuccess } from "../components";
 
 import { MutationFeedback } from "../components/MutationFeedback";
-import { SpinnerIcon } from "../components/icons";
+import { SpinnerIcon, StatementUploadIcon } from "../components/icons";
+import { artSrc } from "../components/dashboard/model";
 import { useReducedMotion } from "motion/react";
 
 export function LogMissedTransaction() {
@@ -47,8 +49,8 @@ export function LogMissedTransaction() {
       main={
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
-            <h1 className="font-body text-[20px] font-semibold">Log a missed transaction</h1>
-            <p className="font-body text-[15px] text-text-secondary">Add a transaction that wasn't captured automatically.</p>
+            <h1 className="font-body text-[20px] font-semibold">Log a transaction</h1>
+            <p className="font-body text-[15px] text-text-secondary">For cash spending, a missed email, or anything you want to remember.</p>
           </div>
           <Card>
             <form
@@ -65,7 +67,7 @@ export function LogMissedTransaction() {
                 <span className="font-body text-[13px] font-semibold text-text-secondary">Vendor</span>
                 <input
                   aria-label="Vendor" placeholder="e.g. Corner Store"
-                  className="rounded-sm border border-mid-grey px-3 py-2"
+                  className="min-h-[48px] rounded-md border border-mid-grey bg-bg-surface px-3 text-[16px] text-text-primary"
                   value={vendor}
                   onChange={(e) => setVendor(e.target.value)}
                   required
@@ -85,7 +87,7 @@ export function LogMissedTransaction() {
                   aria-label="Amount" placeholder="e.g. 1250.00"
                   type="text"
                   inputMode="decimal"
-                  className="rounded-sm border border-mid-grey px-3 py-2"
+                  className="min-h-[48px] rounded-md border border-mid-grey bg-bg-surface px-3 text-[16px] text-text-primary"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value.replace(/-/g, ""))}
                   required
@@ -96,7 +98,7 @@ export function LogMissedTransaction() {
                 <input
                   aria-label="Date"
                   type="date"
-                  className="rounded-sm border border-mid-grey px-3 py-2"
+                  className="min-h-[48px] rounded-md border border-mid-grey bg-bg-surface px-3 text-[16px] text-text-primary"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
                   required
@@ -127,9 +129,14 @@ export function LogMissedTransaction() {
         </div>
       }
       panel={
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col items-start gap-3">
+          <img src={artSrc("nayapay-receipt")} alt="" draggable={false} className="h-24 w-auto" />
           <h2 className="font-body text-[15px] font-semibold">When to use this</h2>
-          <p className="font-body text-[13px] text-text-secondary">Most of your NayaPay transactions are captured automatically from Gmail or a statement import. Use this form for the ones that slip through — cash spending, a missed email, anything the automatic capture didn't catch.</p>
+          <p className="font-body text-[13px] text-text-secondary">Most of your NayaPay transactions are captured automatically from Gmail or a statement import. Use this form for the ones that slip through: cash spending, a missed email, anything the automatic capture didn&apos;t catch.</p>
+          <NavLink to="/statement-upload" className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border px-4 font-body text-[14px] font-semibold text-text-primary">
+            <StatementUploadIcon aria-hidden="true" width={18} height={18} />
+            Upload a statement instead
+          </NavLink>
         </div>
       }
     />

@@ -243,3 +243,16 @@ describe("DedupReview", () => {
     await vi.waitFor(() => expect(showError).toHaveBeenCalledOnce());
   });
 });
+
+test("pairs stack as a list: only the first is open, the others open on request", async () => {
+  mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse(
+    Array.from({ length: 4 }, (_, i) => buildTransaction({ id: i + 1, dedupGroupId: `g${Math.floor(i / 2)}`, dedupResolution: "pending", vendorRaw: i < 2 ? "Daraz" : "Careem" }))
+  ) }]);
+  renderWithProviders(<DedupReview />);
+  expect(await screen.findAllByRole("button", { name: "Keep this one" })).toHaveLength(2);
+  const rows = screen.getAllByRole("button", { expanded: false });
+  await userEvent.click(rows[0]);
+  expect(screen.getAllByRole("button", { name: "Keep this one" })).toHaveLength(4);
+  await userEvent.click(screen.getAllByRole("button", { expanded: true })[0]);
+  expect(screen.getAllByRole("button", { name: "Keep this one" })).toHaveLength(2);
+});

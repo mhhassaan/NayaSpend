@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 import { Button, Card, EmptyState, Pill, showError, showSuccess } from "../components";
+import { MerchantMark } from "../components/MerchantMark";
+import { PlusIcon } from "../components/icons";
+import { artSrc } from "../components/dashboard/model";
 import type { Transaction } from "../types/transaction";
 import { formatCents } from "../utils/money";
 import { maskAccountNumbers } from "../utils/mask";
@@ -33,6 +36,8 @@ export function DedupReview() {
   const queryClient = useQueryClient();
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // null = nothing chosen yet, so only the first pair is open.
+  const [opened, setOpened] = useState<Set<string> | null>(null);
 
   const query = useQuery({
     queryKey: ["transactions"],
@@ -147,7 +152,10 @@ export function DedupReview() {
           <h1 className="font-display text-[20px] font-semibold">Duplicate candidates</h1>
           <p className="mt-2 text-sm text-text-secondary">Compare the details, then choose what to keep.</p>
         </div>
-        <Pill>{pairs.length} {pairs.length === 1 ? "pair" : "pairs"} waiting</Pill>
+        <div className="flex items-center gap-4">
+          <img src={artSrc("nayapay-receipt")} alt="" draggable={false} className="hidden h-16 w-auto sm:block" />
+          <Pill>{pairs.length} {pairs.length === 1 ? "pair" : "pairs"} waiting</Pill>
+        </div>
       </div>
       <Card className="flex flex-col gap-4 border border-border !bg-silver-frost sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -159,57 +167,89 @@ export function DedupReview() {
         </Button>
       </Card>
 
-      {pairs.map(([a, b]) => (
-        <Card key={a.dedupGroupId} className="overflow-hidden border border-border !p-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-silver-frost p-4">
-          <label className="flex items-center gap-2 text-[13px] text-text-secondary">
-            <input
-              type="checkbox"
-              aria-label="select this pair"
-              checked={selected.has(a.dedupGroupId!)}
-              onChange={() => toggleSelected(a.dedupGroupId!)}
-            />
-            Select this pair
-          </label>
-          <p className="text-xs text-text-secondary">Possible duplicate / 2 entries</p>
-          </div>
-          <div className="p-4">
-            <div className="mb-4 flex flex-wrap gap-2" aria-label="Transaction comparison">
-              {([ ["amount", "amount"], ["date", "date"], ["source", "source"], ["vendorRaw", "vendor string"] ] as const).map(([field, label]) => (
-                <Pill key={field} tone={a[field] === b[field] ? "neutral" : "warning"}>
-                  {a[field] === b[field] ? "Same" : "Different"} {label}
-                </Pill>
-              ))}
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {[a, b].map((t, i) => (
-                <Card key={t.id} className="min-w-0 border border-border">
-                  <p className="text-xs font-semibold text-text-secondary">ENTRY {i === 0 ? "A" : "B"}</p>
-                  <h2 className="mt-2 break-words font-body font-semibold">{displayVendor(t)}</h2>
-                  <p className="mt-4 text-3xl font-bold tabular-nums">{formatCents(t.amount)}</p>
-                  <dl className="my-4 flex flex-col gap-2 text-sm">
-                    <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Date</dt><dd>{t.date}</dd></div>
-                    <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Source</dt><dd className="break-words">{t.source}</dd></div>
-                  </dl>
-                  <Button type="button" className="w-full active:transform-none" aria-describedby={`keep-${t.id}`}
-                    onClick={() => resolveMutation.mutate({ id: t.id, action: "kept" })}>
-                    Keep this one
-                  </Button>
-                  <p id={`keep-${t.id}`} className="mt-2 text-center text-xs text-text-secondary">Keeps entry {i === 0 ? "A" : "B"} and discards entry {i === 0 ? "B" : "A"}.</p>
-                </Card>
-              ))}
-            </div>
-          </div>
-          <div className="flex flex-col gap-4 bg-light-purple p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div><p className="font-semibold">Two separate purchases</p>
-            <p id={`distinct-${a.id}`} className="text-sm text-text-secondary">Keeps both entries and clears this duplicate flag.</p></div>
-            <Button type="button" variant="secondary" className="active:transform-none" aria-describedby={`distinct-${a.id}`}
-              onClick={() => resolveMutation.mutate({ id: a.id, action: "confirmed_distinct" })}>
-              Confirm distinct
-            </Button>
-          </div>
-        </Card>
-      ))}
+      <div className="flex flex-col gap-3">
+        {pairs.map(([a, b], index) => {
+          const gid = a.dedupGroupId!;
+          const open = opened ? opened.has(gid) : index === 0;
+          const strong = a.amount === b.amount && displayVendor(a).trim().toLowerCase() === displayVendor(b).trim().toLowerCase();
+          const toggle = () => {
+            const next = new Set(opened ?? (pairs[0] ? [pairs[0][0].dedupGroupId!] : []));
+            if (next.has(gid)) next.delete(gid);
+            else next.add(gid);
+            setOpened(next);
+          };
+          return (
+            <Card key={gid} className="overflow-hidden border border-border !p-0">
+              <div className="flex items-center gap-3 p-4">
+                <input
+                  type="checkbox"
+                  aria-label="select this pair"
+                  className="h-5 w-5 shrink-0 accent-[var(--color-accent)]"
+                  checked={selected.has(gid)}
+                  onChange={() => toggleSelected(gid)}
+                />
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={`pair-${gid}`}
+                  onClick={toggle}
+                  className="flex min-h-[48px] min-w-0 flex-1 items-center gap-3 rounded-md text-left transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] motion-reduce:transition-none"
+                >
+                  <MerchantMark name={displayVendor(a)} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="break-words font-body text-[15px] font-semibold text-text-primary">{open ? (strong ? "Strong match" : "Needs a closer look") : displayVendor(a)}</span>
+                    <span className="font-body text-[13px] text-text-secondary">{open ? "Compare the two entries below" : `${strong ? "Strong match" : "Needs a closer look"} \u00b7 2 entries`}</span>
+                  </span>
+                  <span className="font-display text-[15px] font-medium tabular-nums text-text-primary">{formatCents(a.amount)}</span>
+                  <PlusIcon
+                    aria-hidden="true"
+                    className={`h-4 w-4 shrink-0 text-text-secondary transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${open ? "rotate-45" : ""}`}
+                  />
+                </button>
+              </div>
+              {open && (
+                <div id={`pair-${gid}`} className="border-t border-border">
+                  <div className="p-4">
+                    <div className="mb-4 flex flex-wrap gap-2" aria-label="Transaction comparison">
+                      {([ ["amount", "amount"], ["date", "date"], ["source", "source"], ["vendorRaw", "vendor string"] ] as const).map(([field, label]) => (
+                        <Pill key={field} tone={a[field] === b[field] ? "neutral" : "warning"}>
+                          {a[field] === b[field] ? "Same" : "Different"} {label}
+                        </Pill>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {[a, b].map((t, i) => (
+                        <Card key={t.id} className="min-w-0 border border-border">
+                          <p className="text-xs font-semibold text-text-secondary">ENTRY {i === 0 ? "A" : "B"}</p>
+                          <h2 className="mt-2 break-words font-body font-semibold">{displayVendor(t)}</h2>
+                          <p className="mt-4 text-3xl font-bold tabular-nums">{formatCents(t.amount)}</p>
+                          <dl className="my-4 flex flex-col gap-2 text-sm">
+                            <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Date</dt><dd>{t.date}</dd></div>
+                            <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Source</dt><dd className="break-words">{t.source}</dd></div>
+                          </dl>
+                          <Button type="button" className="w-full" aria-describedby={`keep-${t.id}`}
+                            onClick={() => resolveMutation.mutate({ id: t.id, action: "kept" })}>
+                            Keep this one
+                          </Button>
+                          <p id={`keep-${t.id}`} className="mt-2 text-center text-xs text-text-secondary">Keeps entry {i === 0 ? "A" : "B"} and discards entry {i === 0 ? "B" : "A"}.</p>
+                        </Card>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-4 bg-light-purple p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div><p className="font-semibold">Two separate purchases</p>
+                    <p id={`distinct-${a.id}`} className="text-sm text-text-secondary">Keeps both entries and clears this duplicate flag.</p></div>
+                    <Button type="button" variant="secondary" aria-describedby={`distinct-${a.id}`}
+                      onClick={() => resolveMutation.mutate({ id: a.id, action: "confirmed_distinct" })}>
+                      Confirm distinct
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Card>
+          );
+        })}
+      </div>
     </div>
   );
 }

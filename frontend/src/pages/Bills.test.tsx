@@ -120,3 +120,44 @@ describe("Bills", () => {
     expect(spy.mock.calls.some(([url, init]) => String(url).includes("/api/bills/1") && init?.method === "PATCH")).toBe(true);
   });
 });
+
+describe("Bills calendar", () => {
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const monthName = new Date(`${thisMonth}-01T00:00:00Z`).toLocaleDateString("en", { month: "long", timeZone: "UTC" });
+
+  test("picking a day filters the list, and picking it again shows every bill", async () => {
+    mockFetch([{ test: urlContains("/api/bills", "GET"), respond: () => jsonResponse([
+      buildBill({ id: 1, vendor: "Netflix", nextDueDate: `${thisMonth}-15` }),
+      buildBill({ id: 2, vendor: "PTCL", nextDueDate: `${thisMonth}-21` }),
+    ]) }]);
+    renderWithProviders(<Bills />);
+    await screen.findByText("Netflix");
+    const day = screen.getByRole("button", { name: new RegExp(`^15 ${monthName}: Netflix`) });
+    await userEvent.click(day);
+    expect(day).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Netflix")).toBeInTheDocument();
+    expect(screen.queryByText("PTCL")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(`^3 ${monthName}`) }));
+    expect(screen.getByText("Nothing due on this day.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all bills" }));
+    expect(screen.getByText("PTCL")).toBeInTheDocument();
+  });
+
+  test("a monthly bill is expected again next month, marked as expected rather than saved", async () => {
+    mockFetch([{ test: urlContains("/api/bills", "GET"), respond: () => jsonResponse([buildBill({ nextDueDate: `${thisMonth}-15`, expectedInterval: "monthly" })]) }]);
+    renderWithProviders(<Bills />);
+    await screen.findByText("Netflix");
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("button", { name: /^15 .*: Netflix \(expected\)/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByRole("button", { name: new RegExp(`^15 ${monthName}: Netflix$`) })).toBeInTheDocument();
+  });
+
+  test("a bill with an interval we cannot read is placed only on its saved date", async () => {
+    mockFetch([{ test: urlContains("/api/bills", "GET"), respond: () => jsonResponse([buildBill({ nextDueDate: `${thisMonth}-15`, expectedInterval: "whenever" })]) }]);
+    renderWithProviders(<Bills />);
+    await screen.findByText("Netflix");
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.queryByRole("button", { name: /Netflix/ })).not.toBeInTheDocument();
+  });
+});

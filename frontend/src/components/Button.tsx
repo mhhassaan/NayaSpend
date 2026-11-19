@@ -20,7 +20,7 @@ export function Button({ variant = "primary", className = "", children, ...rest 
   return (
     <button
       {...rest}
-      className={`${VARIANT_CLASSES[variant]} px-6 py-3 font-body font-semibold text-[15px] transition-transform active:scale-[0.96] ${className}`}
+      className={`${VARIANT_CLASSES[variant]} px-6 py-3 font-body font-semibold text-[15px] transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] disabled:active:scale-100 motion-reduce:transition-none ${className}`}
     >
       {children}
     </button>

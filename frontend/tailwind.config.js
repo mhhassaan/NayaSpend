@@ -44,5 +44,8 @@ export default {
       },
     },
   },
+  // hover: styles only apply where the device can really hover, so a tap on a
+  // phone never leaves a row stuck in its hover state.
+  future: { hoverOnlyWhenSupported: true },
   plugins: [],
 };

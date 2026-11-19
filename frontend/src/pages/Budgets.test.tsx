@@ -106,6 +106,7 @@ describe("Budgets", () => {
       { test: urlContains("/api/budgets/1", "DELETE"), respond: () => new Response(null, { status: 204 }) },
     ]);
     renderWithProviders(<Budgets />);
+    await userEvent.click(await screen.findByRole("button", { name: /Coffee/ }));
     await userEvent.click(await screen.findByRole("button", { name: /delete/i }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /confirm/i }));

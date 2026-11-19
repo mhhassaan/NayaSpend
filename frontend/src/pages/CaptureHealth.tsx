@@ -10,6 +10,7 @@ import { apiClient } from "../api/client";
 import { Button, Card, EmptyState, Pill, StatDisplay, showError, showSuccess } from "../components";
 
 import { CheckIcon, SpinnerIcon, WarningIcon } from "../components/icons";
+import { artSrc } from "../components/dashboard/model";
 import { useReducedMotion } from "motion/react";
 
 type CaptureHealthData = {
@@ -46,7 +47,16 @@ const FAILURE_MESSAGES: Record<GmailErrorType, { headline: string; message: stri
 
 function StatusSection({ health, justConnected }: { health: CaptureHealthData; justConnected: boolean }) {
   if (health.runStatus === "success") {
-    return <Pill tone="success">Connected</Pill>;
+    return (
+      <div className="grid items-center gap-4 sm:grid-cols-[minmax(0,1fr)_150px]">
+        <div className="flex flex-col items-start gap-3">
+          <Pill tone="success">Connected</Pill>
+          <h2 className="font-display text-[clamp(22px,2.2vw,32px)] font-semibold leading-tight text-text-primary">Everything is flowing.</h2>
+          <p className="font-body text-[15px] text-text-secondary">Your NayaPay emails are captured as they arrive. Nothing needs your attention.</p>
+        </div>
+        <img src={artSrc("kept-savings")} alt="" draggable={false} className="hidden h-auto w-full max-w-[150px] justify-self-center sm:block" />
+      </div>
+    );
   }
 
   // The OAuth callback (authGmail.ts) redirects here with ?connected=1 the
@@ -73,13 +83,67 @@ function StatusSection({ health, justConnected }: { health: CaptureHealthData; j
 
   const failure = health.runStatus === "job_did_not_run" ? { headline: "Capture is overdue", message: "The scheduled capture has not run. The app owner needs to check the scheduled Worker; you can run a backfill now." } : FAILURE_MESSAGES[health.errorType ?? "unknown"] ?? FAILURE_MESSAGES.unknown;
   const reconnect = ["auth_failure", "token_revoked", "insufficient_permissions"].includes(health.errorType ?? "");
-  return <div role="alert" className="flex flex-col items-start gap-4 rounded-lg border border-border p-5">
-    <Pill tone="warning">{reconnect ? "Needs reconnect" : "Capture needs attention"}</Pill>
-    <h2 className="font-display text-lg font-semibold">{failure.headline}</h2>
-    <p className="font-body text-sm">{failure.message}</p>
-    {reconnect && <a className="underline" href={`${API_BASE}/auth/gmail/reconnect`}>Reconnect</a>}
-    {reconnect && <p className="text-sm text-text-secondary">Transactions already added remain in your account.</p>}
+  return <div role="alert" className="grid items-center gap-4 rounded-lg border border-border p-5 sm:grid-cols-[minmax(0,1fr)_130px]">
+    <div className="flex flex-col items-start gap-3">
+      <Pill tone="warning">{reconnect ? "Needs reconnect" : "Capture needs attention"}</Pill>
+      <h2 className="font-display text-lg font-semibold">{failure.headline}</h2>
+      <p className="font-body text-sm">{failure.message}</p>
+      {reconnect && <a className="inline-flex min-h-[44px] items-center rounded-md bg-accent px-4 font-body text-[14px] font-semibold text-[var(--color-on-accent,#1e141e)]" href={`${API_BASE}/auth/gmail/reconnect`}>Reconnect</a>}
+      {reconnect && <p className="text-sm text-text-secondary">Transactions already added remain in your account.</p>}
+    </div>
+    <img src={artSrc("statement-upload")} alt="" draggable={false} className="hidden h-auto w-full max-w-[130px] justify-self-center sm:block" />
   </div>;
+}
+
+function ago(iso: string | null): string {
+  if (!iso) return "Not yet";
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "Not yet";
+  const mins = Math.round((Date.now() - then) / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"} ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  return `${Math.round(hours / 24)} days ago`;
+}
+
+function clock(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+// What we actually know: the last capture, the last check, and that checks run
+// on the hour. No invented event history.
+function ActivityTimeline({ health, backfill }: { health: CaptureHealthData; backfill: BackfillTotals | null }) {
+  const nextCheck = new Date();
+  nextCheck.setMinutes(0, 0, 0);
+  nextCheck.setHours(nextCheck.getHours() + 1);
+  const items = [
+    { label: "Last email captured", value: ago(health.lastSuccessfulRun), at: clock(health.lastSuccessfulRun), tone: "ok" as const },
+    { label: "Last check", value: ago(health.lastAttemptedRun), at: clock(health.lastAttemptedRun), tone: health.runStatus === "success" ? ("ok" as const) : ("warn" as const) },
+    { label: "Next check", value: "Within the hour", at: `Checks run on the hour, next around ${nextCheck.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, tone: "idle" as const },
+    ...(backfill ? [{ label: "Inbox scan", value: backfillSummary(backfill), at: "This visit", tone: "ok" as const }] : []),
+  ];
+  const dot = { ok: "bg-[#c4b8ff]", warn: "bg-[#ffc6d4]", idle: "border border-current bg-transparent" } as const;
+  return (
+    <section aria-label="Recent activity" className="flex flex-col gap-1">
+      <h2 className="font-display text-[16px] font-semibold text-text-primary">When things last ran</h2>
+      <ol className="mt-2 flex flex-col">
+        {items.map((item, i) => (
+          <li key={item.label} className="relative flex gap-4 pb-5 last:pb-0">
+            {i < items.length - 1 && <span aria-hidden="true" className="absolute left-[5px] top-4 h-full w-px bg-border" />}
+            <span aria-hidden="true" className={`relative mt-1.5 h-3 w-3 shrink-0 rounded-full text-text-secondary ${dot[item.tone]}`} />
+            <div className="min-w-0">
+              <p className="font-body text-[13px] text-text-secondary">{item.label}</p>
+              <p className="font-body text-[15px] font-semibold text-text-primary">{item.value}</p>
+              {item.at && <p className="font-body text-[12px] text-text-secondary">{item.at}</p>}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 export function CaptureHealth() {
@@ -203,6 +267,7 @@ export function CaptureHealth() {
           <StatusSection health={health} justConnected={connected} />
           {health.errorDetail && health.runStatus !== "success" && <details className="break-words text-xs text-text-secondary"><summary className="cursor-pointer">Technical details</summary><p className="mt-2">{health.errorDetail}</p></details>}
           {backfillMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(backfillMutation.error, "Run backfill again to resume from the last saved page.")}</p>}
+          {(health.lastAttemptedRun || health.lastSuccessfulRun) && <ActivityTimeline health={health} backfill={backfillResult} />}
           <p className="rounded-lg bg-light-purple p-4 font-body text-sm text-text-secondary">Gmail access is read-only, with your explicit consent, to find and parse transaction emails. NayaSpend cannot send, change or delete email.</p>
 
           {backfillResult && (
