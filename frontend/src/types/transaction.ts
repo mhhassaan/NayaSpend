@@ -1,4 +1,3 @@
-import type { GmailErrorType } from "../../../backend/src/adapters/gmailClient";
 import type { TransactionSuggestion } from "../../../shared/categories";
 // Mirrors backend/src/db/schema.ts's row shapes field-for-field (camelCase
 // property names, string | null for nullable columns). Hand-written, not
@@ -41,14 +40,3 @@ export type Bill = {
   lastReminderSentForDueDate: string | null;
 };
 
-export type CaptureRun = {
-  id: number;
-  lastAttemptedRun: string | null;
-  lastSuccessfulRun: string | null;
-  runStatus: "success" | "job_did_not_run" | "api_call_failed";
-  errorType: GmailErrorType | null;
-  errorDetail?: string | null;
-  backfillPageToken: string | null;
-  backfillCompletedAt: string | null;
-  pollingHistoryId: string | null;
-};
