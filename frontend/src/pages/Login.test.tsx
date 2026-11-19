@@ -1,7 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { ReactElement } from "react";
+import { render as baseRender, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { Login } from "./Login";
 import userEvent from "@testing-library/user-event";
+
+const render = (ui: ReactElement) => baseRender(<MemoryRouter>{ui}</MemoryRouter>);
 
 // jsdom has no 2D canvas; the liquid background simply stays blank under test.
 HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;

@@ -1,3 +1,4 @@
+import { ApiError, errorText } from "../api/errors";
 import { parseRupeesToCents } from "../utils/money";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -23,10 +24,7 @@ export function LogMissedTransaction() {
       const amountCents = direction === "Money out" ? -magnitude : magnitude;
       const args = { json: { vendorRaw: vendor, amountCents, date } };
       const res = await apiClient["missed-transactions"].$post(args);
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Failed to log transaction (${res.status})`);
-      }
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as { id: number; category: string };
     },
     onSuccess: (data) => {
@@ -39,8 +37,8 @@ export function LogMissedTransaction() {
       setDate("");
     },
     onError: (err: Error) => {
-      setErrorMessage(err.message);
-      showError("Couldn't log that transaction.");
+      setErrorMessage(errorText(err));
+      showError(errorText(err));
     },
   });
 

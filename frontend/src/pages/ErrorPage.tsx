@@ -1,3 +1,4 @@
+import { errorText } from "../api/errors";
 import { NotFoundIllustration } from "../components/illustrations";
 import { useNavigate, useRouteError } from "react-router-dom";
 import { EmptyState } from "../components";
@@ -9,12 +10,12 @@ export function ErrorPage() {
   const navigate = useNavigate();
 
   if (error) {
-    console.error("Route error:", error);
+    console.error({ scope: "frontend.route", code: "render_failed" });
   }
 
   return (
     <EmptyState icon={<NotFoundIllustration />}
-      message="Something went wrong."
+      message={errorText(error, "Go to Dashboard and try opening this page again.")}
       actionLabel="Go to Dashboard"
       onAction={() => navigate("/")}
     />

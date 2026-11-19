@@ -1,3 +1,4 @@
+import { ApiError, errorText } from "../api/errors";
 import { DedupEmptyIllustration } from "../components/illustrations";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,13 +31,14 @@ function groupPairs(transactions: Transaction[]): [Transaction, Transaction][] {
 
 export function DedupReview() {
   const queryClient = useQueryClient();
+  const [bulkError, setBulkError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const query = useQuery({
     queryKey: ["transactions"],
     queryFn: async () => {
       const res = await apiClient.transactions.$get({ query: {} });
-      if (!res.ok) throw new Error(`Failed to load transactions (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as Transaction[];
     },
   });
@@ -44,7 +46,7 @@ export function DedupReview() {
   async function resolveDedupPair(id: number, action: DedupAction) {
     const args = { param: { id: String(id) }, json: { action } };
     const res = await apiClient.transactions[":id"]["resolve-dedup"].$post(args);
-    if (!res.ok) throw new Error(`Failed to resolve dedup pair (${res.status})`);
+    if (!res.ok) throw await ApiError.fromResponse(res);
     return res.json();
   }
 
@@ -54,12 +56,12 @@ export function DedupReview() {
       showSuccess("Resolved");
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
     },
-    onError: () => showError("Couldn't resolve this pair."),
+    onError: (err) => showError(errorText(err)),
   });
 
   useEffect(() => {
-    if (query.isError) showError("Couldn't load duplicate candidates.");
-  }, [query.isError]);
+    if (query.isError) showError(errorText(query.error));
+  }, [query.isError, query.error]);
 
   if (query.isPending) {
     return (
@@ -74,10 +76,10 @@ export function DedupReview() {
   if (query.isError) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load duplicate candidates.</p>
+        <p className="font-body text-[18px] text-text-secondary">{errorText(query.error)}</p>
         <button
           type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
+          className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
           onClick={() => query.refetch()}
         >
           Retry
@@ -111,16 +113,19 @@ export function DedupReview() {
   // arbitrary row (whichever the API happened to list first). Marking a
   // batch as distinct is the one action safe to apply without that choice.
   async function resolveSelected() {
+    setBulkError(null);
     let succeeded = 0;
     let failed = 0;
+    let failure: unknown;
     for (const groupId of selected) {
       const pair = pairs.find(([a]) => a.dedupGroupId === groupId);
       if (!pair) continue;
       try {
         await resolveDedupPair(pair[0].id, "confirmed_distinct");
         succeeded++;
-      } catch {
+      } catch (err) {
         failed++;
+        failure = err;
       }
     }
     setSelected(new Set());
@@ -128,12 +133,15 @@ export function DedupReview() {
     if (failed === 0) {
       showSuccess(`Confirmed ${succeeded} pair${succeeded === 1 ? "" : "s"} as distinct`);
     } else {
-      showError(`Confirmed ${succeeded} pair${succeeded === 1 ? "" : "s"}, ${failed} failed`);
+      setBulkError(errorText(failure, "Select the unresolved pairs and try again."));
+      showError(`Confirmed ${succeeded} pair${succeeded === 1 ? "" : "s"}, ${failed} failed. ${errorText(failure, "Select the unresolved pairs and try again.")}`);
     }
   }
 
   return (
     <div className="flex flex-col gap-4">
+      {bulkError && <p role="alert" className="text-sm text-danger">{bulkError}</p>}
+      {resolveMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(resolveMutation.error)}</p>}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-[20px] font-semibold">Duplicate candidates</h1>

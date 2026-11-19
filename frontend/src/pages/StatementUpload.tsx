@@ -1,3 +1,4 @@
+import { ApiError, errorText } from "../api/errors";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
@@ -24,7 +25,7 @@ export function StatementUpload() {
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [clientError, setClientError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ imported: number } | null>(null);
+  const [result, setResult] = useState<{ imported: number; message?: string; outcome?: string } | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const mutation = useMutation({
@@ -36,20 +37,17 @@ export function StatementUpload() {
       // enumerable own properties: Object.entries(aFormData) is [].
       const args = { form: { file: file! } };
       const res = await apiClient.statements.$post(args);
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Failed to upload statement (${res.status})`);
-      }
-      return (await res.json()) as { imported: number };
+      if (!res.ok) throw await ApiError.fromResponse(res);
+      return (await res.json()) as { imported: number; message?: string; outcome?: string };
     },
     onSuccess: (data) => {
       setResult(data);
       setServerError(null);
-      showSuccess(`Imported ${data.imported} row${data.imported === 1 ? "" : "s"}`);
+      showSuccess(data.message ?? `Imported ${data.imported} row${data.imported === 1 ? "" : "s"}`);
     },
     onError: (err: Error) => {
-      setServerError(err.message);
-      showError("Couldn't upload that statement.");
+      setServerError(errorText(err));
+      showError(errorText(err));
     },
   });
 
@@ -71,6 +69,10 @@ export function StatementUpload() {
     }
     if (!looksLikeCsv(file)) {
       setClientError("File must be a CSV (.csv extension or a CSV content type).");
+      return;
+    }
+    if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+      setClientError(file.size === 0 ? "This file is empty. Export a CSV from NayaPay and try again." : "The statement is too large. The limit is 5 MiB; export a shorter date range.");
       return;
     }
     setClientError(null);
@@ -145,7 +147,8 @@ export function StatementUpload() {
             )}
             {result && (
               <MutationFeedback tone="success">
-                <Pill tone="success">Imported {result.imported} row{result.imported === 1 ? "" : "s"}</Pill>
+                <Pill tone="success">{result.outcome === "statement_all_duplicates" ? "No new transactions" : result.outcome === "statement_zero_parsed" || result.outcome === "statement_unrecognised" ? "Rows need review" : `Imported ${result.imported} row${result.imported === 1 ? "" : "s"}`}</Pill>
+                {result.message && <p role="status">{result.message}</p>}
               </MutationFeedback>
             )}
 

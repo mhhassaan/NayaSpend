@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { StatementUpload } from "./StatementUpload";
@@ -60,7 +60,7 @@ describe("StatementUpload", () => {
     const file = new File(["Date,Description,Amount\nbad,row,1"], "statement.csv", { type: "text/csv" });
     await userEvent.upload(screen.getByLabelText(/choose file/i), file);
     await userEvent.click(screen.getByRole("button", { name: /upload/i }));
-    expect(await screen.findByText(longMessage)).toBeInTheDocument();
+    expect(await screen.findByText(text => text.startsWith(longMessage))).toBeInTheDocument();
   });
 
   test("a backend rejection (422) surfaces the exact reason", async () => {
@@ -102,4 +102,12 @@ test("shows disabled importing feedback and advances illustrative steps while aw
   expect(await screen.findByText("Imported 5 rows")).toHaveClass("text-success");
   expect(screen.getByRole("button", { name: "Upload" })).toBeEnabled();
   expect(screen.queryByRole("list", { name: "Import activity" })).not.toBeInTheDocument();
+});
+
+test("a structured server validation failure stays beside the upload controls", async () => {
+  mockFetch([{ test: urlContains("/api/statements", "POST"), respond: () => jsonResponse({ error: { code: "statement_too_large", message: "The statement is too large. The limit is 5 MiB.", hint: "Export a shorter date range." } }, 400) }]);
+  renderWithProviders(<StatementUpload />);
+  await userEvent.upload(screen.getByLabelText(/choose file/i), new File(["Date,Description,Amount"], "statement.csv"));
+  await userEvent.click(screen.getByRole("button", { name: "Upload" }));
+  const message = await screen.findByText(/The limit is 5 MiB.*Export a shorter date range/); await waitFor(() => expect(message).toBeVisible());
 });

@@ -9,7 +9,9 @@ import { LogMissedTransaction } from "./pages/LogMissedTransaction";
 import { StatementUpload } from "./pages/StatementUpload";
 import { Budgets } from "./pages/Budgets";
 import { Bills } from "./pages/Bills";
+import { Subscriptions } from "./pages/Subscriptions";
 import { CaptureHealth } from "./pages/CaptureHealth";
+import { Account } from "./pages/Account";
 import { Landing } from "./pages/Landing";
 import { Terms } from "./pages/Terms";
 import { Privacy } from "./pages/Privacy";
@@ -48,7 +50,9 @@ export const routes: RouteObject[] = [
       { path: "statement-upload", element: <StatementUpload /> },
       { path: "budgets", element: <Budgets /> },
       { path: "bills", element: <Bills /> },
+      { path: "subscriptions", element: <Subscriptions /> },
       { path: "capture-health", element: <CaptureHealth /> },
+      { path: "account", element: <Account /> },
       { path: "*", element: <NotFound /> },
     ],
   },

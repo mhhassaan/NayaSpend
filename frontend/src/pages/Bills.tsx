@@ -1,3 +1,4 @@
+import { ApiError, errorText } from "../api/errors";
 import { BillsEmptyIllustration } from "../components/illustrations";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -86,7 +87,7 @@ function CreateBillForm({ onDone }: { onDone: () => void }) {
         json: { vendor: form.vendor, expectedAmount: parseRupeesToCents(form.expectedAmount), expectedInterval: form.expectedInterval, nextDueDate: form.nextDueDate },
       };
       const res = await apiClient.bills.$post(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to create bill (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return res.json();
     },
     onSuccess: () => {
@@ -95,8 +96,8 @@ function CreateBillForm({ onDone }: { onDone: () => void }) {
       onDone();
     },
     onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't add that bill.");
+      setClientError(errorText(err));
+      showError(errorText(err));
     },
   });
 
@@ -138,7 +139,7 @@ function EditBillForm({ bill, onDone }: { bill: Bill; onDone: () => void }) {
         json: { vendor: form.vendor, expectedAmount: parseRupeesToCents(form.expectedAmount), expectedInterval: form.expectedInterval, nextDueDate: form.nextDueDate },
       };
       const res = await apiClient.bills[":id"].$patch(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to update bill (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return res.json();
     },
     onSuccess: () => {
@@ -147,8 +148,8 @@ function EditBillForm({ bill, onDone }: { bill: Bill; onDone: () => void }) {
       onDone();
     },
     onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't update that bill.");
+      setClientError(errorText(err));
+      showError(errorText(err));
     },
   });
 
@@ -182,14 +183,14 @@ function BillRow({ bill }: { bill: Bill }) {
     mutationFn: async () => {
       const args = { param: { id: String(bill.id) } };
       const res = await apiClient.bills[":id"].$delete(args);
-      if (!res.ok) throw new Error(`Failed to delete bill (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
     },
     onSuccess: () => {
       showSuccess("Bill deleted");
       queryClient.invalidateQueries({ queryKey: ["bills"] });
       setConfirmingDelete(false);
     },
-    onError: () => showError("Couldn't delete that bill."),
+    onError: (err) => showError(errorText(err)),
   });
 
   if (editing) {
@@ -224,6 +225,7 @@ function BillRow({ bill }: { bill: Bill }) {
       <Modal open={confirmingDelete} onClose={() => setConfirmingDelete(false)}>
         <div className="flex flex-col gap-4">
           <p className="font-body text-[15px]">Delete the {bill.vendor} bill?</p>
+          {deleteMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(deleteMutation.error)}</p>}
           <div className="flex gap-2">
             <button
               type="button"
@@ -253,14 +255,14 @@ export function Bills() {
     queryKey: ["bills"],
     queryFn: async () => {
       const res = await apiClient.bills.$get();
-      if (!res.ok) throw new Error(`Failed to load bills (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as Bill[];
     },
   });
 
   useEffect(() => {
-    if (billsQuery.isError) showError("Couldn't load your bills.");
-  }, [billsQuery.isError]);
+    if (billsQuery.isError) showError(errorText(billsQuery.error));
+  }, [billsQuery.isError, billsQuery.error]);
 
   if (billsQuery.isPending) {
     return (
@@ -275,10 +277,10 @@ export function Bills() {
   if (billsQuery.isError) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load your bills.</p>
+        <p className="font-body text-[18px] text-text-secondary">{errorText(billsQuery.error)}</p>
         <button
           type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
+          className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
           onClick={() => billsQuery.refetch()}
         >
           Retry

@@ -88,7 +88,7 @@ describe("CaptureHealth", () => {
   test("[Review Focus] landing with ?error=exchange_failed shows the specific named failure, not a generic message", async () => {
     mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) }]);
     renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?error=exchange_failed"] });
-    expect(await screen.findByText(/token exchange failed/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Google could not finish the sign-in/i)).toBeInTheDocument();
   });
 
   test("[break-ui] an unmapped errorType falls back to a generic message instead of rendering undefined", async () => {
@@ -189,7 +189,7 @@ describe("CaptureHealth", () => {
     expect(screen.getByTestId("error-icon")).toBeInTheDocument();
     expectTotals(5, 2, 3);
     expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/backfill"))).toHaveLength(2);
-    expect(showError).toHaveBeenCalledWith("Couldn't run the backfill.");
+    expect(showError).toHaveBeenCalledWith(expect.stringContaining("inbox scan could not move"));
     expect(showSuccess).not.toHaveBeenCalled();
   });
 
@@ -213,7 +213,31 @@ describe("CaptureHealth", () => {
     await vi.waitFor(() => expect(screen.getByRole("button", { name: /run backfill now/i })).toBeEnabled());
     expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/backfill"))).toHaveLength(2);
     expect(showError).toHaveBeenCalledOnce();
-    expect(showError).toHaveBeenCalledWith("Couldn't run the backfill.");
+    expect(showError).toHaveBeenCalledWith(expect.stringContaining("Something broke on our side"));
     expect(showSuccess).not.toHaveBeenCalled();
   });
+});
+
+test.each([
+  ["token_revoked", "Gmail needs reconnecting", "Reconnect Gmail", true],
+  ["client_misconfigured", "Our Google connection needs fixing", "Reconnecting will not fix", false],
+  ["google_unavailable", "Waiting for Google", "retry automatically", false],
+  ["network_timeout", "Waiting for Google", "retry automatically", false],
+  ["rate_limit", "Capture is waiting", "Retrying automatically", false],
+  ["history_expired", "Catching up on your inbox", "last backfill", false],
+  ["insufficient_permissions", "Gmail read permission is missing", "permission to read", true],
+  ["api_not_enabled", "Our Gmail API needs enabling", "app owner", false],
+  ["quota_exceeded", "Waiting for Gmail's quota to reset", "quota resets", false],
+  ["message_fetch_failed", "An email could not be read", "may have been deleted", false],
+  ["unknown", "Capture could not finish", "app owner", false],
+])("renders an actionable %s state", async (errorType, headline, message, reconnect) => {
+  mockFetch([{ test: urlContains("/api/capture/health"), respond: () => jsonResponse(healthResponse({ runStatus: "api_call_failed", errorType, errorDetail: "safe Google reason" })) }]);
+  renderWithProviders(<CaptureHealth />);
+  expect(await screen.findByRole("heading", { name: headline as string })).toBeVisible();
+  expect(screen.getByText(new RegExp(message as string, "i"))).toBeInTheDocument();
+  expect(!!screen.queryByRole("link", { name: "Reconnect" })).toBe(reconnect);
+  const summary = screen.getByText("Technical details");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  await userEvent.click(summary);
+  expect(screen.getByText("safe Google reason")).toBeVisible();
 });

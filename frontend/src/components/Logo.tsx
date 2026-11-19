@@ -11,7 +11,7 @@ export function Logo({
       className={variant === "mark" ? className : "h-[1.5em] w-[1.5em] shrink-0"}
       aria-hidden="true"
     >
-      <path fill="#381D2A" d="M29 8V20A13 13 0 1 0 44 35H56A25 25 0 1 1 29 8Z" />
+      <path fill="var(--color-blackberry)" d="M29 8V20A13 13 0 1 0 44 35H56A25 25 0 1 1 29 8Z" />
       <path fill="#FF5018" d="M35 7A25 25 0 0 1 57 29H35Z" />
       <path fill="#FF5018" d="M29 27H37V35H29Z" />
     </svg>

@@ -1,3 +1,4 @@
+import { ApiError, errorText } from "../api/errors";
 import { CategorySelect } from "../components/CategorySelect";
 import { BudgetsEmptyIllustration } from "../components/illustrations";
 import { useEffect, useState } from "react";
@@ -34,7 +35,7 @@ function CreateBudgetForm({ onDone, extraCategories }: { onDone: () => void; ext
       const limitAmount = parseRupeesToCents(limit);
       const args = { json: { category, limitAmount, periodType: "monthly" as const } };
       const res = await apiClient.budgets.$post(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to create budget (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return res.json();
     },
     onSuccess: () => {
@@ -43,8 +44,8 @@ function CreateBudgetForm({ onDone, extraCategories }: { onDone: () => void; ext
       onDone();
     },
     onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't create that budget.");
+      setClientError(errorText(err));
+      showError(errorText(err));
     },
   });
 
@@ -93,7 +94,7 @@ function LimitEditor({ budget, onDone }: { budget: Budget; onDone: () => void })
       const limitAmount = parseRupeesToCents(value);
       const args = { param: { id: String(budget.id) }, json: { limitAmount } };
       const res = await apiClient.budgets[":id"].$patch(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to update budget (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return res.json();
     },
     onSuccess: () => {
@@ -101,7 +102,7 @@ function LimitEditor({ budget, onDone }: { budget: Budget; onDone: () => void })
       queryClient.invalidateQueries({ queryKey: ["budgets"] });
       onDone();
     },
-    onError: () => showError("Couldn't update that budget."),
+    onError: (err) => showError(errorText(err)),
   });
 
   return (
@@ -116,9 +117,10 @@ function LimitEditor({ budget, onDone }: { budget: Budget; onDone: () => void })
         value={value}
         onChange={(e) => setValue(e.target.value)}
       />
+      {mutation.isError && <p role="alert" className="text-sm text-danger">{errorText(mutation.error)}</p>}
       <button
         type="button"
-        className="rounded-sm bg-blackberry px-3 py-1 text-[13px] font-semibold text-hyper-white"
+        className="rounded-sm bg-accent px-3 py-1 text-[13px] font-semibold text-[var(--color-on-accent,#1e141e)]"
         onClick={() => mutation.mutate()}
       >
         Save
@@ -139,14 +141,14 @@ function BudgetRow({ budget, trends }: { budget: Budget; trends: MonthlyTrends }
     mutationFn: async () => {
       const args = { param: { id: String(budget.id) } };
       const res = await apiClient.budgets[":id"].$delete(args);
-      if (!res.ok) throw new Error(`Failed to delete budget (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
     },
     onSuccess: () => {
       showSuccess("Budget deleted");
       queryClient.invalidateQueries({ queryKey: ["budgets"] });
       setConfirmingDelete(false);
     },
-    onError: () => showError("Couldn't delete that budget."),
+    onError: (err) => showError(errorText(err)),
   });
 
   return (
@@ -174,6 +176,7 @@ function BudgetRow({ budget, trends }: { budget: Budget; trends: MonthlyTrends }
       <Modal open={confirmingDelete} onClose={() => setConfirmingDelete(false)}>
         <div className="flex flex-col gap-4">
           <p className="font-body text-[15px]">Delete the {budget.category} budget?</p>
+          {deleteMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(deleteMutation.error)}</p>}
           <div className="flex gap-2">
             <button
               type="button"
@@ -204,7 +207,7 @@ export function Budgets() {
     queryKey: ["budgets"],
     queryFn: async () => {
       const res = await apiClient.budgets.$get();
-      if (!res.ok) throw new Error(`Failed to load budgets (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as Budget[];
     },
   });
@@ -213,18 +216,18 @@ export function Budgets() {
     queryKey: ["trends", month],
     queryFn: async () => {
       const res = await apiClient.trends.$get({ query: { month } });
-      if (!res.ok) throw new Error(`Failed to load trends (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as MonthlyTrends;
     },
   });
 
   useEffect(() => {
-    if (budgetsQuery.isError) showError("Couldn't load your budgets.");
-  }, [budgetsQuery.isError]);
+    if (budgetsQuery.isError) showError(errorText(budgetsQuery.error));
+  }, [budgetsQuery.isError, budgetsQuery.error]);
 
   useEffect(() => {
-    if (trendsQuery.isError) showError("Couldn't load this month's spending.");
-  }, [trendsQuery.isError]);
+    if (trendsQuery.isError) showError(errorText(trendsQuery.error));
+  }, [trendsQuery.isError, trendsQuery.error]);
 
   if (budgetsQuery.isPending || trendsQuery.isPending) {
     return (
@@ -239,10 +242,10 @@ export function Budgets() {
   if (budgetsQuery.isError || trendsQuery.isError) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load your budgets.</p>
+        <p className="font-body text-[18px] text-text-secondary">{errorText(budgetsQuery.error ?? trendsQuery.error)}</p>
         <button
           type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
+          className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
           onClick={() => {
             budgetsQuery.refetch();
             trendsQuery.refetch();

@@ -4,19 +4,19 @@ export default {
   theme: {
     extend: {
       colors: {
-        "dark-blackberry": "#1e141e",
-        blackberry: "#381d2a",
-        "hyper-white": "#fcf9fb",
-        "silver-frost": "#f0eaed",
-        "deep-grey": "#8c8085",
-        "mid-grey": "#d9d2d5",
-        "lightest-grey": "#ddcbd1",
-        "electric-orange": "#ff5018",
-        "hot-red": "#c71e06",
-        "deep-violet": "#9048c4",
-        "vivid-violet": "#c4b8ff",
-        "light-purple": "#ece8fd",
-        bubblegum: "#ffc6d4",
+        "dark-blackberry": "var(--color-dark-blackberry)",
+        blackberry: "var(--color-blackberry)",
+        "hyper-white": "var(--color-hyper-white)",
+        "silver-frost": "var(--color-silver-frost)",
+        "deep-grey": "var(--color-deep-grey)",
+        "mid-grey": "var(--color-mid-grey)",
+        "lightest-grey": "var(--color-lightest-grey)",
+        "electric-orange": "var(--color-electric-orange)",
+        "hot-red": "var(--color-hot-red)",
+        "deep-violet": "var(--color-deep-violet)",
+        "vivid-violet": "var(--color-vivid-violet)",
+        "light-purple": "var(--color-light-purple)",
+        bubblegum: "var(--color-bubblegum)",
         // Semantic aliases referencing the CSS custom properties in
         // styles/tokens.css -- components should prefer these over raw
         // palette names, so a future re-theme only touches tokens.css.

@@ -1,3 +1,4 @@
+import { ApiError, errorText } from "../api/errors";
 import { motion, useReducedMotion } from "motion/react";
 import type { TransactionSuggestion } from "../../../shared/categories";
 import { useEffect, useState } from "react";
@@ -38,8 +39,9 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       const endpoint = apiClient.transactions[":id"].suggestion;
       const args = { param: { id: String(transaction.id) } };
       const res = action === "dismiss" ? await endpoint.$delete(args) : await endpoint.$post(args);
-      if (!res.ok) throw new Error("Couldn't get a suggestion. Please try again.");
-      const data = await res.json() as { suggestion: TransactionSuggestion | null };
+      if (!res.ok) throw await ApiError.fromResponse(res);
+      const data = await res.json() as { suggestion: TransactionSuggestion | null; error?: { code: string; message: string; hint?: string } };
+      if (data.error) throw new ApiError(data.error.code, data.error.message, 200, data.error.hint);
       return { action, suggestion: data.suggestion };
     },
     onMutate: () => setSuggestionError(null),
@@ -49,9 +51,9 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       if (data.action === "dismiss") showSuccess("Suggestion dismissed");
       else if (!data.suggestion) setSuggestionError("No suggestion available right now. You can still edit this transaction yourself.");
     },
-    onError: () => {
-      setSuggestionError("Couldn't get a suggestion. Please try again.");
-      showError("Couldn't update the suggestion.");
+    onError: (err) => {
+      setSuggestionError(errorText(err));
+      showError(errorText(err));
     },
   });
   const transactions = queryClient.getQueryData<Transaction[]>(["transactions"]) ?? [];
@@ -73,7 +75,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       // keeping `param`'s own type checked.
       const args = { param: { id: String(transaction.id) }, json: { category } };
       const res = await apiClient.transactions[":id"].category.$patch(args);
-      if (!res.ok) throw new Error(`Failed to update category (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return res.json();
     },
     onSuccess: () => {
@@ -81,7 +83,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
       onClose();
     },
-    onError: () => showError("Couldn't update the category."),
+    onError: (err) => showError(errorText(err)),
   });
 
   // A quarantined row starts as a zero-amount placeholder (buildQuarantinedRow
@@ -94,10 +96,10 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       const amountCents = direction === "Money out" ? -magnitude : magnitude;
       const patchArgs = { param: { id: String(transaction.id) }, json: { vendorRaw, amount: amountCents, date, category } };
       const patchRes = await apiClient.transactions[":id"].$patch(patchArgs);
-      if (!patchRes.ok) throw new Error((await patchRes.text()) || `Failed to save changes (${patchRes.status})`);
+      if (!patchRes.ok) throw await ApiError.fromResponse(patchRes);
       const resolveArgs = { param: { id: String(transaction.id) }, json: { action: "commit" as const } };
       const res = await apiClient.transactions[":id"]["resolve-review"].$post(resolveArgs);
-      if (!res.ok) throw new Error(`Failed to resolve review (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as { resolved: string; matched: boolean };
     },
     onSuccess: (data) => {
@@ -106,8 +108,8 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       onClose();
     },
     onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't resolve this transaction.");
+      setClientError(errorText(err));
+      showError(errorText(err));
     },
   });
 
@@ -115,7 +117,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
     mutationFn: async () => {
       const args = { param: { id: String(transaction.id) }, json: { action: "reject" as const } };
       const res = await apiClient.transactions[":id"]["resolve-review"].$post(args);
-      if (!res.ok) throw new Error(`Failed to resolve review (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as { resolved: string; matched: boolean };
     },
     onSuccess: () => {
@@ -123,7 +125,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
       onClose();
     },
-    onError: () => showError("Couldn't resolve this transaction."),
+    onError: (err) => { setClientError(errorText(err)); showError(errorText(err)); },
   });
 
   function handleCommit() {
@@ -175,6 +177,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
           {suggestionMutation.isPending ? "Suggesting..." : "Suggest"}
         </Button>
       )}
+      {mutation.isError && <p role="alert" className="text-sm text-danger">{errorText(mutation.error)}</p>}
       {suggestionError && <p role="status" className="mb-3 font-body text-[13px] text-text-secondary">{suggestionError}</p>}
       {transaction.reviewStatus === "committed" ? (
         <div className="flex flex-col gap-3">

@@ -48,7 +48,7 @@ describe("DedupReview", () => {
     renderWithProviders(<DedupReview />);
     const buttons = await screen.findAllByRole("button", { name: "Keep this one" });
     await userEvent.click(side === "distinct" ? screen.getByRole("button", { name: "Confirm distinct" }) : buttons[side === "left" ? 0 : 1]);
-    await vi.waitFor(() => expect(status === 200 ? showSuccess : showError).toHaveBeenCalledWith(status === 200 ? "Resolved" : "Couldn't resolve this pair."));
+    await vi.waitFor(() => expect(status === 200 ? showSuccess : showError).toHaveBeenCalledWith(status === 200 ? "Resolved" : expect.stringContaining("Something broke on our side")));
     const calls = spy.mock.calls.filter(([url]) => String(url).includes("resolve-dedup"));
     expect(calls).toHaveLength(1);
     expect(String(calls[0][0])).toContain(`/api/transactions/${id}/resolve-dedup`);
@@ -69,7 +69,7 @@ describe("DedupReview", () => {
     renderWithProviders(<DedupReview />);
     for (const checkbox of await screen.findAllByRole("checkbox")) await userEvent.click(checkbox);
     await userEvent.click(screen.getByRole("button", { name: "Confirm selected as distinct" }));
-    await vi.waitFor(() => expect(showError).toHaveBeenCalledWith("Confirmed 1 pair, 1 failed"));
+    await vi.waitFor(() => expect(showError).toHaveBeenCalledWith(expect.stringMatching(/^Confirmed 1 pair, 1 failed/)));
     expect(screen.getByRole("button", { name: "Confirm selected as distinct" })).toBeDisabled();
     for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).not.toBeChecked();
     const calls = spy.mock.calls.filter(([url]) => String(url).includes("resolve-dedup"));

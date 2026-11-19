@@ -1,3 +1,6 @@
+import type { GmailErrorType } from "../../../backend/src/adapters/gmailClient";
+import { OAUTH_MESSAGES } from "../api/errors";
+import { ApiError, errorText } from "../api/errors";
 import { CaptureHealthEmptyIllustration } from "../components/illustrations";
 import { API_BASE } from "../api/base";
 import { useEffect, useState } from "react";
@@ -13,7 +16,8 @@ type CaptureHealthData = {
   runStatus: "success" | "job_did_not_run" | "api_call_failed";
   lastAttemptedRun: string | null;
   lastSuccessfulRun: string | null;
-  errorType: "auth_failure" | "rate_limit" | "network_timeout" | "history_expired" | "unknown" | null;
+  errorType: GmailErrorType | null;
+  errorDetail?: string | null;
 };
 
 type BackfillTotals = { processed: number; committed: number; quarantined: number; fetchFailed: number };
@@ -25,28 +29,19 @@ function backfillSummary(totals: BackfillTotals): string {
 // Mirrors the wording the backend's own Watchdog alert uses (watchdog.ts's
 // reasonFor) so the page and the alert that led someone here agree on what
 // went wrong.
-function namedFailureReason(errorType: CaptureHealthData["errorType"]): string {
-  switch (errorType) {
-    case "rate_limit":
-      return "Gmail is rate-limiting requests.";
-    case "network_timeout":
-      return "Gmail sync is failing due to a network timeout.";
-    case "history_expired":
-      return "Gmail's email history watermark expired — a full resync is needed.";
-    default:
-      return "Gmail sync is failing for an unknown reason.";
-  }
-}
-
-// Each of Task 4's six OAuth-callback reason codes (authGmail.ts), mapped
-// to a plain-language sentence for the one-time redirect banner.
-const ERROR_REASON_MESSAGES: Record<string, string> = {
-  invalid_state: "The connection attempt looked invalid — try reconnecting.",
-  missing_code: "Google didn't return an authorization code — try reconnecting.",
-  exchange_failed: "Token exchange failed — try reconnecting.",
-  missing_access_token: "Google didn't return an access token — try reconnecting.",
-  invalid_expiry: "Google returned an invalid token expiry — try reconnecting.",
-  missing_refresh_token: "Google didn't grant offline access — try reconnecting.",
+const FAILURE_MESSAGES: Record<GmailErrorType, { headline: string; message: string }> = {
+  token_revoked: { headline: "Gmail needs reconnecting", message: "Gmail access has expired or was revoked. Reconnect Gmail to resume capturing." },
+  auth_failure: { headline: "Let's reconnect Gmail.", message: "Your Gmail authorization is no longer valid, so email capture is paused. Reconnect Gmail to resume capturing." },
+  client_misconfigured: { headline: "Our Google connection needs fixing", message: "NayaSpend's connection to Google is misconfigured on our side. Reconnecting will not fix this \u2014 the app owner needs to update the Google credentials." },
+  google_unavailable: { headline: "Waiting for Google", message: "Google is not responding. We'll retry automatically; nothing for you to do." },
+  network_timeout: { headline: "Waiting for Google", message: "Google is not responding. We'll retry automatically; nothing for you to do." },
+  rate_limit: { headline: "Capture is waiting", message: "Gmail asked us to slow down. Retrying automatically." },
+  history_expired: { headline: "Catching up on your inbox", message: "We lost our place in your inbox and are catching up from the last backfill." },
+  insufficient_permissions: { headline: "Gmail read permission is missing", message: "Gmail read access was not granted. Reconnect Gmail and select the permission to read email." },
+  api_not_enabled: { headline: "Our Gmail API needs enabling", message: "The Gmail API is not enabled on our side. The app owner needs to enable it in the Google Cloud project." },
+  quota_exceeded: { headline: "Waiting for Gmail's quota to reset", message: "Google's daily Gmail quota has been reached. Capture will retry automatically after the quota resets; nothing for you to do." },
+  message_fetch_failed: { headline: "An email could not be read", message: "An email could not be fetched; it may have been deleted. Run a backfill to check again." },
+  unknown: { headline: "Capture could not finish", message: "Gmail sync is failing. Run a backfill to try again; contact the app owner if it continues." },
 };
 
 function StatusSection({ health, justConnected }: { health: CaptureHealthData; justConnected: boolean }) {
@@ -64,22 +59,7 @@ function StatusSection({ health, justConnected }: { health: CaptureHealthData; j
     return <Pill tone="success">Connected — first sync pending</Pill>;
   }
 
-  if (health.errorType === "auth_failure") {
-    return (
-      <div className="flex flex-col items-start gap-4 rounded-lg border border-border bg-silver-frost p-5">
-        <Pill>Needs reconnect</Pill>
-        <h2 className="font-display text-lg font-semibold">Let's reconnect Gmail.</h2>
-        <p className="font-body text-sm">Your Gmail authorization is no longer valid, so email capture is paused. Reconnect with Google to let NayaSpend read transaction emails again.</p>
-        <a href={`${API_BASE}/auth/gmail/reconnect`} className="rounded-md bg-blackberry px-6 py-3 font-body text-[13px] font-semibold text-hyper-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-deep-violet focus-visible:outline-offset-4">
-          Reconnect
-        </a>
-        <p className="text-sm text-text-secondary">Google will guide you through confirming access.</p>
-        <p className="text-sm text-text-secondary">This affects new email capture. Transactions already added remain in your account.</p>
-      </div>
-    );
-  }
-
-  if (health.runStatus === "job_did_not_run" && !health.lastAttemptedRun && !health.lastSuccessfulRun) {
+  if (health.runStatus === "job_did_not_run" && !health.lastAttemptedRun && !health.lastSuccessfulRun && !health.errorDetail) {
     return (
       <EmptyState icon={<CaptureHealthEmptyIllustration />}
         message="Gmail not connected yet."
@@ -91,7 +71,15 @@ function StatusSection({ health, justConnected }: { health: CaptureHealthData; j
     );
   }
 
-  return <Pill tone="warning">{namedFailureReason(health.errorType)}</Pill>;
+  const failure = health.runStatus === "job_did_not_run" ? { headline: "Capture is overdue", message: "The scheduled capture has not run. The app owner needs to check the scheduled Worker; you can run a backfill now." } : FAILURE_MESSAGES[health.errorType ?? "unknown"] ?? FAILURE_MESSAGES.unknown;
+  const reconnect = ["auth_failure", "token_revoked", "insufficient_permissions"].includes(health.errorType ?? "");
+  return <div role="alert" className="flex flex-col items-start gap-4 rounded-lg border border-border p-5">
+    <Pill tone="warning">{reconnect ? "Needs reconnect" : "Capture needs attention"}</Pill>
+    <h2 className="font-display text-lg font-semibold">{failure.headline}</h2>
+    <p className="font-body text-sm">{failure.message}</p>
+    {reconnect && <a className="underline" href={`${API_BASE}/auth/gmail/reconnect`}>Reconnect</a>}
+    {reconnect && <p className="text-sm text-text-secondary">Transactions already added remain in your account.</p>}
+  </div>;
 }
 
 export function CaptureHealth() {
@@ -106,7 +94,7 @@ export function CaptureHealth() {
     queryKey: ["capture-health"],
     queryFn: async () => {
       const res = await apiClient.capture.health.$get();
-      if (!res.ok) throw new Error(`Failed to load capture health (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as CaptureHealthData;
     },
   });
@@ -120,11 +108,12 @@ export function CaptureHealth() {
       do {
         // The backend persists the checkpoint; each POST resumes from it.
         const res = await apiClient.capture.backfill.$post();
-        if (!res.ok) throw new Error(`Backfill failed (${res.status})`);
-        const chunk = (await res.json()) as BackfillTotals & { nextPageToken: string | null };
+        if (!res.ok) throw await ApiError.fromResponse(res);
+        const chunk = (await res.json()) as BackfillTotals & { nextPageToken: string | null; failure?: { code: string; message: string } };
+        if (chunk.failure) { void healthQuery.refetch(); throw new ApiError(chunk.failure.code, chunk.failure.message, 200); }
         // Gmail list failures can return the unchanged checkpoint with HTTP 200.
         if (chunk.nextPageToken !== null) {
-          if (seenPageTokens.has(chunk.nextPageToken)) throw new Error("Backfill checkpoint did not advance");
+          if (seenPageTokens.has(chunk.nextPageToken)) throw new ApiError("backfill_stalled", "The inbox scan could not move to the next page. Wait a minute and run backfill again.");
           seenPageTokens.add(chunk.nextPageToken);
         }
         totals = {
@@ -139,14 +128,15 @@ export function CaptureHealth() {
       return totals;
     },
     onSuccess: (data) => {
+      void healthQuery.refetch();
       showSuccess(`Backfill complete: ${backfillSummary(data)}`);
     },
-    onError: () => showError("Couldn't run the backfill."),
+    onError: (err) => showError(errorText(err)),
   });
 
   useEffect(() => {
-    if (healthQuery.isError) showError("Couldn't load Gmail connection status.");
-  }, [healthQuery.isError]);
+    if (healthQuery.isError) showError(errorText(healthQuery.error));
+  }, [healthQuery.isError, healthQuery.error]);
 
   function dismissRedirectParams() {
     const next = new URLSearchParams(searchParams);
@@ -166,10 +156,10 @@ export function CaptureHealth() {
   if (healthQuery.isError) {
     return (
       <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load Gmail connection status.</p>
+        <p className="font-body text-[18px] text-text-secondary">{errorText(healthQuery.error)}</p>
         <button
           type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
+          className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
           onClick={() => healthQuery.refetch()}
         >
           Retry
@@ -199,7 +189,7 @@ export function CaptureHealth() {
         <Card>
           <div className="flex items-center justify-between">
             <p className="font-body text-[15px] font-semibold text-danger">
-              {ERROR_REASON_MESSAGES[errorReason] ?? "Something went wrong connecting Gmail — try reconnecting."}
+              {OAUTH_MESSAGES[errorReason] ?? "Gmail could not be connected. Try again; contact the app owner if it continues."}
             </p>
             <button type="button" onClick={dismissRedirectParams} className="font-body text-[13px] text-text-secondary">
               Dismiss
@@ -211,6 +201,8 @@ export function CaptureHealth() {
       <Card>
         <div className="flex flex-col gap-4">
           <StatusSection health={health} justConnected={connected} />
+          {health.errorDetail && health.runStatus !== "success" && <details className="break-words text-xs text-text-secondary"><summary className="cursor-pointer">Technical details</summary><p className="mt-2">{health.errorDetail}</p></details>}
+          {backfillMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(backfillMutation.error, "Run backfill again to resume from the last saved page.")}</p>}
           <p className="rounded-lg bg-light-purple p-4 font-body text-sm text-text-secondary">Gmail access is read-only, with your explicit consent, to find and parse transaction emails. NayaSpend cannot send, change or delete email.</p>
 
           {backfillResult && (

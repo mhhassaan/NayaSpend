@@ -1,3 +1,5 @@
+import { useSearchParams } from "react-router-dom";
+import { OAUTH_MESSAGES } from "../api/errors";
 import { Logo } from "../components/Logo";
 import { API_BASE } from "../api/base";
 import { FlutedLiquid } from "../components/FlutedLiquid";
@@ -9,6 +11,8 @@ import "./Login.css";
 
 // OAuth requires a full page navigation to the backend redirect.
 export function Login() {
+  const [searchParams] = useSearchParams();
+  const reason = searchParams.get("error");
   return (
     <main className="login-page bg-bg-page">
       <FlutedLiquid className="login-liquid" />
@@ -19,6 +23,7 @@ export function Login() {
       <Logo variant="lockup" className="text-xl" />
       <h1 id="signin-title" className="font-display text-3xl font-bold text-text-primary">A little clarity starts here.</h1>
       <p className="font-body text-[15px] text-text-secondary">Sign in to see your spending.</p>
+      {reason && <p role="alert" className="text-sm text-danger">{OAUTH_MESSAGES[reason] ?? "Sign-in could not finish. Try signing in with Google again."}</p>}
       <a
         href={`${API_BASE}/auth/google/login`}
         className="login-cta rounded-md bg-blackberry px-6 py-3 text-center font-body text-[15px] font-semibold text-hyper-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-deep-violet focus-visible:outline-offset-4"

@@ -270,10 +270,10 @@ test.each(["patch", "commit", "reject"])("a failed %s keeps the review panel ope
   renderWithProviders(<Transactions />);
   await userEvent.click(await screen.findByRole("button", { name: "Resolve" }));
   await userEvent.click(screen.getByRole("button", { name: failure === "reject" ? "Reject" : "Commit" }));
-  await waitFor(() => expect(showError).toHaveBeenCalledWith("Couldn't resolve this transaction."));
+  await waitFor(() => expect(showError).toHaveBeenCalledWith(expect.stringContaining("Something broke on our side")));
   expect(screen.getByRole("complementary")).toBeInTheDocument();
   if (failure === "patch") {
-    expect(screen.getByText("Unable to save")).toBeInTheDocument();
+    expect(screen.getByText(/Something broke on our side/)).toBeInTheDocument();
     expect(spy.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   }
 });
@@ -305,4 +305,11 @@ test.each([
   await waitFor(() => expect(showSuccess).toHaveBeenCalledWith("Committed"));
   const patch = spy.mock.calls.find(([, init]) => init?.method === "PATCH");
   expect(JSON.parse(patch![1]!.body as string).amount).toBe(expected);
+});
+
+test("a network failure stays visible with the next step and retry", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  renderWithProviders(<Transactions />);
+  expect(await screen.findByText(/Can't reach NayaSpend/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 });

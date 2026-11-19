@@ -3,10 +3,10 @@ import { describe, expect, test } from "vitest";
 import { Button } from "./Button";
 
 describe("Button", () => {
-  test("renders the primary variant with the dark/accent button classes", () => {
+  test("renders the primary variant as the orange accent button", () => {
     render(<Button variant="primary">Save</Button>);
     const button = screen.getByRole("button", { name: "Save" });
-    expect(button.className).toContain("bg-blackberry");
+    expect(button.className).toContain("bg-accent");
   });
 
   test("renders the secondary variant", () => {

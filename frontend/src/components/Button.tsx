@@ -8,7 +8,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "bg-blackberry text-hyper-white rounded-md",
+  primary: "bg-accent text-[var(--color-on-accent,#1e141e)] rounded-md",
   secondary: "bg-hyper-white text-blackberry rounded-sm border border-mid-grey",
   danger: "bg-hot-red text-hyper-white rounded-md",
 };

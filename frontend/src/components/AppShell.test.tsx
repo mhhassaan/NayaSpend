@@ -1,9 +1,22 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, test } from "vitest";
 import { AppShell } from "./AppShell";
 
 describe("AppShell", () => {
+  test("mobile navigation keeps five primary links and puts utility pages under More", async () => {
+    render(<MemoryRouter><AppShell><div /></AppShell></MemoryRouter>);
+    const nav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    // The utility links live inside the (closed) More <details>, so they are in
+    // the DOM; only the links outside it are the primary tabs.
+    const primary = within(nav).getAllByRole("link").filter(link => !link.closest("details"));
+    expect(primary).toHaveLength(5);
+    expect(within(nav).getByRole("link", { name: "Subscriptions" })).toHaveAttribute("href", "/subscriptions");
+    await userEvent.click(within(nav).getByText("More"));
+    expect(within(nav).getByRole("link", { name: "Capture Health" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Dedup Review" })).toBeInTheDocument();
+  });
   test("renders the logo mark beside both wordmarks", () => {
     const { container } = render(<MemoryRouter><AppShell><div /></AppShell></MemoryRouter>);
     for (const region of ["aside", "header"]) {
@@ -12,13 +25,14 @@ describe("AppShell", () => {
     expect(screen.getAllByText("NayaSpend")).toHaveLength(2);
   });
 
-  test("keeps the desktop sidebar within the viewport with its own overflow scrolling", () => {
+  test("keeps the desktop sidebar pinned to the viewport height (slot) while the sidebar itself can expand over the page", () => {
     const { container } = render(
       <MemoryRouter>
         <AppShell><div /></AppShell>
       </MemoryRouter>
     );
-    expect(container.querySelector("aside")).toHaveClass("md:sticky", "md:top-0", "md:h-screen", "md:overflow-y-auto");
+    expect(container.querySelector(".app-sidebar-slot")).toHaveClass("md:sticky", "md:top-0", "md:h-screen");
+    expect(container.querySelector(".app-sidebar-slot > aside.app-sidebar")).toBeInTheDocument();
   });
 
   test("renders its children at a non-root route", () => {
