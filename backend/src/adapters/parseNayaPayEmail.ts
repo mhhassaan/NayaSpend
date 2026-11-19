@@ -1,6 +1,6 @@
 import type { GmailMessage } from "./gmailClient";
 
-export type NayaPayEmailKind = "spent" | "sent" | "got" | "bundle" | "topup" | "mtag" | "reversal";
+export type NayaPayEmailKind = "spent" | "sent" | "got" | "bundle" | "topup" | "mtag" | "reversal" | "authorization";
 export type ParsedTransaction = {
   amountCents: number;
   direction: "in" | "out";
@@ -11,8 +11,10 @@ export type ParsedEmailResult =
   | ({ confidence: "high" } & ParsedTransaction)
   | { confidence: "low"; reason: string };
 
-// Keep these phrases aligned with NAYAPAY_QUERY, including for history.list.
+// Keep transaction phrases and the exact authorization subject aligned with
+// NAYAPAY_QUERY; history.list must apply the same scope locally.
 export function classifyNayaPaySubject(subject: string): NayaPayEmailKind | null {
+  if (/^Card Authorization$/i.test(subject.trim())) return "authorization";
   if (/\breversed\b/i.test(subject)) return "reversal";
   const phrases = [
     ["you spent", "spent"], ["you sent", "sent"], ["you got", "got"],
@@ -46,7 +48,10 @@ function extractDate(email: GmailMessage): string | null {
     return Number.isFinite(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === date ? date : null;
   }
   const explicit = email.bodyText.match(/\bon\s+(\d{4}-\d{2}-\d{2})/i);
-  if (explicit) return explicit[1];
+  if (explicit) {
+    const date = new Date(`${explicit[1]}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === explicit[1] ? explicit[1] : null;
+  }
   const received = Number(email.internalDate);
   return Number.isFinite(received) && Math.abs(received + KARACHI_OFFSET_MS) <= 8.64e15
     ? new Date(received + KARACHI_OFFSET_MS).toISOString().slice(0, 10) : null;
@@ -54,7 +59,7 @@ function extractDate(email: GmailMessage): string | null {
 
 export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
   const kind = classifyNayaPaySubject(email.subject);
-  if (!kind) return { confidence: "low", reason: "unrecognized subject" };
+  if (!kind) return { confidence: "low", reason: "Unrecognised email layout: the subject does not match a supported NayaPay transaction." };
   const label = kind === "sent" ? "Amount Sent" : kind === "got" ? "Amount Received"
     : kind === "reversal" ? "of" : kind === "spent" ? "Amount Paid|spent" : "Amount Paid";
   let amountMatch = labelledAmount(email.bodyText, label);
@@ -64,13 +69,13 @@ export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
     amountMatch = labelledAmount(email.bodyText, "Total Amount");
     const subjectAmount = cents(labelledAmount(email.subject, "You spent"));
     if (subjectAmount === null || subjectAmount !== cents(amountMatch)) {
-      return { confidence: "low", reason: "ambiguous foreign transaction total" };
+      return { confidence: "low", reason: "Ambiguous foreign transaction total: we could not tell which PKR total includes all fees. Check the receipt and enter the final amount." };
     }
   }
-  if (!amountMatch) return { confidence: "low", reason: "no amount found" };
-  if ((amountMatch[2]?.length ?? 0) > 2) return { confidence: "low", reason: "ambiguous decimal precision" };
+  if (!amountMatch) return { confidence: "low", reason: "No amount found in the email. Enter the transaction amount from the receipt." };
+  if ((amountMatch[2]?.length ?? 0) > 2) return { confidence: "low", reason: "The amount has more than two decimal places. Check the receipt and enter the final amount in rupees." };
   const amountCents = cents(amountMatch);
-  if (amountCents === null) return { confidence: "low", reason: "unparseable amount" };
+  if (amountCents === null) return { confidence: "low", reason: "The transaction amount could not be read. Check the receipt and enter the amount." };
 
   let vendorRaw: string | undefined;
   if (kind === "sent" || kind === "got") {
@@ -96,8 +101,8 @@ export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
     vendorRaw ??= email.bodyText.slice((amountMatch.index ?? 0) + amountMatch[0].length).match(VENDOR_PATTERN)?.[1];
   }
   vendorRaw = vendorRaw?.replace(/\s+/g, " ").trim();
-  if (!vendorRaw) return { confidence: "low", reason: "unrecognized layout: no vendor found" };
+  if (!vendorRaw) return { confidence: "low", reason: "No vendor found in this email layout. Enter the merchant or recipient from the receipt." };
   const date = extractDate(email);
-  if (!date) return { confidence: "low", reason: "unparseable date" };
+  if (!date) return { confidence: "low", reason: "The transaction date could not be read. Enter the purchase date shown on the receipt." };
   return { confidence: "high", amountCents, direction: kind === "got" || kind === "reversal" ? "in" : "out", date, vendorRaw };
 }

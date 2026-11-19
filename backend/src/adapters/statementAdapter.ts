@@ -1,3 +1,4 @@
+import { logError } from "../errors";
 import { queueSuggestions, type SuggestionOptions } from "../services/llmSuggestionService";
 import Papa from "papaparse";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
@@ -41,7 +42,8 @@ function parseAmountToCents(raw: string): number | null {
 
   const value = Number.parseFloat(withoutCurrency);
   const signedValue = isParenthesized ? -Math.abs(value) : value;
-  return Math.round(signedValue * 100);
+  const cents = Math.round(signedValue * 100);
+  return Number.isSafeInteger(cents) ? cents : null;
 }
 
 const MONTH_ABBREVIATIONS: Record<string, string> = {
@@ -55,14 +57,17 @@ const DD_MON_YYYY_PATTERN = /^(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})\b/;
 
 function normalizeIsoDate(raw: string): string | null {
   const trimmed = raw.trim();
-  if (ISO_DATE_PATTERN.test(trimmed)) return trimmed;
+  if (ISO_DATE_PATTERN.test(trimmed)) {
+    const parsed = new Date(`${trimmed}T00:00:00Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === trimmed ? trimmed : null;
+  }
 
   const match = trimmed.match(DD_MON_YYYY_PATTERN);
   if (!match) return null;
   const [, day, monthName, year] = match;
   const month = MONTH_ABBREVIATIONS[monthName.slice(0, 3).toLowerCase()];
   if (!month) return null;
-  return `${year}-${month}-${day.padStart(2, "0")}`;
+  return normalizeIsoDate(`${year}-${month}-${day.padStart(2, "0")}`);
 }
 
 // A real NayaPay export's transaction table doesn't start on line 1 --
@@ -82,6 +87,10 @@ function findHeaderLineIndex(csvText: string): number {
     if (hasDate && hasVendor && hasAmount) return i;
   }
   return -1;
+}
+
+export function hasStatementHeaders(csvText: string): boolean {
+  return findHeaderLineIndex(csvText) >= 0;
 }
 
 export function parseStatementCsv(csvText: string, _fileRef: string): ParsedCsvRow[] {
@@ -141,7 +150,7 @@ export async function importStatementCsv(
   fileRef: string,
   userId: number,
   suggestions?: SuggestionOptions
-): Promise<{ imported: number }> {
+): Promise<{ imported: number; inserted: number }> {
   const rows = parseStatementCsv(csvText, fileRef);
   const insertedIds: number[] = [];
   const rawRows = Papa.parse<Record<string, string>>(csvText.split(/\r?\n/).slice(Math.max(0, findHeaderLineIndex(csvText))).join("\n"), { header: true, skipEmptyLines: true }).data;
@@ -175,7 +184,7 @@ export async function importStatementCsv(
         try {
           await runDedupCheck(db, inserted.id);
         } catch (err) {
-          console.error(`dedup check failed for transaction ${inserted.id}:`, err);
+          logError("statement.dedup", err, { userId });
         }
       }
     } else {
@@ -205,5 +214,5 @@ export async function importStatementCsv(
   }
 
   await queueSuggestions(db, userId, insertedIds, suggestions);
-  return { imported: rows.length };
+  return { imported: rows.length, inserted: insertedIds.length };
 }

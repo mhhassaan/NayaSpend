@@ -289,7 +289,7 @@ describe("authGmail routes", () => {
     const res = await callback(`code=bad-code&state=${encodeURIComponent(flow2.state)}`, flow2.cookie);
 
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?error=exchange_failed");
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?error=token_revoked");
     const [after] = await db.select().from(gmailCredentials);
     expect(after.encryptedAccessToken).toBe(before.encryptedAccessToken);
   });

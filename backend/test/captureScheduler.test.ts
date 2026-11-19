@@ -186,3 +186,21 @@ test("[Review Focus] a retry queued by runCaptureScheduler carries the userId so
   const rows = await db.select().from(captureRuns);
   expect(rows.find(row => row.userId === other.userId)?.runStatus).toBe("success");
 });
+
+test.each(["token_revoked", "client_misconfigured", "insufficient_permissions", "api_not_enabled"] as const)("permanent %s failures persist detail without retrying", async errorType => {
+  const client = failingClient();
+  client.listMessages = async () => { throw new GmailApiError(400, errorType, "Permanent Gmail failure", "safe Google reason"); };
+  const queue = fakeQueue();
+  await runCaptureScheduler(drizzle(env.DB), client, queue, userId);
+  const [run] = await drizzle(env.DB).select().from(captureRuns);
+  expect(run).toMatchObject({ errorType, errorDetail: "safe Google reason" });
+  expect(queue.sent).toHaveLength(0);
+});
+test("retry enqueue failure remains visible and does not erase the original error type", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await runCaptureScheduler(drizzle(env.DB), failingClient(), { send: async () => { throw new Error("queue down"); } }, userId);
+  const [run] = await drizzle(env.DB).select().from(captureRuns);
+  expect(run).toMatchObject({ runStatus: "api_call_failed", errorType: "unknown", errorDetail: "Retry enqueue failed; the next hourly capture will try again. HTTP 500" });
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ scope: "capture.retry", code: "retry_enqueue_failed", userId }));
+  log.mockRestore();
+});

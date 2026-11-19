@@ -1,3 +1,4 @@
+import { AppError, logError, normalizeError, legacyError, requestErrorHandler, requireObject } from "../errors";
 import { generateSuggestion, type SuggestionEnv } from "../services/llmSuggestionService";
 import { Hono } from "hono";
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
@@ -16,7 +17,8 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 // the regex alone accepts calendar-impossible values like "2026-02-31".
 function isValidIsoDate(date: unknown): date is string {
   if (typeof date !== "string" || !ISO_DATE_PATTERN.test(date)) return false;
-  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 
 const DEDUP_ACTIONS = ["kept", "discarded", "confirmed_distinct"] as const;
@@ -33,6 +35,7 @@ type Env = SuggestionEnv & {
 // explanation; the same issue exists in every route file independently,
 // since each is its own Hono instance mounted into the main app.
 export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUser } }>()
+  .onError(requestErrorHandler)
   .use(requireAuth)
   .post("/fix-sign-convention", async (c) => {
     const db = drizzle(c.env.DB);
@@ -99,12 +102,14 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     const userId = c.get("user").id;
     const id = Number(c.req.param("id"));
     const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.id, id), isNull(transactions.deletedAt)));
-    if (!row) return c.text("not found", 404);
+    if (!row) return legacyError(c, "not found", 404);
     try {
-      const suggestion = await generateSuggestion(db, c.env, userId, id);
+      const suggestion = await generateSuggestion(db, c.env, userId, id, true);
       return c.json({ suggestion });
-    } catch {
-      return c.json({ suggestion: null });
+    } catch (err) {
+      logError("transactions.suggestion", err, { userId });
+      const error = err instanceof AppError ? err : normalizeError(err);
+      return c.json({ suggestion: null, error: { code: error.code, message: error.userMessage, hint: error.hint } });
     }
   })
   .delete("/:id/suggestion", async (c) => {
@@ -112,7 +117,7 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     const changed = await db.update(transactions).set({ suggestion: null, suggestionStatus: "dismissed" }).where(and(
       eq(transactions.userId, c.get("user").id), eq(transactions.id, Number(c.req.param("id"))), isNull(transactions.deletedAt)
     )).returning({ id: transactions.id });
-    if (!changed.length) return c.text("not found", 404);
+    if (!changed.length) return legacyError(c, "not found", 404);
     return c.json({ suggestion: null });
   })
   .get("/:id", async (c) => {
@@ -121,7 +126,7 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
 
     if (!row) {
-      return c.text("not found", 404);
+      return legacyError(c, "not found", 404);
     }
     return c.json(c.env.DEEPSEEK_API_KEY?.trim() ? row : { ...row, suggestion: null });
   })
@@ -131,41 +136,41 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
 
     if (!row) {
-      return c.text("not found", 404);
+      return legacyError(c, "not found", 404);
     }
 
     let body: { vendorRaw?: unknown; amount?: unknown; date?: unknown; category?: unknown };
     try {
-      body = await c.req.json();
+      body = requireObject(await c.req.json());
     } catch {
-      return c.text("Request body must be valid JSON", 400);
+      return legacyError(c, "Request body must be valid JSON", 400);
     }
 
     const updates: Partial<typeof transactions.$inferInsert> = {};
     if (body.vendorRaw !== undefined) {
       const vendorRaw = typeof body.vendorRaw === "string" ? body.vendorRaw.trim() : "";
       if (!vendorRaw) {
-        return c.text("vendorRaw must be a non-empty string", 400);
+        return legacyError(c, "vendorRaw must be a non-empty string", 400);
       }
       updates.vendorRaw = vendorRaw;
       updates.vendorNormalized = normalize(vendorRaw);
     }
     if (body.amount !== undefined) {
       if (typeof body.amount !== "number" || !Number.isSafeInteger(body.amount) || body.amount === 0) {
-        return c.text("amount must be a non-zero integer", 400);
+        return legacyError(c, "amount must be a non-zero whole number of paisa", 400);
       }
       updates.amount = body.amount;
     }
     if (body.date !== undefined) {
       if (!isValidIsoDate(body.date)) {
-        return c.text("date must be a valid ISO YYYY-MM-DD calendar date", 400);
+        return legacyError(c, "date must be a valid ISO YYYY-MM-DD calendar date", 400);
       }
       updates.date = body.date;
     }
     if (body.category !== undefined) {
       const category = typeof body.category === "string" ? body.category.trim() : "";
       if (!category) {
-        return c.text("category must be a non-empty string", 400);
+        return legacyError(c, "category must be a non-empty string", 400);
       }
       updates.category = category;
     }
@@ -184,18 +189,18 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
 
     if (!row) {
-      return c.text("not found", 404);
+      return legacyError(c, "not found", 404);
     }
 
     let body: { category?: unknown };
     try {
-      body = await c.req.json();
+      body = requireObject(await c.req.json());
     } catch {
-      return c.text("Request body must be valid JSON", 400);
+      return legacyError(c, "Request body must be valid JSON", 400);
     }
     const category = typeof body.category === "string" ? body.category.trim() : "";
     if (!category) {
-      return c.text("category must be a non-empty string", 400);
+      return legacyError(c, "category must be a non-empty string", 400);
     }
 
     await db.update(transactions).set({ category, suggestion: null, suggestionStatus: "dismissed" }).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
@@ -209,21 +214,21 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
 
     if (!row) {
-      return c.text("not found", 404);
+      return legacyError(c, "not found", 404);
     }
 
     let body: { action?: unknown };
     try {
-      body = await c.req.json();
+      body = requireObject(await c.req.json());
     } catch {
-      return c.text("Request body must be valid JSON", 400);
+      return legacyError(c, "Request body must be valid JSON", 400);
     }
     const action = body.action;
     if (!RESOLVE_REVIEW_ACTIONS.includes(action as ResolveReviewAction)) {
-      return c.text(`action must be one of: ${RESOLVE_REVIEW_ACTIONS.join(", ")}`, 400);
+      return legacyError(c, `action must be one of: ${RESOLVE_REVIEW_ACTIONS.join(", ")}`, 400);
     }
     if (row.reviewStatus !== "pending_review") {
-      return c.text("this transaction is not pending review", 400);
+      return legacyError(c, "this transaction is not pending review", 400);
     }
 
     if (action === "reject") {
@@ -237,7 +242,7 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     // Reject a commit that skipped that edit rather than writing junk
     // into the ledger.
     if (!Number.isSafeInteger(row.amount) || row.amount === 0) {
-      return c.text("amount must be a non-zero integer before this row can be committed", 400);
+      return legacyError(c, "amount must be a non-zero whole number of paisa before this row can be committed", 400);
     }
 
     await db.update(transactions).set({ reviewStatus: "committed", suggestion: null, suggestionStatus: "dismissed" }).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
@@ -253,21 +258,21 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
 
     let body: { action?: unknown };
     try {
-      body = await c.req.json();
+      body = requireObject(await c.req.json());
     } catch {
-      return c.text("Request body must be valid JSON", 400);
+      return legacyError(c, "Request body must be valid JSON", 400);
     }
     const action = body.action;
     if (!DEDUP_ACTIONS.includes(action as DedupAction)) {
-      return c.text(`action must be one of: ${DEDUP_ACTIONS.join(", ")}`, 400);
+      return legacyError(c, `action must be one of: ${DEDUP_ACTIONS.join(", ")}`, 400);
     }
 
     const [target] = await db.select().from(transactions).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
     if (!target) {
-      return c.text("not found", 404);
+      return legacyError(c, "not found", 404);
     }
     if (!target.dedupGroupId) {
-      return c.text("transaction has no dedup_group_id to resolve", 400);
+      return legacyError(c, "transaction has no dedup_group_id to resolve", 400);
     }
     if (target.dedupResolution !== "pending") {
       // Already resolved one way or another -- re-resolving (a double
@@ -276,7 +281,7 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
       // overwrite a settled outcome. Without this guard, resolving the
       // *other* side of an already-resolved pair can soft-delete both
       // rows (e.g. kept->kept on each side in turn discards both).
-      return c.text("this dedup pair has already been resolved", 409);
+      return legacyError(c, "this dedup pair has already been resolved", 409);
     }
 
     const [counterpart] = await db
@@ -287,7 +292,7 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
       // runDedupCheck always writes a dedup_group_id to exactly two rows --
       // a missing counterpart means the data is already inconsistent, not
       // something this request can fix.
-      return c.text("no paired counterpart found for this dedup_group_id", 400);
+      return legacyError(c, "no paired counterpart found for this dedup_group_id", 400);
     }
 
     const now = new Date().toISOString();

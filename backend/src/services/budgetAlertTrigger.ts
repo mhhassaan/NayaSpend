@@ -1,3 +1,4 @@
+import { isNotificationEnabled } from "./notificationPreferences";
 import { and, eq, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { budgets, transactions } from "../db/schema";
@@ -41,6 +42,7 @@ export async function evaluateBudgets(
   env: Partial<ConfigEnv>,
   userId: number
 ): Promise<{ alerted: string[] }> {
+  if (!(await isNotificationEnabled(db, userId, "budgetAlerts"))) return { alerted: [] };
   const monthStart = currentMonthStart();
   const monthPrefix = monthStart.slice(0, 7); // "YYYY-MM"
   const alerted: string[] = [];

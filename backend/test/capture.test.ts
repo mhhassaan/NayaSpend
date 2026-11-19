@@ -48,7 +48,7 @@ describe("capture routes", () => {
       encryptedRefreshToken: await encryptToken("real-refresh", testEnv.TOKEN_ENCRYPTION_KEY),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
     });
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ messages: [] }), { status: 200 })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ messages: [], historyId: "100" }), { status: 200 })));
 
     const res = await captureRoutes.request("/backfill", { method: "POST", headers: { Cookie: cookie } }, testEnv);
 
@@ -64,7 +64,7 @@ test("[Review Focus] GET /health only returns the authenticated user's own captu
   await db.insert(captureRuns).values({ userId: other.userId, runStatus: "api_call_failed", errorType: "auth_failure" });
   const res = await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv);
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null });
+  expect(await res.json()).toEqual({ runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null, errorDetail: null });
 });
 test("[Review Focus] POST /backfill with no Gmail account connected for this user still returns 409 even if another user has one connected", async () => {
   const db = drizzle(env.DB);
@@ -72,4 +72,17 @@ test("[Review Focus] POST /backfill with no Gmail account connected for this use
   await db.insert(gmailCredentials).values({ userId: other.userId, encryptedAccessToken: "other", encryptedRefreshToken: "other", expiresAt: "2099-01-01" });
   const res = await captureRoutes.request("/backfill", { method: "POST", headers: { Cookie: cookie } }, testEnv);
   expect(res.status).toBe(409);
+});
+
+test("capture status exposes persisted error detail, and a successful backfill clears it", async () => {
+  const db = drizzle(env.DB);
+  await db.insert(captureRuns).values({ userId, runStatus: "api_call_failed", errorType: "token_revoked", errorDetail: "invalid_grant: Token expired" });
+  const failed = await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv);
+  expect(await failed.json()).toMatchObject({ errorType: "token_revoked", errorDetail: "invalid_grant: Token expired" });
+  await db.insert(gmailCredentials).values({ userId, encryptedAccessToken: await encryptToken("access", testEnv.TOKEN_ENCRYPTION_KEY), encryptedRefreshToken: await encryptToken("refresh", testEnv.TOKEN_ENCRYPTION_KEY), expiresAt: "2099-01-01" });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ historyId: "100", messages: [] }))));
+  await captureRoutes.request("/backfill", { method: "POST", headers: { Cookie: cookie } }, testEnv);
+  const success = await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv);
+  expect(await success.json()).toMatchObject({ runStatus: "success", errorType: null, errorDetail: null });
+  vi.unstubAllGlobals();
 });

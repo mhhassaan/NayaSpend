@@ -1,3 +1,5 @@
+import { AppError, configMissing, logError } from "../errors";
+import { safeGoogleDetail } from "../adapters/gmailClient";
 import type { ConfigEnv } from "../config";
 
 export type Notification = { subject: string; body: string };
@@ -21,10 +23,12 @@ export async function sendNotification(
   notification: Notification
 ): Promise<void> {
   if (!env.RESEND_API_KEY?.trim() || !env.NOTIFICATION_EMAIL?.trim()) {
-    throw new Error("Missing required secret: RESEND_API_KEY or NOTIFICATION_EMAIL");
+    throw configMissing(!env.RESEND_API_KEY?.trim() ? "RESEND_API_KEY" : "NOTIFICATION_EMAIL");
   }
 
-  const response = await fetch("https://api.resend.com/emails", {
+  let response: Response;
+  try {
+  response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.RESEND_API_KEY}`,
@@ -38,7 +42,16 @@ export async function sendNotification(
     }),
   });
 
+  } catch {
+    const err = new AppError("notification_failed", 502, "The notification could not be sent.", "The app owner should check notification delivery.", "Resend network request failed");
+    logError("notification.send", err);
+    throw err;
+  }
   if (!response.ok) {
-    throw new Error(`Resend notification failed with status ${response.status}`);
+    const body = await response.json().catch(() => null) as { name?: unknown } | null;
+    const reason = typeof body?.name === "string" ? safeGoogleDetail(body.name) : "unknown";
+    const err = new AppError("notification_failed", 502, "The notification could not be sent.", "The app owner should check notification delivery.", `Resend HTTP ${response.status}: ${reason}`);
+    logError("notification.send", err);
+    throw err;
   }
 }

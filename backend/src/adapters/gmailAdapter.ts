@@ -1,7 +1,10 @@
+import { captureErrorDetail, captureErrorType, logError } from "../errors";
+import { parseCardAuthorization, karachiToday } from "./parseCardAuthorization";
+import { refreshSubscriptions } from "../services/subscriptionService";
 import { queueSuggestions, type SuggestionOptions } from "../services/llmSuggestionService";
 import { and, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { captureRuns, transactions } from "../db/schema";
+import { captureRuns, transactions, cardAuthorizations } from "../db/schema";
 import { categorize, normalize } from "../services/categorizationEngine";
 import { runDedupCheck } from "../services/dedupEngine";
 import { GmailApiError, NAYAPAY_QUERY } from "./gmailClient";
@@ -56,7 +59,7 @@ export function matchesNayaPayScope(message: GmailMessage): boolean {
 function buildQuarantinedRow(message: GmailMessage, reason: string): Omit<TransactionInsert, "userId"> {
   return {
     amount: 0,
-    date: new Date(Number(message.internalDate)).toISOString().slice(0, 10),
+    date: Number.isFinite(Number(message.internalDate)) && Math.abs(Number(message.internalDate)) <= 8.64e15 ? new Date(Number(message.internalDate)).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
     vendorRaw: message.from,
     vendorNormalized: normalize(message.from),
     category: "Uncategorized",
@@ -76,10 +79,12 @@ function buildQuarantinedRow(message: GmailMessage, reason: string): Omit<Transa
 
 type FetchAndBuildResult = {
   rows: TransactionInsert[];
+  authorizations: (typeof cardAuthorizations.$inferInsert)[];
   committedCount: number;
   quarantinedCount: number;
   fetchFailedCount: number;
   skippedCount: number;
+  fetchError?: unknown;
 };
 
 // Shared by runBackfill and runOngoingPoll: fetch each message id, parse
@@ -93,16 +98,20 @@ async function fetchAndBuildRows(
   options?: { enforceScope?: boolean }
 ): Promise<FetchAndBuildResult> {
   const rows: TransactionInsert[] = [];
+  const authorizations: (typeof cardAuthorizations.$inferInsert)[] = [];
   let committedCount = 0;
   let quarantinedCount = 0;
   let fetchFailedCount = 0;
   let skippedCount = 0;
+  let fetchError: unknown;
 
   for (const id of ids) {
     let message: GmailMessage;
     try {
       message = await client.getMessage(id);
-    } catch {
+    } catch (err) {
+      logError("capture.message_fetch", err, { userId });
+      fetchError ??= err instanceof GmailApiError ? err : new GmailApiError(0, "message_fetch_failed", "An email could not be fetched. Retry the backfill.", "Email fetch failed");
       // A single message failing to fetch (deleted, transient error) must
       // not abort the rest of the chunk. No row is written for it -- it
       // was never fetched, so there is nothing yet to quarantine.
@@ -118,6 +127,12 @@ async function fetchAndBuildRows(
       continue;
     }
 
+    if (classifyNayaPaySubject(message.subject) === "authorization") {
+      const authorization = matchesNayaPayScope(message) ? parseCardAuthorization(message) : null;
+      if (authorization) authorizations.push({ ...authorization, userId, gmailMessageId: message.id, createdAt: new Date().toISOString() });
+      else skippedCount++;
+      continue; // Amountless authorizations can never enter transactions/review.
+    }
     const parsed = parseNayaPayEmail(message);
 
     if (parsed.confidence === "high") {
@@ -132,7 +147,7 @@ async function fetchAndBuildRows(
     }
   }
 
-  return { rows, committedCount, quarantinedCount, fetchFailedCount, skippedCount };
+  return { rows, authorizations, committedCount, quarantinedCount, fetchFailedCount, skippedCount, fetchError };
 }
 
 export async function runBackfill(
@@ -140,7 +155,7 @@ export async function runBackfill(
   client: GmailClient,
   userId: number,
   options?: { maxMessagesPerChunk?: number } & SuggestionOptions
-): Promise<{ processed: number; nextPageToken: string | null; committed: number; quarantined: number; fetchFailed: number }> {
+): Promise<{ processed: number; nextPageToken: string | null; committed: number; quarantined: number; fetchFailed: number; authorizationCount?: number }> {
   const maxMessagesPerChunk = options?.maxMessagesPerChunk ?? DEFAULT_MAX_MESSAGES_PER_CHUNK;
 
   const run = await getOrCreateCaptureRun(db, userId);
@@ -156,12 +171,14 @@ export async function runBackfill(
   const attemptedAt = new Date().toISOString();
 
   async function recordFailure(err: unknown, resumeToken: string | null) {
+    logError("capture.backfill", err, { userId });
     await db
       .update(captureRuns)
       .set({
         lastAttemptedRun: attemptedAt,
         runStatus: "api_call_failed",
-        errorType: err instanceof GmailApiError ? err.errorType : "unknown",
+        errorType: captureErrorType(err),
+        errorDetail: captureErrorDetail(err),
       })
       .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
     return { processed: 0, nextPageToken: resumeToken, committed: 0, quarantined: 0, fetchFailed: 0 };
@@ -200,7 +217,7 @@ export async function runBackfill(
   // through this loop leaves zero partial writes and an unmoved checkpoint
   // -- a retry simply redoes this chunk from scratch, not from a
   // half-written state.
-  const { rows: rowsToInsert, committedCount, quarantinedCount, fetchFailedCount } = await fetchAndBuildRows(
+  const { rows: rowsToInsert, authorizations, committedCount, quarantinedCount, fetchFailedCount } = await fetchAndBuildRows(
     db,
     client,
     userId,
@@ -218,6 +235,7 @@ export async function runBackfill(
       lastAttemptedRun: attemptedAt,
       lastSuccessfulRun: attemptedAt,
       runStatus: "success",
+      errorDetail: null,
       errorType: null,
       ...(seededPollingHistoryId !== undefined ? { pollingHistoryId: seededPollingHistoryId } : {}),
     })
@@ -235,8 +253,11 @@ export async function runBackfill(
       .returning({ id: transactions.id, reviewStatus: transactions.reviewStatus })
   );
 
-  if (insertStatements.length > 0) {
-    const batchResults = await db.batch([insertStatements[0], ...insertStatements.slice(1), checkpointUpdate]);
+  const authorizationStatements = authorizations.map(values => db.insert(cardAuthorizations).values(values)
+    .onConflictDoNothing({ target: cardAuthorizations.gmailMessageId }).returning({ id: cardAuthorizations.id }));
+  const writes = [...insertStatements, ...authorizationStatements];
+  if (writes.length > 0) {
+    const batchResults = await db.batch([writes[0], ...writes.slice(1), checkpointUpdate]);
     const insertResults = batchResults.slice(0, insertStatements.length) as { id: number; reviewStatus: string }[][];
     await queueSuggestions(db, userId, insertResults.flat().map(row => row.id), options);
 
@@ -254,7 +275,7 @@ export async function runBackfill(
           try {
             await runDedupCheck(db, row.id);
           } catch (err) {
-            console.error(`dedup check failed for transaction ${row.id}:`, err);
+            logError("capture.dedup", err, { userId });
           }
         }
       }
@@ -265,18 +286,24 @@ export async function runBackfill(
 
   // Diagnostic trail only (not an automated alert) -- lets a developer
   // later tell a NayaPay template/sender change from normal inactivity.
+  if (committedCount || authorizations.length) {
+    try { await refreshSubscriptions(db, userId, karachiToday()); }
+    catch (error) { logError("capture.subscriptions", error, { userId }); }
+  }
   console.log(
     JSON.stringify({
       query: NAYAPAY_QUERY,
       scanned: messages.length,
       committed: committedCount,
       quarantined: quarantinedCount,
+      authorizationCount: authorizations.length,
       fetchFailed: fetchFailedCount,
     })
   );
 
   return {
-    processed: committedCount + quarantinedCount,
+    processed: committedCount + quarantinedCount + authorizations.length,
+    ...(authorizations.length ? { authorizationCount: authorizations.length } : {}),
     nextPageToken: resolvedNextPageToken,
     committed: committedCount,
     quarantined: quarantinedCount,
@@ -295,19 +322,21 @@ export async function runOngoingPoll(
   client: GmailClient,
   userId: number,
   options?: { maxMessagesPerChunk?: number } & SuggestionOptions
-): Promise<{ processed: number }> {
+): Promise<{ processed: number; authorizationCount?: number }> {
   const maxMessagesPerChunk = options?.maxMessagesPerChunk ?? DEFAULT_MAX_MESSAGES_PER_CHUNK;
 
   const run = await getOrCreateCaptureRun(db, userId);
   const attemptedAt = new Date().toISOString();
 
   async function recordFailure(err: unknown) {
+    logError("capture.poll", err, { userId });
     await db
       .update(captureRuns)
       .set({
         lastAttemptedRun: attemptedAt,
         runStatus: "api_call_failed",
-        errorType: err instanceof GmailApiError ? err.errorType : "unknown",
+        errorType: captureErrorType(err),
+        errorDetail: captureErrorDetail(err),
       })
       .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
     return { processed: 0 };
@@ -323,7 +352,7 @@ export async function runOngoingPoll(
       const pollingHistoryId = await client.getCurrentHistoryId();
       await db
         .update(captureRuns)
-        .set({ pollingHistoryId, lastAttemptedRun: attemptedAt, runStatus: "success", errorType: null })
+        .set({ pollingHistoryId, lastAttemptedRun: attemptedAt, runStatus: "success", errorDetail: null, errorType: null })
         .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
       return { processed: 0 };
     } catch (err) {
@@ -360,6 +389,7 @@ export async function runOngoingPoll(
             lastAttemptedRun: attemptedAt,
             runStatus: "api_call_failed",
             errorType: "history_expired",
+            errorDetail: "Gmail history expired; catching up from the last backfill",
           })
           .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
         return { processed: 0 };
@@ -370,7 +400,7 @@ export async function runOngoingPoll(
     return recordFailure(err);
   }
 
-  const { rows: rowsToInsert, committedCount, quarantinedCount, fetchFailedCount, skippedCount } =
+  const { rows: rowsToInsert, authorizations, committedCount, quarantinedCount, fetchFailedCount, skippedCount } =
     await fetchAndBuildRows(db, client, userId, addedMessageIds, { enforceScope: true });
 
   // If any message in this batch failed to fetch, do not advance the
@@ -387,6 +417,7 @@ export async function runOngoingPoll(
       lastAttemptedRun: attemptedAt,
       lastSuccessfulRun: attemptedAt,
       runStatus: "success",
+      errorDetail: null,
       errorType: null,
     })
     .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
@@ -399,8 +430,11 @@ export async function runOngoingPoll(
       .returning({ id: transactions.id, reviewStatus: transactions.reviewStatus })
   );
 
-  if (insertStatements.length > 0) {
-    const batchResults = await db.batch([insertStatements[0], ...insertStatements.slice(1), checkpointUpdate]);
+  const authorizationStatements = authorizations.map(values => db.insert(cardAuthorizations).values(values)
+    .onConflictDoNothing({ target: cardAuthorizations.gmailMessageId }).returning({ id: cardAuthorizations.id }));
+  const writes = [...insertStatements, ...authorizationStatements];
+  if (writes.length > 0) {
+    const batchResults = await db.batch([writes[0], ...writes.slice(1), checkpointUpdate]);
     const insertResults = batchResults.slice(0, insertStatements.length) as { id: number; reviewStatus: string }[][];
     await queueSuggestions(db, userId, insertResults.flat().map(row => row.id), options);
 
@@ -410,7 +444,7 @@ export async function runOngoingPoll(
           try {
             await runDedupCheck(db, row.id);
           } catch (err) {
-            console.error(`dedup check failed for transaction ${row.id}:`, err);
+            logError("capture.dedup", err, { userId });
           }
         }
       }
@@ -419,16 +453,21 @@ export async function runOngoingPoll(
     await checkpointUpdate;
   }
 
+  if (committedCount || authorizations.length) {
+    try { await refreshSubscriptions(db, userId, karachiToday()); }
+    catch (error) { logError("capture.subscriptions", error, { userId }); }
+  }
   console.log(
     JSON.stringify({
       query: NAYAPAY_QUERY,
       scanned: addedMessageIds.length,
       committed: committedCount,
       quarantined: quarantinedCount,
+      authorizationCount: authorizations.length,
       fetchFailed: fetchFailedCount,
       skipped: skippedCount,
     })
   );
 
-  return { processed: committedCount + quarantinedCount };
+  return { processed: committedCount + quarantinedCount + authorizations.length, ...(authorizations.length ? { authorizationCount: authorizations.length } : {}) };
 }

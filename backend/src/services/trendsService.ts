@@ -56,9 +56,10 @@ function monthKey(year: number, month0: number): string {
 export async function getTrendsHistory(
   db: DrizzleD1Database,
   monthsCount: number,
-  userId: number
+  userId: number,
+  endMonth?: string
 ): Promise<{ months: Omit<MonthlyTrends, "biggestPurchase">[] }> {
-  const now = new Date();
+  const now = endMonth ? new Date(`${endMonth}-01T00:00:00Z`) : new Date();
   const currentYear = now.getUTCFullYear();
   const currentMonth0 = now.getUTCMonth();
 
@@ -99,4 +100,35 @@ export async function getTrendsHistory(
   });
 
   return { months };
+}
+
+/** Committed, deduplicated daily activity, with zero days included. */
+export async function getDailyTrends(db: DrizzleD1Database, month: string, userId: number) {
+  const rows = await db.select({ date: transactions.date, amount: transactions.amount }).from(transactions)
+    .where(and(eq(transactions.userId, userId), like(transactions.date, `${month}-%`), committedNotPendingDedup()));
+  const [year, m] = month.split("-").map(Number);
+  const days = Array.from({ length: new Date(Date.UTC(year, m, 0)).getUTCDate() }, (_, i) => ({
+    date: `${month}-${String(i + 1).padStart(2, "0")}`, spentCents: 0, receivedCents: 0, count: 0,
+  }));
+  for (const row of rows) {
+    const day = days.find(d => d.date === row.date.slice(0, 10));
+    if (!day) continue;
+    day.count++;
+    if (row.amount < 0) day.spentCents -= row.amount;
+    else day.receivedCents += row.amount;
+  }
+  return { month, days };
+}
+export async function getYearlyTrends(db: DrizzleD1Database, userId: number) {
+  const rows = await db.select({ date: transactions.date, amount: transactions.amount }).from(transactions)
+    .where(and(eq(transactions.userId, userId), committedNotPendingDedup()));
+  const years = new Map<string, { year: string; spentCents: number; receivedCents: number }>();
+  for (const row of rows) {
+    const year = row.date.slice(0, 4);
+    const entry = years.get(year) ?? { year, spentCents: 0, receivedCents: 0 };
+    if (row.amount < 0) entry.spentCents -= row.amount;
+    else entry.receivedCents += row.amount;
+    years.set(year, entry);
+  }
+  return { years: [...years.values()].sort((a, b) => a.year.localeCompare(b.year)) };
 }

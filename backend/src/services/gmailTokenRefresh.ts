@@ -1,4 +1,4 @@
-import { GmailApiError } from "../adapters/gmailClient";
+import { GmailApiError, googleFetch, googleResponseError } from "../adapters/gmailClient";
 
 export type RefreshedToken = { accessToken: string; expiresAt: string };
 
@@ -12,7 +12,7 @@ export async function refreshAccessToken(
   config: { gmailClientId: string; gmailClientSecret: string },
   refreshToken: string
 ): Promise<RefreshedToken> {
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  const response = await googleFetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -24,16 +24,12 @@ export async function refreshAccessToken(
   });
 
   if (!response.ok) {
-    // A revoked/expired refresh_token comes back 400 invalid_grant -- the
-    // credential itself is broken, not a transient Gmail API blip, so it
-    // gets classified the same as every other auth failure (reconnect).
-    const errorType = response.status === 400 || response.status === 401 ? "auth_failure" : "unknown";
-    throw new GmailApiError(response.status, errorType, `Gmail token refresh failed with status ${response.status}`);
+    throw await googleResponseError(response, true, [refreshToken, config.gmailClientSecret]);
   }
 
-  const json = (await response.json()) as { access_token?: string; expires_in?: number };
+  const json = (await response.json().catch(() => null)) as { access_token?: string; expires_in?: number };
 
-  if (!json.access_token || typeof json.expires_in !== "number" || !Number.isFinite(json.expires_in)) {
+  if (typeof json?.access_token !== "string" || !json.access_token || typeof json.expires_in !== "number" || !Number.isFinite(json.expires_in) || json.expires_in <= 0 || !Number.isFinite(new Date(Date.now() + json.expires_in * 1000).getTime())) {
     throw new GmailApiError(
       response.status,
       "unknown",

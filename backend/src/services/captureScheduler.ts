@@ -1,10 +1,10 @@
+import { AppError, captureErrorDetail, captureErrorType, logError } from "../errors";
 import type { SuggestionOptions } from "./llmSuggestionService";
 import { and, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { captureRuns } from "../db/schema";
 import { runBackfill, runOngoingPoll } from "../adapters/gmailAdapter";
-import { GmailApiError } from "../adapters/gmailClient";
-import type { GmailClient } from "../adapters/gmailClient";
+import { safeGoogleDetail, type GmailClient } from "../adapters/gmailClient";
 
 export type QueueSender = {
   // Cloudflare's real Queue.send() resolves with a QueueSendResponse;
@@ -42,6 +42,7 @@ export async function runCaptureScheduler(
       await runBackfill(db, client, userId, suggestions);
     }
   } catch (err) {
+    logError("capture.scheduler", err, { userId });
     // runBackfill/runOngoingPoll already catch and record every Gmail API
     // failure internally (per Phase 2/Task 3) rather than throwing -- this
     // catch is for the genuinely unexpected case (e.g. getCurrentHistoryId
@@ -56,7 +57,8 @@ export async function runCaptureScheduler(
         .set({
           lastAttemptedRun: new Date().toISOString(),
           runStatus: "api_call_failed",
-          errorType: err instanceof GmailApiError ? err.errorType : "unknown",
+          errorType: captureErrorType(err),
+          errorDetail: captureErrorDetail(err),
         })
         .where(and(eq(captureRuns.id, existing.id), eq(captureRuns.userId, userId)));
     }
@@ -67,7 +69,7 @@ export async function runCaptureScheduler(
     return; // succeeded -- nothing to retry
   }
 
-  if (refreshed.errorType === "auth_failure") {
+  if (["auth_failure", "token_revoked", "client_misconfigured", "insufficient_permissions", "api_not_enabled"].includes(refreshed.errorType ?? "")) {
     // The credential itself is broken (expired/revoked refresh token, or
     // access-token refresh failed) -- retrying with the same broken
     // credential cannot succeed. Go straight to the Watchdog rather than
@@ -79,5 +81,11 @@ export async function runCaptureScheduler(
     return; // Watchdog's own cron picks this up from here
   }
 
-  await queue.send({ attempt: attempt + 1, userId }, { delaySeconds: RETRY_DELAYS_SECONDS[attempt - 1] });
+  try {
+    await queue.send({ attempt: attempt + 1, userId }, { delaySeconds: RETRY_DELAYS_SECONDS[attempt - 1] });
+  } catch {
+    const error = new AppError("retry_enqueue_failed", 503, "Capture could not be queued for retry.", "The next hourly capture will try again.", "Capture retry queue send failed");
+    logError("capture.retry", error, { userId });
+    await db.update(captureRuns).set({ errorDetail: safeGoogleDetail(`Retry enqueue failed; the next hourly capture will try again. ${refreshed.errorDetail ?? "Capture failed"}`) }).where(eq(captureRuns.userId, userId));
+  }
 }

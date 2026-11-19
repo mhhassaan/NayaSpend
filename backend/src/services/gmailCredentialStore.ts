@@ -1,3 +1,4 @@
+import { configMissing } from "../errors";
 import { eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { gmailCredentials } from "../db/schema";
@@ -22,11 +23,17 @@ export async function getGmailClient(
   const [credentials] = await db.select().from(gmailCredentials).where(eq(gmailCredentials.userId, userId));
   if (!credentials) return null;
 
-  const config = loadConfig(env);
+  const config = loadConfig(env, ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "TOKEN_ENCRYPTION_KEY"]);
   const expiresAt = new Date(credentials.expiresAt).getTime();
 
+  async function decryptSaved(value: string): Promise<string> {
+    try { return await decryptToken(value, config.tokenEncryptionKey); }
+    catch { throw configMissing("TOKEN_ENCRYPTION_KEY", "Stored Gmail credentials could not be decrypted. Check TOKEN_ENCRYPTION_KEY for a rotated key or damaged credentials."); }
+  }
+  if (!Number.isFinite(expiresAt)) throw configMissing("TOKEN_ENCRYPTION_KEY", "Stored Gmail credential expiry is invalid; owner should check credential storage.");
+
   if (Date.now() >= expiresAt - TOKEN_EXPIRY_SKEW_MS) {
-    const refreshToken = await decryptToken(credentials.encryptedRefreshToken, config.tokenEncryptionKey);
+    const refreshToken = await decryptSaved(credentials.encryptedRefreshToken);
     const refreshed = await refreshAccessToken(
       { gmailClientId: config.gmailClientId, gmailClientSecret: config.gmailClientSecret },
       refreshToken
@@ -39,6 +46,6 @@ export async function getGmailClient(
     return createGmailClient(refreshed.accessToken);
   }
 
-  const accessToken = await decryptToken(credentials.encryptedAccessToken, config.tokenEncryptionKey);
+  const accessToken = await decryptSaved(credentials.encryptedAccessToken);
   return createGmailClient(accessToken);
 }

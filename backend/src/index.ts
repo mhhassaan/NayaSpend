@@ -1,10 +1,10 @@
+import { AppError, respondError, requestErrorHandler, captureErrorDetail, captureErrorType, logError } from "./errors";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { requireAuth } from "./middleware/auth";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { bills, budgets, captureRuns, gmailCredentials } from "./db/schema";
-import { GmailApiError } from "./adapters/gmailClient";
 import { runCaptureScheduler } from "./services/captureScheduler";
 import { checkCaptureHealth } from "./services/watchdog";
 import { getGmailClient } from "./services/gmailCredentialStore";
@@ -15,11 +15,13 @@ import { transactionsRoutes } from "./routes/transactions";
 import { missedTransactionsRoutes } from "./routes/missedTransactions";
 import { budgetsRoutes } from "./routes/budgets";
 import { billsRoutes } from "./routes/bills";
+import { subscriptionsRoutes } from "./routes/subscriptions";
 import { trendsRoutes } from "./routes/trends";
 import { statementsRoutes } from "./routes/statements";
 import { captureRoutes } from "./routes/capture";
 import { authGmailRoutes } from "./routes/authGmail";
 import { authGoogleRoutes } from "./routes/authGoogle";
+import { accountRoutes } from "./routes/account";
 
 type Env = ConfigEnv & {
   DB: D1Database;
@@ -42,12 +44,16 @@ const globalAuthGate: typeof requireAuth = (c, next) => {
 // would leave AppType reflecting only the instance before any route was
 // attached, and hc<AppType>() would silently infer no routes at all.
 const app = new Hono<{ Bindings: Env }>()
-  .use("*", cors({ origin: (_origin, c) => c.env.FRONTEND_BASE_URL, credentials: true }))
+  .use("*", cors({ origin: (_origin, c) => c.env.FRONTEND_BASE_URL, credentials: true, exposeHeaders: ["X-Error-Code", "X-Error-Hint"] }))
+  .onError(requestErrorHandler)
+  .notFound(c => respondError(c, new AppError("not_found", 404, "That endpoint doesn't exist")))
   .use("*", globalAuthGate)
   .route("/transactions", transactionsRoutes)
   .route("/missed-transactions", missedTransactionsRoutes)
   .route("/budgets", budgetsRoutes)
   .route("/bills", billsRoutes)
+  .route("/subscriptions", subscriptionsRoutes)
+  .route("/account", accountRoutes)
   .route("/trends", trendsRoutes)
   .route("/statements", statementsRoutes)
   .route("/capture", captureRoutes)
@@ -57,13 +63,15 @@ const app = new Hono<{ Bindings: Env }>()
 export type AppType = typeof app;
 
 async function recordDispatchFailure(env: Env, err: unknown, userId: number) {
+  logError("capture.dispatch", err, { userId });
   const db = drizzle(env.DB);
   const [existing] = await db.select().from(captureRuns).where(eq(captureRuns.userId, userId));
   const values = {
     userId,
     lastAttemptedRun: new Date().toISOString(),
     runStatus: "api_call_failed" as const,
-    errorType: err instanceof GmailApiError ? err.errorType : "unknown",
+    errorType: captureErrorType(err),
+          errorDetail: captureErrorDetail(err),
   };
   if (existing) {
     await db.update(captureRuns).set(values).where(and(eq(captureRuns.id, existing.id), eq(captureRuns.userId, userId)));
@@ -83,11 +91,11 @@ async function dispatchCapture(env: Env, ctx: ExecutionContext) {
       } catch (err) {
         // Credential failures happen before the scheduler can record them.
         await recordDispatchFailure(env, err, userId);
-        throw err;
+        continue;
       }
       if (client) await runCaptureScheduler(db, client, env.CAPTURE_RETRY_QUEUE, userId, 1, { env, waitUntil: task => ctx.waitUntil(task) });
     } catch (err) {
-      console.error(`capture dispatch failed for user ${userId}:`, err);
+      logError("capture.dispatch", err, { userId });
     }
   }
 }
@@ -99,7 +107,7 @@ async function dispatchWatchdog(env: Env) {
     try {
       await checkCaptureHealth(db, env, userId);
     } catch (err) {
-      console.error(`watchdog dispatch failed for user ${userId}:`, err);
+      logError("watchdog.dispatch", err, { userId });
     }
   }
 }
@@ -123,19 +131,19 @@ export default {
           try {
             await evaluateBudgets(db, env, userId);
           } catch (err) {
-            console.error(`budget evaluation failed for user ${userId}:`, err);
+            logError("budget.evaluate", err, { userId });
           }
           try {
             await evaluateBills(db, env, userId);
           } catch (err) {
-            console.error(`bill evaluation failed for user ${userId}:`, err);
+            logError("bill.evaluate", err, { userId });
           }
         }
       }
     } catch (err) {
       // A missing/invalid config (e.g. no Gmail connected, bad secrets)
       // must never crash the scheduled invocation itself.
-      console.error(`scheduled handler failed for cron ${event.cron}:`, err);
+      logError("scheduled.dispatch", err);
     }
   },
 
@@ -159,7 +167,7 @@ export default {
         if (!client) continue;
         await runCaptureScheduler(db, client, env.CAPTURE_RETRY_QUEUE, message.body.userId, message.body.attempt, { env, waitUntil: ctx ? task => ctx.waitUntil(task) : undefined });
       } catch (err) {
-        console.error("queue message processing failed:", err);
+        logError("queue.process", err, { userId: message.body.userId });
       } finally {
         message.ack();
       }

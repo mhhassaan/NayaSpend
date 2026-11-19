@@ -1,3 +1,5 @@
+import { googleFetch, googleResponseError } from "../adapters/gmailClient";
+import { logError, logOAuthRedirect, requestErrorHandler } from "../errors";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { eq } from "drizzle-orm";
@@ -35,7 +37,7 @@ function consentUrl(clientId: string, redirectUri: string, state: string): strin
 }
 
 async function redirectToConsent(c: Context<{ Bindings: Env; Variables: { user: AuthUser } }>) {
-  const config = loadConfig(c.env);
+  const config = loadConfig(c.env, ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REDIRECT_URI", "TOKEN_ENCRYPTION_KEY", "FRONTEND_BASE_URL"]);
   const nonce = randomNonce();
   const state = await signState(Date.now(), nonce, config.tokenEncryptionKey);
 
@@ -59,6 +61,7 @@ async function redirectToConsent(c: Context<{ Bindings: Env; Variables: { user: 
 // response, so the reconnect round trip (CaptureHealth -> Google -> back)
 // always lands the user back inside the app.
 function redirectToFrontend(c: Context<{ Bindings: Env; Variables: { user: AuthUser } }>, frontendBaseUrl: string, path: string) {
+  logOAuthRedirect("oauth.gmail.callback", path, c.get("user")?.id);
   c.header("Location", `${frontendBaseUrl}${path}`);
   return c.body(null, 302);
 }
@@ -66,10 +69,11 @@ function redirectToFrontend(c: Context<{ Bindings: Env; Variables: { user: AuthU
 // [Phase 8 Task 5] Chained so `typeof authGmailRoutes` carries every
 // route's schema -- see the identical fix/explanation in index.ts.
 export const authGmailRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUser } }>()
+  .onError(requestErrorHandler)
   .get("/connect", requireAuth, (c) => redirectToConsent(c))
   .get("/reconnect", requireAuth, (c) => redirectToConsent(c))
   .get("/callback", async (c) => {
-  const config = loadConfig(c.env);
+  const config = loadConfig(c.env, ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REDIRECT_URI", "TOKEN_ENCRYPTION_KEY", "FRONTEND_BASE_URL"]);
   const toFrontend = (path: string) => redirectToFrontend(c, config.frontendBaseUrl, path);
 
   const state = c.req.query("state");
@@ -83,14 +87,18 @@ export const authGmailRoutes = new Hono<{ Bindings: Env; Variables: { user: Auth
   if (!user) {
     return toFrontend("/capture-health?error=not_authenticated");
   }
+  c.set("user", user);
   const userId = user.id;
 
+  if (c.req.query("error") === "access_denied") return toFrontend("/capture-health?error=access_denied");
   const code = c.req.query("code");
   if (!code) {
     return toFrontend("/capture-health?error=missing_code");
   }
 
-  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+  let tokenResponse: Response;
+  try {
+  tokenResponse = await googleFetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -102,11 +110,18 @@ export const authGmailRoutes = new Hono<{ Bindings: Env; Variables: { user: Auth
     }).toString(),
   });
 
+  } catch (err) {
+    logError("oauth.gmail.exchange", err, { userId });
+    return toFrontend("/capture-health?error=google_unavailable");
+  }
   if (!tokenResponse.ok) {
-    return toFrontend("/capture-health?error=exchange_failed");
+    const err = await googleResponseError(tokenResponse, true, [code, config.gmailClientSecret]);
+    logError("oauth.gmail.exchange", err, { userId });
+    const reason = err.errorType === "unknown" ? "exchange_failed" : err.errorType;
+    return toFrontend(`/capture-health?error=${reason}`);
   }
 
-  const tokenJson = (await tokenResponse.json()) as {
+  const tokenJson = (await tokenResponse.json().catch(() => ({}))) as {
     access_token?: string;
     refresh_token?: string;
     expires_in?: number;

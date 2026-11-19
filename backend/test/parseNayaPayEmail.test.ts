@@ -22,7 +22,7 @@ describe("NayaPay receipt kinds", () => {
     expect(parseNayaPayEmail({ ...cleanTransactionEmail, subject }).confidence).toBe("low");
   });
   test("query contains every scope phrase", () => {
-    expect(NAYAPAY_QUERY).toBe('from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"reversed")');
+    expect(NAYAPAY_QUERY).toBe('from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"reversed" OR subject:"Card Authorization")');
   });
   test("preserves existing spends and PKR amounts", () => {
     expect(parseNayaPayEmail(cleanTransactionEmail)).toEqual({ confidence: "high", direction: "out", amountCents: 125000, vendorRaw: "Starbucks", date: "2026-10-27" });
@@ -72,4 +72,14 @@ test.each(["online", "retail"])("preserves %s spend receipts", channel => {
 test("reversal amount comes from body even when subject differs", () => {
   const email = emailKindFixtures[9].email;
   expect(parseNayaPayEmail({ ...email, subject: "Transaction of Rs. 2,000 reversed" })).toMatchObject({ confidence: "high", amountCents: 110000, direction: "in" });
+});
+
+test.each([
+  ["Unsupported subject", "irrelevant", "Unrecognised email layout"],
+  ["You spent Rs. 10.00 at Store", "No monetary fields", "No amount found"],
+  ["You spent Rs. 10.00", "Amount Paid Rs. 10.00", "No vendor found"],
+  ["You spent Rs. 10.00 at Store", "Amount Paid Rs. 10.00 on 2026-13-01", "date could not be read"],
+  ["You spent Rs. 10.00 at Store", "Transaction Amount Rs. 9.00 Total Amount Rs. 11.00", "Ambiguous foreign transaction total"],
+])("quarantine reason is plain and specific for %s", (subject, bodyText, reason) => {
+  expect(parseNayaPayEmail({ id: "id", threadId: "thread", subject, bodyText, from: "no-reply@nayapay.com", internalDate: "1793491200000" })).toMatchObject({ confidence: "low", reason: expect.stringContaining(reason) });
 });

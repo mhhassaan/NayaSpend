@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   check,
   integer,
+  index,
   sqliteTable,
   text,
   unique,
@@ -83,8 +84,9 @@ export const captureRuns = sqliteTable("capture_runs", {
   lastSuccessfulRun: text("last_successful_run"),
   // One of: success | job_did_not_run | api_call_failed
   runStatus: text("run_status").notNull(),
-  // One of: auth_failure | rate_limit | network_timeout | history_expired | unknown
+  // GmailErrorType from adapters/gmailClient.ts; retained as text for existing rows.
   errorType: text("error_type"),
+  errorDetail: text("error_detail"),
   backfillPageToken: text("backfill_page_token"),
   // Set once Gmail reports no further backfill pages. Distinguishes
   // "backfill finished" from "backfill never started" -- both would
@@ -145,3 +147,51 @@ export const bills = sqliteTable("bills", {
     sql`${table.expectedAmount} = CAST(${table.expectedAmount} AS INTEGER) AND ${table.expectedAmount} > 0`
   ),
 }));
+
+export const cardAuthorizations = sqliteTable("card_authorizations", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().references(() => users.id),
+  gmailMessageId: text("gmail_message_id").notNull().unique(),
+  merchantRaw: text("merchant_raw").notNull(),
+  originalRaw: text("original_raw").notNull(),
+  merchantNormalized: text("merchant_normalized").notNull(),
+  phone: text("phone"), country: text("country"), cardLabel: text("card_label").notNull(),
+  authorizedOn: text("authorized_on").notNull(),
+  isHold: integer("is_hold").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+}, table => ({ userMerchant: index("authorizations_user_merchant").on(table.userId, table.merchantNormalized),
+  holdFlag: check("authorization_hold_flag", sql`${table.isHold} IN (0, 1)`),
+}));
+
+export const subscriptions = sqliteTable("subscriptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().references(() => users.id),
+  merchantNormalized: text("merchant_normalized").notNull(),
+  displayName: text("display_name").notNull(),
+  kind: text("kind", { enum: ["subscription", "trial"] }).notNull(),
+  status: text("status", { enum: ["active", "watching", "ended", "dismissed"] }).notNull(),
+  amountCents: integer("amount_cents"),
+  interval: text("interval", { enum: ["weekly", "monthly", "quarterly", "yearly"] }),
+  nextDueDate: text("next_due_date"), lastChargedOn: text("last_charged_on"),
+  firstSeenOn: text("first_seen_on").notNull(), trialEndsOn: text("trial_ends_on"),
+  source: text("source", { enum: ["known_vendor", "recurring", "authorization", "manual"] }).notNull(),
+  userLocked: integer("user_locked").notNull().default(0),
+  convertedFromTrial: integer("converted_from_trial").notNull().default(0),
+  dismissedReason: text("dismissed_reason"),
+  createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, table => ({ merchantPerUser: unique().on(table.userId, table.merchantNormalized),
+  amountPositive: check("subscription_amount_positive", sql`${table.amountCents} IS NULL OR (typeof(${table.amountCents}) = 'integer' AND ${table.amountCents} > 0)`),
+  kindValid: check("subscription_kind_valid", sql`${table.kind} IN ('subscription', 'trial')`),
+  statusValid: check("subscription_status_valid", sql`${table.status} IN ('active', 'watching', 'ended', 'dismissed')`),
+  intervalValid: check("subscription_interval_valid", sql`${table.interval} IS NULL OR ${table.interval} IN ('weekly', 'monthly', 'quarterly', 'yearly')`),
+  sourceValid: check("subscription_source_valid", sql`${table.source} IN ('known_vendor', 'recurring', 'authorization', 'manual')`),
+}));
+
+export const notificationPreferences = sqliteTable("notification_preferences", {
+  userId: integer("user_id").primaryKey().references(() => users.id),
+  budgetAlerts: integer("budget_alerts").notNull().default(1),
+  billReminders: integer("bill_reminders").notNull().default(1),
+  captureProblems: integer("capture_problems").notNull().default(1),
+  trialCheckins: integer("trial_checkins").notNull().default(0),
+  updatedAt: text("updated_at").notNull(),
+});

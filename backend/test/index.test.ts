@@ -97,7 +97,7 @@ describe("scheduled handler", () => {
     expect(run.runStatus).toBe("success");
   });
 
-  test("[C6] a revoked refresh token records an auth_failure instead of crashing the scheduled handler", async () => {
+  test("[C6] a revoked refresh token records a token_revoked instead of crashing the scheduled handler", async () => {
     const db = drizzle(env.DB);
     await db.insert(gmailCredentials).values({ userId,
       encryptedAccessToken: await encryptToken("stale-access-token", testEnv.TOKEN_ENCRYPTION_KEY),
@@ -116,7 +116,7 @@ describe("scheduled handler", () => {
 
     const [run] = await db.select().from(captureRuns);
     expect(run.runStatus).toBe("api_call_failed");
-    expect(run.errorType).toBe("auth_failure");
+    expect(run.errorType).toBe("token_revoked");
   });
 
   test("the watchdog cron actually calls the notification engine when capture_runs shows a failure", async () => {
@@ -348,7 +348,7 @@ test("[Review Focus] the capture cron processes every connected user, and one us
   }));
   await runCron("0 * * * *");
   const runs = await db.select().from(captureRuns);
-  expect(runs.find(run => run.userId === userId)).toMatchObject({ runStatus: "api_call_failed", errorType: "auth_failure" });
+  expect(runs.find(run => run.userId === userId)).toMatchObject({ runStatus: "api_call_failed", errorType: "token_revoked" });
   expect(runs.find(run => run.userId === other.userId)).toMatchObject({ runStatus: "success" });
 });
 

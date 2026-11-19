@@ -1,7 +1,14 @@
 // Sender/subject scope shared by backfill and expired-history recovery.
-export const NAYAPAY_QUERY = 'from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"reversed")';
+export const NAYAPAY_QUERY = 'from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"reversed" OR subject:"Card Authorization")';
 
 export type GmailErrorType =
+  | "token_revoked"
+  | "client_misconfigured"
+  | "google_unavailable"
+  | "insufficient_permissions"
+  | "api_not_enabled"
+  | "quota_exceeded"
+  | "message_fetch_failed"
   | "auth_failure"
   | "rate_limit"
   | "network_timeout"
@@ -11,24 +18,97 @@ export type GmailErrorType =
 export class GmailApiError extends Error {
   readonly status: number;
   readonly errorType: GmailErrorType;
+  readonly detail: string;
+  readonly code: string;
 
-  constructor(status: number, errorType: GmailErrorType, message: string) {
+  constructor(status: number, errorType: GmailErrorType, message: string, detail?: string) {
     super(message);
     this.name = "GmailApiError";
     this.status = status;
     this.errorType = errorType;
+    this.code = errorType;
+    this.detail = safeGoogleDetail(detail ?? `HTTP ${status}`);
   }
 }
 
-function classifyStatus(status: number): GmailErrorType {
-  if (status === 401 || status === 403) return "auth_failure";
-  if (status === 429) return "rate_limit";
-  return "unknown";
+/** Only selected Google reason fields are retained, never response bodies. */
+export function safeGoogleDetail(value: string): string {
+  return value.replace(/(?:Bearer\s+)[^\s,;]+/gi, "[redacted]")
+    .replace(/(?:access_token|refresh_token|client_secret|cookie|authorization)[\s"']*[:=][\s"']*[^\s,;"']+/gi, "[redacted]")
+    .replace(/\b(?:ya29\.[\w.-]+|1\/\/[\w.-]+|GOCSPX-[\w-]+)\b/g, "[redacted]")
+    .replace(/[\r\n\t]/g, " ").slice(0, 300);
+}
+
+async function readGoogleReason(response: Response): Promise<{ code: string; description: string }> {
+  try {
+    const body = await response.json() as { error?: unknown; error_description?: unknown };
+    if (!body || typeof body !== "object") return { code: "", description: "" };
+    if (typeof body.error === "string") return {
+      code: body.error,
+      description: typeof body.error_description === "string" ? body.error_description : "",
+    };
+    const error = body.error as { errors?: { reason?: unknown }[]; status?: unknown } | undefined;
+    const reason = error?.errors?.[0]?.reason ?? error?.status;
+    return { code: typeof reason === "string" ? reason : "", description: "" };
+  } catch {
+    // Empty/HTML error bodies are common during upstream outages. Keep status only.
+    return { code: "", description: "" };
+  }
+}
+
+export async function googleResponseError(response: Response, tokenEndpoint = false, secrets: readonly string[] = []): Promise<GmailApiError> {
+  const raw = await readGoogleReason(response);
+  const redact = (value: string) => secrets.filter(Boolean).reduce((text, secret) => text.split(secret).join("[redacted]"), value);
+  const code = safeGoogleDetail(redact(raw.code));
+  const description = safeGoogleDetail(redact(raw.description));
+  const detail = safeGoogleDetail(code ? `${code}${description ? `: ${description}` : ""}` : `HTTP ${response.status}`);
+  let type: GmailErrorType = "unknown";
+  let message = `Google could not complete the request (${detail}). Try again; contact the app owner if it continues.`;
+  if (response.status === 429) {
+    type = "rate_limit"; message = "Gmail asked us to slow down. Retrying automatically.";
+  } else if (response.status >= 500 || code === "temporarily_unavailable" || code === "server_error") {
+    type = "google_unavailable"; message = "Google is not responding on its side. We'll retry automatically; nothing for you to do.";
+  } else if (tokenEndpoint && code === "invalid_grant") {
+    type = "token_revoked";
+    message = `Google rejected the saved Gmail login (${detail}). The login was revoked or expired; the user needs to reconnect Gmail.`;
+  } else if (tokenEndpoint && /^(invalid_client|unauthorized_client|invalid_scope|redirect_uri_mismatch|invalid_redirect_uri)$/.test(code)) {
+    type = "client_misconfigured";
+    message = `The app's Google client ID/secret is wrong or was rotated (${detail}). Reconnecting will not help; the owner must check Worker secrets GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET and the Google scope and redirect URI settings.`;
+  } else if (code === "insufficientPermissions" || code === "ACCESS_TOKEN_SCOPE_INSUFFICIENT") {
+    type = "insufficient_permissions"; message = "Gmail read access was not granted. Reconnect Gmail and select the permission to read email.";
+  } else if (code === "accessNotConfigured" || code === "SERVICE_DISABLED") {
+    type = "api_not_enabled"; message = "The Gmail API is not enabled on our side. The app owner needs to enable it in the Google Cloud project.";
+  } else if (["quotaExceeded", "dailyLimitExceeded", "RESOURCE_EXHAUSTED"].includes(code)) {
+    type = "quota_exceeded"; message = "Google's daily Gmail quota has been reached. Capture will retry automatically after the quota resets.";
+  } else if (["rateLimitExceeded", "userRateLimitExceeded"].includes(code)) {
+    type = "rate_limit"; message = "Gmail asked us to slow down. Retrying automatically.";
+  } else if (!tokenEndpoint && response.status === 401) {
+    type = "auth_failure"; message = "Gmail could not verify the saved login. Reconnect Gmail to resume capturing.";
+  } else if (!tokenEndpoint && response.status === 404) {
+    type = "message_fetch_failed"; message = "This email could not be fetched; it may have been deleted. Retry the backfill to check again.";
+  }
+  return new GmailApiError(response.status, type, message, detail);
+}
+
+export async function googleFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try { return await fetch(input, init); }
+  catch {
+    throw new GmailApiError(0, "network_timeout", "Google could not be reached. We'll retry automatically; nothing for you to do.", "Google network request failed or timed out");
+  }
+}
+
+async function readGoogleJson<T>(response: Response): Promise<T> {
+  try {
+    const value: unknown = await response.json();
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid JSON shape");
+    return value as T;
+  } catch {
+    throw new GmailApiError(response.status, "unknown", "Google returned an unreadable response. Try again; contact the app owner if it continues.", `HTTP ${response.status}: invalid Google response`);
+  }
 }
 
 async function throwForFailedResponse(response: Response): Promise<never> {
-  const errorType = classifyStatus(response.status);
-  throw new GmailApiError(response.status, errorType, `Gmail API request failed with status ${response.status}`);
+  throw await googleResponseError(response);
 }
 
 export type GmailMessageSummary = { id: string };
@@ -45,7 +125,8 @@ export type GmailMessage = {
 export type GmailClient = {
   listMessages(
     pageToken: string | undefined,
-    maxResults: number
+    maxResults: number,
+    query?: string
   ): Promise<{ messages: GmailMessageSummary[]; nextPageToken?: string }>;
   getMessage(id: string): Promise<GmailMessage>;
   listHistory(
@@ -136,30 +217,30 @@ export function createGmailClient(accessToken: string): GmailClient {
   const authHeaders = { Authorization: `Bearer ${accessToken}` };
 
   return {
-    async listMessages(pageToken, maxResults) {
+    async listMessages(pageToken, maxResults, query) {
       const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages");
-      url.searchParams.set("q", NAYAPAY_QUERY);
+      url.searchParams.set("q", query ?? NAYAPAY_QUERY);
       url.searchParams.set("maxResults", String(maxResults));
       if (pageToken) url.searchParams.set("pageToken", pageToken);
 
-      const response = await fetch(url.toString(), { headers: authHeaders });
+      const response = await googleFetch(url.toString(), { headers: authHeaders });
       if (!response.ok) await throwForFailedResponse(response);
 
-      const json = (await response.json()) as {
+      const json = (await readGoogleJson<{
         messages?: GmailMessageSummary[];
         nextPageToken?: string;
-      };
+      }>(response));
       return { messages: json.messages ?? [], nextPageToken: json.nextPageToken };
     },
 
     async getMessage(id) {
-      const response = await fetch(
+      const response = await googleFetch(
         `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}`,
         { headers: authHeaders }
       );
       if (!response.ok) await throwForFailedResponse(response);
 
-      const json = (await response.json()) as {
+      const json = (await readGoogleJson<{
         id: string;
         threadId: string;
         internalDate: string;
@@ -169,7 +250,8 @@ export function createGmailClient(accessToken: string): GmailClient {
           body?: { data?: string };
           parts?: GmailMessagePart[];
         };
-      };
+      }>(response));
+      if (!json.payload || !Array.isArray(json.payload.headers) || typeof json.id !== "string") throw new GmailApiError(response.status, "unknown", "Google returned an incomplete email response. Retry the backfill.", "Google email response missing required fields");
 
       return {
         id: json.id,
@@ -192,7 +274,7 @@ export function createGmailClient(accessToken: string): GmailClient {
       url.searchParams.set("labelId", "INBOX");
       if (pageToken) url.searchParams.set("pageToken", pageToken);
 
-      const response = await fetch(url.toString(), { headers: authHeaders });
+      const response = await googleFetch(url.toString(), { headers: authHeaders });
       if (!response.ok) {
         // A too-old startHistoryId (long outage, expired watermark) comes
         // back as 404, distinct from every other failure -- the caller
@@ -203,11 +285,11 @@ export function createGmailClient(accessToken: string): GmailClient {
         await throwForFailedResponse(response);
       }
 
-      const json = (await response.json()) as {
+      const json = (await readGoogleJson<{
         history?: { messagesAdded?: { message: { id: string } }[] }[];
         historyId?: string;
         nextPageToken?: string;
-      };
+      }>(response));
 
       const addedMessageIds = (json.history ?? []).flatMap(
         (entry) => entry.messagesAdded?.map((added) => added.message.id) ?? []
@@ -217,12 +299,13 @@ export function createGmailClient(accessToken: string): GmailClient {
     },
 
     async getCurrentHistoryId() {
-      const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
+      const response = await googleFetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
         headers: authHeaders,
       });
       if (!response.ok) await throwForFailedResponse(response);
 
-      const json = (await response.json()) as { historyId: string };
+      const json = await readGoogleJson<{ historyId: string }>(response);
+      if (typeof json.historyId !== "string" || !json.historyId) throw new GmailApiError(response.status, "unknown", "Google returned no inbox position. Try the backfill again.", "Google profile missing historyId");
       return json.historyId;
     },
   };

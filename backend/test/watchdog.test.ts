@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { drizzle } from "drizzle-orm/d1";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { captureRuns, gmailCredentials } from "../src/db/schema";
-import { checkCaptureHealth } from "../src/services/watchdog";
+import { checkCaptureHealth, reasonFor } from "../src/services/watchdog";
 
 async function connectGmail(db: ReturnType<typeof drizzle>) {
   await db.insert(gmailCredentials).values({ userId,
@@ -187,4 +187,14 @@ test("[Review Focus] watchdog compares only the requested user's credentials and
   await db.insert(captureRuns).values({ userId, runStatus: "success", lastAttemptedRun: now, lastSuccessfulRun: now });
   expect(await checkCaptureHealth(db, testEnv, userId)).toEqual({ escalated: false });
   expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["token_revoked", "reconnect"], ["client_misconfigured", "app owner"],
+  ["google_unavailable", "retry automatically"], ["network_timeout", "retry automatically"],
+  ["rate_limit", "retry automatically"], ["quota_exceeded", "resets"],
+  ["insufficient_permissions", "read email"], ["api_not_enabled", "Google Cloud"],
+  ["message_fetch_failed", "backfill"], ["history_expired", "last backfill"], ["unknown", "app owner"],
+])("watchdog names the action for %s", (errorType, action) => {
+  expect(reasonFor({ runStatus: "api_call_failed", errorType })).toContain(action);
 });

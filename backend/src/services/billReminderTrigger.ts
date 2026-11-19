@@ -1,3 +1,4 @@
+import { isNotificationEnabled } from "./notificationPreferences";
 import { eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { bills } from "../db/schema";
@@ -17,6 +18,7 @@ export async function evaluateBills(
   env: Partial<ConfigEnv>,
   userId: number
 ): Promise<{ reminded: string[] }> {
+  if (!(await isNotificationEnabled(db, userId, "billReminders"))) return { reminded: [] };
   const todayUtcMs = startOfTodayUtcMs();
   const reminded: string[] = [];
 
