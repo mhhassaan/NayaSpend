@@ -1,144 +1,71 @@
-import { ApiError, errorText } from "../api/errors";
-import { motion, useReducedMotion } from "motion/react";
-import { TransactionDetailPanel } from "../components/TransactionDetailPanel";
-import { TransactionsEmptyIllustration } from "../components/illustrations";
-import { useEffect, useMemo, useState } from "react";
-import { NavLink } from "react-router-dom";
-import { PlusIcon, StatementUploadIcon } from "../components/icons";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ApiError, errorText } from "../api/errors";
 import { apiClient } from "../api/client";
-import { Button, EmptyState, showError } from "../components";
-import { MerchantMark } from "../components/MerchantMark";
-import type { Transaction } from "../types/transaction";
-import { formatCents } from "../utils/money";
-import { maskAccountNumbers } from "../utils/mask";
+import { Greeting } from "../components/dashboard/Greeting";
+import type { Greeting as GreetingText } from "../components/dashboard/greetingText";
+import { MonthRuler } from "../components/dashboard/MonthRuler";
+import { currentMonth, monthName } from "../components/dashboard/model";
+import { useSessionUser } from "../lib/session";
+import { FirstRun } from "../components/transactions/FirstRun";
+import { HeaderMenu } from "../components/transactions/HeaderMenu";
+import { ListPane } from "../components/transactions/ListPane";
+import { MonthOverview, PurchaseDetail, type BudgetsState } from "../components/transactions/DetailPane";
+import { TransactionsSkeleton } from "../components/transactions/Skeleton";
+import { useTransactionActions } from "../components/transactions/useTransactionActions";
+import {
+  byNewest, categoryList, categoryToken, flagged, live, matchRow, monthOf, nameOf, plural, REVIEW_TOKEN, sentence, spendByMonth, validMonth, type Token,
+} from "../components/transactions/model";
+import type { Budget, Transaction } from "../types/transaction";
+import "../components/dashboard/month-dashboard.css";
+import "../components/transactions/transactions.css";
 
-// A statement-sourced vendorRaw is the statement's own Description column,
-// which can carry an account number or IBAN verbatim -- mask it here
-// (and everywhere outside the upload's own flow), never on the page the
-// user views right after uploading.
-function displayVendor(transaction: Transaction): string {
-  return transaction.source === "statement_import" ? maskAccountNumbers(transaction.vendorRaw) : transaction.vendorRaw;
+// The Transactions page, built from draft T5 "Split + context" (decided 2026-11-28):
+// a month ruler over one card, the list on the left, the selected purchase (or the month) on the right.
+
+const WIDE = "(min-width:1000px)";
+function useWide() {
+  const [wide, setWide] = useState(() => typeof matchMedia !== "function" || matchMedia(WIDE).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(WIDE);
+    const on = () => setWide(m.matches);
+    m.addEventListener?.("change", on);
+    return () => m.removeEventListener?.("change", on);
+  }, []);
+  return wide;
 }
 
-const SOURCE_LABEL: Record<Transaction["source"], string> = {
-  gmail_email: "NayaPay email",
-  statement_import: "Statement",
-  manual_missed: "Typed by you",
-};
-
-// Pending and discarded rows stay visible in the feed but are left out of the
-// month's totals until the person confirms them.
-function isCounted(t: Transaction): boolean {
-  return t.reviewStatus === "committed" && t.dedupResolution !== "discarded";
-}
-
-const monthOf = (t: Transaction) => t.date.slice(0, 7);
-
-function monthLabel(key: string, short = false, withYear = false): string {
-  const [y, m] = key.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-GB", short ? { month: "short", ...(withYear ? { year: "2-digit" } : {}), timeZone: "UTC" } : { month: "long", year: "numeric", timeZone: "UTC" });
-}
-
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-function dayLabel(date: string): string {
-  const now = new Date();
-  if (date === iso(now)) return "Today";
-  const y = new Date(now);
-  y.setDate(y.getDate() - 1);
-  if (date === iso(y)) return "Yesterday";
-  return new Date(`${date}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-}
-
-function statusChips(t: Transaction): string[] {
-  const chips: string[] = [];
-  if (t.reviewStatus === "pending_review") chips.push("Needs review");
-  if (t.dedupResolution === "pending") chips.push("Possible duplicate");
-  else if (t.dedupResolution === "confirmed_distinct") chips.push("Separate purchase");
-  else if (t.dedupResolution === "kept") chips.push("Duplicate kept");
-  if (t.suggestion && t.suggestionStatus === "pending") chips.push("Suggested category");
-  return chips;
-}
-
-function Amount({ cents }: { cents: number }) {
+function Header({ greeting, gkey, review }: { greeting: GreetingText; gkey: string; review?: { count: number; on: boolean; toggle: () => void } }) {
   return (
-    <span className="inline-flex items-baseline gap-1 whitespace-nowrap font-display text-[15px] font-medium tabular-nums text-text-primary">
-      {cents !== 0 && <span aria-hidden="true">{cents < 0 ? "\u2212" : "+"}</span>}
-      <span>{formatCents(Math.abs(cents))}</span>
-    </span>
+    <header className="nd-head">
+      <div className="nd-head-l"><Greeting key={gkey} g={greeting} /></div>
+      <div className="nd-acts">
+        {review && (review.count > 0
+          ? (
+            <button
+              type="button"
+              className="tx-pill"
+              aria-pressed={review.on}
+              aria-label={review.on ? `${review.count} to review, showing only these. Press to show everything.` : `${review.count} to review. Press to show only these.`}
+              onClick={review.toggle}
+            >
+              <i className="tx-dot" aria-hidden="true" />
+              <span>{review.count} to review</span>
+            </button>
+          )
+          : <span className="tx-allok">All counted <span aria-hidden="true">✓</span></span>)}
+        <Link className="nd-btn is-primary" to="/log-transaction">+ Add transaction</Link>
+        <HeaderMenu />
+      </div>
+    </header>
   );
 }
-
-function TransactionRow({ transaction, active, onOpen }: { transaction: Transaction; active: boolean; onOpen: (transaction: Transaction) => void }) {
-  const chips = statusChips(transaction);
-  const name = displayVendor(transaction);
-  return (
-    <li className={`flex items-center gap-3 border-b border-border px-2 py-3.5 last:border-b-0 ${active ? "rounded-md bg-light-purple" : ""}`}>
-      <MerchantMark name={name} logoUrl={null} />
-      <div className="min-w-0 flex-1">
-        <p className="break-words font-body text-[15px] font-semibold text-text-primary">{name}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <button
-            type="button"
-            onClick={() => onOpen(transaction)}
-            className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full px-2.5 font-body text-[13px] text-text-secondary transition-transform duration-150 active:scale-[0.97] hover:bg-silver-frost"
-          >
-            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />
-            {transaction.category}
-          </button>
-          {chips.map((chip) => (
-            <span key={chip} className="rounded-sm bg-light-purple px-2 py-0.5 font-body text-[12px] text-text-primary">
-              {chip}
-            </span>
-          ))}
-        </div>
-      </div>
-      <div className="flex shrink-0 flex-col items-end gap-1.5">
-        <Amount cents={transaction.amount} />
-        {transaction.reviewStatus === "pending_review" && (
-          <button
-            type="button"
-            className="min-h-[32px] rounded-sm border border-border px-3 font-body text-[13px] font-semibold text-text-primary transition-transform duration-150 active:scale-[0.97] hover:bg-silver-frost"
-            onClick={() => onOpen(transaction)}
-          >
-            Resolve
-          </button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-type Filters = { category: string; status: "" | "review" | "duplicate"; source: "" | Transaction["source"] };
-const NO_FILTERS: Filters = { category: "", status: "", source: "" };
-
-function matches(t: Transaction, search: string, f: Filters): boolean {
-  const q = search.trim().toLowerCase();
-  if (q) {
-    const hay = [displayVendor(t), t.category, formatCents(Math.abs(t.amount)), String(Math.abs(t.amount) / 100)].join(" ").toLowerCase();
-    if (!hay.includes(q)) return false;
-  }
-  if (f.category && t.category !== f.category) return false;
-  if (f.status === "review" && t.reviewStatus !== "pending_review") return false;
-  if (f.status === "duplicate" && t.dedupResolution !== "pending") return false;
-  if (f.source && t.source !== f.source) return false;
-  return true;
-}
-
-const selectClass = "min-h-[40px] rounded-sm border border-border bg-bg-surface px-3 font-body text-[14px] text-text-primary";
-const PAGE = 60;
 
 export function Transactions() {
-  const [activeTransaction, setActiveTransaction] = useState<Transaction | null>(null);
-  const reduceMotion = useReducedMotion();
-  const [direction, setDirection] = useState<"All" | "Money out" | "Money in">("All");
-  const [month, setMonth] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
-
+  const user = useSessionUser();
+  const hour = new Date().getHours();
   const query = useQuery({
     queryKey: ["transactions"],
     queryFn: async () => {
@@ -147,276 +74,334 @@ export function Transactions() {
       return (await res.json()) as Transaction[];
     },
   });
+  const budgetsQuery = useQuery({
+    queryKey: ["budgets"],
+    queryFn: async () => {
+      const res = await apiClient.budgets.$get();
+      if (!res.ok) throw await ApiError.fromResponse(res);
+      return (await res.json()) as Budget[];
+    },
+  });
+
+  const all = query.data;
+  const rows = useMemo(() => (all ?? []).filter(live), [all]);
+
+  if (!all) {
+    const failed = query.isError;
+    const say = failed
+      ? { pre: "", fx: "We couldn’t reach", post: " your purchases right now.", emoji: "🌧️" }
+      : { pre: "Getting ", fx: "your purchases", post: " ready.", emoji: "⏳" };
+    return (
+      <div className="nd tx">
+        <Header greeting={sentence(hour, user?.displayName, say)} gkey={failed ? "err" : "load"} />
+        {failed ? (
+          <section className="tx-card tx-fail" role="alert">
+            <h2>We couldn’t load your purchases.</h2>
+            <p>{errorText(query.error)}</p>
+            <button type="button" className="tx-btn primary" onClick={() => void query.refetch()}>Try again</button>
+          </section>
+        ) : <TransactionsSkeleton />}
+      </div>
+    );
+  }
+
+  if (!rows.length) {
+    return (
+      <div className="nd tx">
+        <Header greeting={sentence(hour, user?.displayName, { pre: "", fx: "No purchases", post: " are recorded yet.", emoji: "🌱" })} gkey="first" />
+        <FirstRun />
+      </div>
+    );
+  }
+
+  const budgets: BudgetsState = { data: budgetsQuery.data ?? null, loading: budgetsQuery.isPending, failed: budgetsQuery.isError, retry: () => void budgetsQuery.refetch() };
+  return <Workspace all={all} rows={rows} budgets={budgets} hour={hour} displayName={user?.displayName} />;
+}
+
+function Workspace({ all, rows, budgets, hour, displayName }: { all: Transaction[]; rows: Transaction[]; budgets: BudgetsState; hour: number; displayName?: string }) {
+  const now = currentMonth();
+  const wide = useWide();
+  const actions = useTransactionActions();
+  const [params, setParams] = useSearchParams();
+  const [tokens, setTokens] = useState<Token[]>([]);
+  const [q, setQ] = useState("");
+  const [sheet, setSheet] = useState(false);
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const splitRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const how = useRef<"ptr" | "key">("key");
+  const centre = useRef(false);
+
+  /* ---------- where we are: ?month and ?id ---------- */
+  const first = useMemo(() => {
+    const months = rows.map(monthOf).filter((m) => m <= now).sort();
+    return months[0] ?? now;
+  }, [rows, now]);
+  const rawId = params.get("id");
+  const idNum = rawId && /^\d+$/.test(rawId) ? Number(rawId) : null;
+  const idRow = idNum != null ? rows.find((t) => t.id === idNum) ?? null : null;
+  const rawMonth = params.get("month");
+  const wanted = validMonth(rawMonth) ? rawMonth : idRow ? monthOf(idRow) : now;
+  const month = wanted > now ? now : wanted < first ? first : wanted;
+  const selected = idRow && monthOf(idRow) === month ? idRow : null;
+
+  const update = useCallback((patch: { month?: string | null; id?: number | null }) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      for (const [k, v] of Object.entries(patch)) { if (v == null) next.delete(k); else next.set(k, String(v)); }
+      return next;
+    }, { replace: true });
+  }, [setParams]);
+
+  /* ---------- the month's rows, and what the search leaves ---------- */
+  const monthRows = useMemo(() => rows.filter((t) => monthOf(t) === month).sort(byNewest), [rows, month]);
+  const filtered = useMemo(() => monthRows.filter((t) => matchRow(t, tokens, q)), [monthRows, tokens, q]);
+  const reviewN = useMemo(() => monthRows.filter(flagged).length, [monthRows]);
+  const categories = useMemo(() => categoryList(all), [all]);
+  const spend = useMemo(() => spendByMonth(rows), [rows]);
+  const reviewOn = tokens.some((k) => k.id === REVIEW_TOKEN.id);
+
+  /* ---------- selection ---------- */
+  const rescue = useCallback(() => {
+    const a = document.activeElement;
+    if (a && a !== document.body && document.contains(a)) return;
+    (wide ? listRef.current : closeRef.current)?.focus({ preventScroll: true });
+  }, [wide]);
+
+  const select = useCallback((id: number | null, via: "ptr" | "key" = "key") => {
+    how.current = via;
+    update({ id, month: id == null ? undefined : month });
+  }, [month, update]);
+
+  // On load: the first purchase that needs a look in this month, otherwise the month overview.
+  const booted = useRef(false);
+  useEffect(() => {
+    if (booted.current) return;
+    booted.current = true;
+    if (idNum != null) return;
+    const pick = monthRows.find(flagged);
+    if (pick) { centre.current = true; update({ id: pick.id, month }); }
+    // Runs once, with the first data.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep the place: a stale id goes away, and a purchase the search no longer shows hands over to its neighbour.
+  const lastIdx = useRef(0);
+  useEffect(() => {
+    if (idNum == null) return;
+    if (!selected) { update({ id: null }); return; }
+    const i = filtered.findIndex((t) => t.id === selected.id);
+    if (i >= 0) { lastIdx.current = i; return; }
+    const next = filtered[Math.min(lastIdx.current, filtered.length - 1)];
+    update({ id: next?.id ?? null });
+    setTimeout(rescue, 60);
+  }, [idNum, selected, filtered, update, rescue]);
 
   useEffect(() => {
-    if (query.isError) showError(errorText(query.error));
-  }, [query.isError, query.error]);
+    if (!selected) return;
+    const row = document.getElementById(`tx-r${selected.id}`);
+    row?.scrollIntoView?.({ block: centre.current ? "center" : "nearest" });
+    centre.current = false;
+    if (detailRef.current) detailRef.current.scrollTop = 0;
+  }, [selected?.id]);
 
-  const transactions = query.data;
-  const byDirection = useMemo(
-    () => (transactions ?? []).filter((t) => (direction === "Money out" ? t.amount < 0 : direction === "Money in" ? t.amount > 0 : true)),
-    [transactions, direction],
-  );
-  const months = useMemo(() => [...new Set(byDirection.map(monthOf))].sort().reverse(), [byDirection]);
-  const activeMonth = month && months.includes(month) ? month : months[0];
-  const inMonth = useMemo(() => byDirection.filter((t) => monthOf(t) === activeMonth), [byDirection, activeMonth]);
-  const categories = useMemo(() => [...new Set((transactions ?? []).map((t) => t.category))].sort(), [transactions]);
-  const visible = useMemo(
-    () => inMonth.filter((t) => t.dedupResolution !== "discarded" && matches(t, search, filters)).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id),
-    [inMonth, search, filters],
-  );
-  const pending = useMemo(() => (transactions ?? []).filter((t) => t.reviewStatus === "pending_review"), [transactions]);
+  const move = useCallback((delta: number, edge?: "home" | "end") => {
+    if (!filtered.length) return;
+    const i = filtered.findIndex((t) => t.id === selected?.id);
+    const n = edge === "home" ? 0 : edge === "end" ? filtered.length - 1 : Math.max(0, Math.min(filtered.length - 1, (i < 0 ? (delta > 0 ? -1 : 0) : i) + delta));
+    select(filtered[n].id, "key");
+  }, [filtered, selected?.id, select]);
 
-  const header = (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="font-body text-[20px] font-semibold">Transactions</h1>
-      <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="Transaction direction" className="flex flex-wrap gap-1">
-          {(["All", "Money out", "Money in"] as const).map((label) => (
-            <Button key={label} type="button" variant={direction === label ? "primary" : "secondary"}
-              aria-pressed={direction === label} onClick={() => { setDirection(label); setLimit(PAGE); }} className="px-3 py-2">
-              {label}
-            </Button>
-          ))}
-        </div>
-        <NavLink
-          to="/statement-upload"
-          className="flex items-center gap-2 rounded-sm border border-mid-grey bg-hyper-white px-4 py-2 font-body text-[15px] font-semibold text-blackberry"
-        >
-          <StatementUploadIcon aria-hidden="true" />
-          Upload statement
-        </NavLink>
-        <NavLink
-          to="/log-transaction"
-          className="flex items-center gap-2 rounded-md bg-accent px-4 py-2 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
-        >
-          <PlusIcon />
-          Log transaction
-        </NavLink>
-      </div>
-    </div>
-  );
+  /* ---------- below 1000px the detail is a sheet ---------- */
+  const openSheet = useCallback(() => {
+    if (wide || !selected) return;
+    opener.current = document.activeElement as HTMLElement | null;
+    setSheet(true);
+  }, [wide, selected]);
+  const closeSheet = useCallback((silent = false) => {
+    setSheet((open) => {
+      if (open && !silent) {
+        const back = opener.current && document.contains(opener.current) && opener.current !== document.body ? opener.current : listRef.current;
+        setTimeout(() => back?.focus({ preventScroll: true }), 0);
+      }
+      return false;
+    });
+  }, []);
+  const sheetOpen = sheet && !wide;
+  useEffect(() => { if (wide) setSheet(false); }, [wide]);
+  useEffect(() => { setSheet(false); }, [month]);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    document.body.classList.add("tx-sheet-open");
+    const id = requestAnimationFrame(() => closeRef.current?.focus({ preventScroll: true }));
+    return () => { document.body.classList.remove("tx-sheet-open"); cancelAnimationFrame(id); };
+  }, [sheetOpen]);
 
-  if (query.isPending) {
-    return (
-      <div className="flex flex-col gap-4">
-        {header}
-        <div data-testid="transactions-skeleton" className="flex flex-col gap-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-16 animate-pulse rounded-xl bg-mid-grey" />
-          ))}
-        </div>
-      </div>
-    );
+  /* ---------- search ---------- */
+  const addToken = useCallback((t: Token) => setTokens((cur) => (cur.some((k) => k.id === t.id) ? cur : [...cur, t])), []);
+  const removeToken = useCallback((id: string) => setTokens((cur) => cur.filter((k) => k.id !== id)), []);
+  const clearAll = useCallback(() => { setTokens([]); setQ(""); }, []);
+  const toggleReview = useCallback(() => setTokens((cur) => (cur.some((k) => k.id === REVIEW_TOKEN.id) ? cur.filter((k) => k.id !== REVIEW_TOKEN.id) : [...cur, REVIEW_TOKEN])), []);
+
+  function goMonth(ym: string) {
+    if (ym === month) return;
+    setSheet(false);
+    update({ month: ym, id: null });
   }
 
-  if (query.isError) {
-    return (
-      <div className="flex flex-col gap-4">
-        {header}
-        <div className="flex flex-col items-center gap-4 p-8 text-center">
-          <p className="font-body text-[18px] text-text-secondary">{errorText(query.error)}</p>
-          <button
-            type="button"
-            className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
-            onClick={() => query.refetch()}
-          >
-            Retry
-          </button>
-        </div>
-      </div>
-    );
+  function jump(id: number) {
+    const o = rows.find((t) => t.id === id);
+    if (!o) return;
+    if (monthOf(o) !== month || !matchRow(o, tokens, q)) clearAll();
+    how.current = "ptr";
+    centre.current = true;
+    update({ month: monthOf(o), id: o.id });
   }
 
-  if (byDirection.length === 0) {
-    return (
-      <div className="flex flex-col gap-4">
-        {header}
-        <div className="flex min-h-[55vh] items-center justify-center">
-          <EmptyState
-            icon={<TransactionsEmptyIllustration />}
-            message={(transactions ?? []).length === 0 || direction === "All"
-              ? "No transactions yet."
-              : direction === "Money out" ? "No outflow transactions yet." : "No inflow transactions yet."}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  const spent = inMonth.filter((t) => isCounted(t) && t.amount < 0).reduce((n, t) => n - t.amount, 0);
-  const received = inMonth.filter((t) => isCounted(t) && t.amount > 0).reduce((n, t) => n + t.amount, 0);
-  const shown = visible.slice(0, limit);
-  const days = [...new Set(shown.map((t) => t.date))];
-  const activeFilterCount = Object.values(filters).filter(Boolean).length + (search.trim() ? 1 : 0);
-  const clearAll = () => {
-    setSearch("");
-    setFilters(NO_FILTERS);
+  /* ---------- keyboard ---------- */
+  const keys = useRef<(e: KeyboardEvent) => void>();
+  keys.current = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tg = e.target as HTMLElement;
+    if (sheetOpen) {
+      if (e.key === "Escape") { e.preventDefault(); closeSheet(); }
+      else if (e.key === "Tab" && detailRef.current) {
+        const f = [...detailRef.current.querySelectorAll<HTMLElement>("button:not([disabled]),input:not([disabled]),a[href]")].filter((n) => !n.closest("[aria-hidden=true]"));
+        if (!f.length) return;
+        const a = f[0], z = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+        else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+        else if (!detailRef.current.contains(document.activeElement)) { e.preventDefault(); a.focus(); }
+      }
+      return;
+    }
+    const typing = !!tg.matches?.("input,textarea,select,[contenteditable]");
+    if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return; }
+    if (e.key === "Escape" && !typing && (tokens.length || q) && !tg.closest?.(".nd-menu, .tx-pop")) { clearAll(); return; }
+    if (typing || tg.closest?.(".nd-ruler, .nd-more, .tx-tok, .tx-detail, .tx-sug")) return;
+    if (tg.closest?.("button,a") && tg !== listRef.current) return;
+    const k = e.key;
+    if (k === "ArrowDown" || k === "j") { e.preventDefault(); move(1); }
+    else if (k === "ArrowUp" || k === "k") { e.preventDefault(); move(-1); }
+    else if ((k === "Home" || k === "End") && tg === listRef.current) { e.preventDefault(); move(0, k === "Home" ? "home" : "end"); }
+    else if (k === "Enter" && tg === listRef.current) {
+      e.preventDefault();
+      if (!wide) openSheet();
+      else detailRef.current?.querySelector<HTMLElement>(".tx-rv button:not([disabled]), .tx-chip")?.focus();
+    }
   };
-  const open = activeTransaction ? (transactions ?? []).find((row) => row.id === activeTransaction.id) ?? activeTransaction : null;
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current?.(e);
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  }, []);
 
+  /* ---------- layout: the card fills the screen under the ruler (desktop), the day headings clear the search ---------- */
+  useLayoutEffect(() => {
+    const el = splitRef.current, root = rootRef.current;
+    if (!el || !root) return;
+    const fit = () => {
+      if (!wide || window.innerHeight < 640) { el.style.height = ""; return; }
+      el.style.height = `${Math.max(520, window.innerHeight - el.getBoundingClientRect().top - 16)}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+    ro?.observe(root);
+    return () => { window.removeEventListener("resize", fit); ro?.disconnect(); };
+  }, [wide]);
+  useEffect(() => {
+    const head = document.getElementById("tx-lhead");
+    if (!head) return;
+    const measure = () => rootRef.current?.style.setProperty("--tx-sh", `${head.offsetHeight}px`);
+    measure();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    ro?.observe(head);
+    return () => ro?.disconnect();
+  }, []);
+
+  /* ---------- the sentence ---------- */
+  const mn = monthName(month);
+  const n = monthRows.length;
+  const greeting = sentence(hour, displayName, {
+    pre: n ? "You made " : "",
+    fx: n ? plural(n, "purchase", "purchases") : "No purchases",
+    post: n ? ` in ${mn}.` : ` are recorded for ${mn}.`,
+    emoji: reviewN ? "🧾" : "🌿",
+  });
+
+  const label = selected ? `Purchase details: ${nameOf(selected)}` : `${mn} overview`;
   return (
-    <div className="flex flex-col gap-6">
-      {header}
-      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-10">
-        <section aria-label="Transaction feed" className="min-w-0">
-          <div className="pb-5">
-            <h2 className="font-display text-[clamp(24px,2.4vw,36px)] font-semibold leading-tight text-text-primary">What went out this month?</h2>
-            <p className="mt-2 font-display text-[clamp(30px,3.2vw,48px)] font-medium leading-tight tabular-nums text-text-primary">{formatCents(spent)}</p>
-            <p className="mt-1 font-body text-[14px] text-text-secondary">Captured spending, {monthLabel(activeMonth)}</p>
-          </div>
+    <div className="nd tx" ref={rootRef}>
+      <Header greeting={greeting} gkey={month} review={{ count: reviewN, on: reviewOn, toggle: toggleReview }} />
 
-          {months.length > 1 && (
-            <nav aria-label="Select month" className="mb-4 flex flex-wrap gap-2">
-              {months.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  aria-pressed={m === activeMonth}
-                  onClick={() => { setMonth(m); setLimit(PAGE); }}
-                  className="min-h-[36px] rounded-full border border-border px-4 font-body text-[14px] text-text-primary transition-transform duration-150 active:scale-[0.97] aria-pressed:border-transparent aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-[var(--color-on-accent,#1e141e)]"
-                >
-                  {monthLabel(m, true, m.slice(0, 4) !== months[0].slice(0, 4))}
-                </button>
-              ))}
-            </nav>
-          )}
-
-          {pending.length > 0 && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-light-purple px-5 py-4">
-              <div className="min-w-0">
-                <p className="font-body text-[15px] font-semibold text-text-primary">
-                  {pending.length === 1 ? "1 purchase needs a look" : `${pending.length} purchases need a look`}
-                </p>
-                <p className="font-body text-[13px] text-text-secondary">Each stays in the list, and out of the totals, until you confirm it.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTransaction(pending[0])}
-                className="min-h-[40px] shrink-0 rounded-md bg-accent px-4 font-body text-[14px] font-semibold text-[var(--color-on-accent,#1e141e)] transition-transform duration-150 active:scale-[0.97]"
-              >
-                Review now
-              </button>
-            </div>
-          )}
-
-          <div className="mb-2 flex flex-col gap-3">
-            <label className="sr-only" htmlFor="tx-search">Find a purchase</label>
-            <input
-              id="tx-search"
-              type="search"
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }}
-              placeholder="Search merchant, amount or category"
-              className="min-h-[48px] w-full rounded-lg border border-border bg-bg-surface px-4 font-body text-[16px] text-text-primary placeholder:text-text-secondary"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                aria-expanded={filtersOpen}
-                aria-controls="tx-filters"
-                onClick={() => setFiltersOpen((v) => !v)}
-                className="min-h-[36px] rounded-full border border-border px-4 font-body text-[14px] text-text-primary transition-transform duration-150 active:scale-[0.97]"
-              >
-                {filtersOpen ? "Hide filters" : "Filters"}
-                {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-              </button>
-              {activeFilterCount > 0 && (
-                <button type="button" onClick={clearAll} className="min-h-[36px] px-2 font-body text-[14px] text-text-secondary underline">
-                  Clear all
-                </button>
-              )}
-            </div>
-            {filtersOpen && (
-              <div id="tx-filters" className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-bg-surface p-4 sm:grid-cols-3">
-                <label className="flex flex-col gap-1 font-body text-[13px] text-text-secondary">
-                  Category
-                  <select className={selectClass} value={filters.category} onChange={(e) => { setFilters({ ...filters, category: e.target.value }); setLimit(PAGE); }}>
-                    <option value="">All</option>
-                    {categories.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 font-body text-[13px] text-text-secondary">
-                  Status
-                  <select className={selectClass} value={filters.status} onChange={(e) => { setFilters({ ...filters, status: e.target.value as Filters["status"] }); setLimit(PAGE); }}>
-                    <option value="">All</option>
-                    <option value="review">Needs review</option>
-                    <option value="duplicate">Possible duplicate</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 font-body text-[13px] text-text-secondary">
-                  Source
-                  <select className={selectClass} value={filters.source} onChange={(e) => { setFilters({ ...filters, source: e.target.value as Filters["source"] }); setLimit(PAGE); }}>
-                    <option value="">All</option>
-                    {(Object.keys(SOURCE_LABEL) as Transaction["source"][]).map((s) => (
-                      <option key={s} value={s}>{SOURCE_LABEL[s]}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
-          </div>
-
-          {visible.length === 0 ? (
-            <div className="mt-6 rounded-lg border border-border bg-bg-surface p-6">
-              <h3 className="font-display text-[18px] font-semibold text-text-primary">No purchases match this view.</h3>
-              <p className="mt-2 font-body text-[14px] text-text-secondary">Your search or filters are narrowing the list. Clear them to see {monthLabel(activeMonth)} again.</p>
-              <button type="button" onClick={clearAll} className="mt-4 min-h-[40px] rounded-md border border-border px-4 font-body text-[14px] font-semibold text-text-primary">
-                Clear filters
-              </button>
-            </div>
-          ) : (
-            days.map((day) => {
-              const rows = shown.filter((t) => t.date === day);
-              const daySpent = rows.filter((t) => isCounted(t) && t.amount < 0).reduce((n, t) => n - t.amount, 0);
-              return (
-                <section key={day} aria-label={dayLabel(day)} className="mt-4">
-                  <div className="flex items-baseline justify-between gap-3 border-b border-border bg-bg-page py-2.5">
-                    <h3 className="font-body text-[13px] font-semibold text-text-primary">{dayLabel(day)}</h3>
-                    <span className="font-body text-[13px] text-text-secondary">Spent {formatCents(daySpent)}</span>
-                  </div>
-                  <ul>
-                    {rows.map((t) => (
-                      <TransactionRow key={t.id} transaction={t} active={open?.id === t.id} onOpen={setActiveTransaction} />
-                    ))}
-                  </ul>
-                </section>
-              );
-            })
-          )}
-
-          {visible.length > limit ? (
-            <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="mt-6 min-h-[44px] rounded-md border border-border px-5 font-body text-[14px] font-semibold text-text-primary">
-              Load earlier ({visible.length - limit} more)
-            </button>
-          ) : (
-            visible.length > 0 && <p className="mt-6 font-body text-[13px] text-text-secondary">You're up to date for {monthLabel(activeMonth)}.</p>
-          )}
-        </section>
-
-        {open ? (
-          <motion.aside
-            key="detail"
-            aria-label="Transaction details"
-            initial={reduceMotion ? false : { opacity: 0, x: 16 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.2, ease: [0.23, 1, 0.32, 1] }}
-            className="max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[88dvh] max-lg:overflow-y-auto max-lg:rounded-t-xl max-lg:shadow-[0_-12px_40px_rgba(30,20,30,0.25)] lg:sticky lg:top-6 lg:self-start"
-          >
-            <TransactionDetailPanel transaction={open} onClose={() => setActiveTransaction(null)} />
-          </motion.aside>
-        ) : (
-          <section aria-label="Month summary" className="h-fit border-t border-border pt-6 lg:sticky lg:top-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-2">
-            <h2 className="font-display text-[18px] font-semibold text-text-primary">{monthLabel(activeMonth)}</h2>
-            <p className="mt-3 font-display text-[22px] font-medium tabular-nums text-text-primary">Received {formatCents(received)}</p>
-            <p className="mt-4 font-body text-[13px] leading-relaxed text-text-secondary">
-              Open any row to see where it came from, change its category or add a note.
-            </p>
-          </section>
-        )}
+      <div className="tx-band">
+        <MonthRuler month={month} first={first} now={now} spend={spend} onChange={goMonth} />
       </div>
+
+      <section className="tx-card tx-split" ref={splitRef} aria-label="Transactions">
+        <ListPane
+          month={month}
+          first={first}
+          now={now}
+          rows={rows}
+          monthRows={monthRows}
+          filtered={filtered}
+          tokens={tokens}
+          q={q}
+          selectedId={selected?.id ?? null}
+          searchRef={searchRef}
+          listRef={listRef}
+          onQuery={setQ}
+          onAddToken={(t) => { setQ(""); addToken(t); }}
+          onRemoveToken={removeToken}
+          onPopToken={() => setTokens((cur) => cur.slice(0, -1))}
+          onClear={clearAll}
+          onSelect={(id) => { select(id, "ptr"); if (!wide) { opener.current = listRef.current; setSheet(true); } }}
+          onMove={(d) => move(d)}
+          onOpenSheet={openSheet}
+          onMonth={goMonth}
+        />
+        <aside
+          ref={detailRef}
+          className="tx-detail"
+          role={wide ? "region" : "dialog"}
+          aria-modal={wide ? undefined : true}
+          aria-label={label}
+          data-open={sheetOpen}
+        >
+          <div className="tx-dtop">
+            <span className="tx-grab" aria-hidden="true" />
+            <span className="tx-label">{selected ? "Purchase" : "Overview"}</span>
+            <button ref={closeRef} type="button" className="tx-x" aria-label="Close details" onClick={() => closeSheet()}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+          <div className="tx-dwrap">
+            {selected
+              ? (
+                <PurchaseDetail
+                  key={selected.id}
+                  t={selected}
+                  rows={rows}
+                  categories={categories}
+                  budgets={budgets}
+                  actions={actions}
+                  animateIn={how.current === "ptr" && wide}
+                  onJump={jump}
+                  onRescue={rescue}
+                />
+              )
+              : <MonthOverview month={month} rows={rows} onCategory={(c) => addToken(categoryToken(c))} onReview={() => addToken(REVIEW_TOKEN)} onMonth={goMonth} />}
+          </div>
+        </aside>
+      </section>
+      <div className="tx-scrim" data-open={sheetOpen} onClick={() => closeSheet()} />
     </div>
   );
 }
