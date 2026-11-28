@@ -241,3 +241,112 @@ test.each([
   await userEvent.click(summary);
   expect(screen.getByText("safe Google reason")).toBeVisible();
 });
+
+test("'Check now' re-reads the status and says so", async () => {
+  const spy = mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })) }]);
+  renderWithProviders(<CaptureHealth />);
+  await userEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  await vi.waitFor(() => expect(showSuccess).toHaveBeenCalledWith(expect.stringMatching(/checked just now/i)));
+  expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/health")).length).toBeGreaterThanOrEqual(2);
+});
+
+test("a fresh install shows the three connection steps and a Connect Gmail button", async () => {
+  mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) }]);
+  renderWithProviders(<CaptureHealth />);
+  expect(await screen.findByRole("heading", { name: "Your inbox can do the remembering." })).toBeVisible();
+  const steps = screen.getByLabelText("Connection progress");
+  expect(within(steps).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(steps).getByRole("heading", { name: "Connect" }).closest("li")).toHaveClass("current");
+  expect(within(steps).getByRole("heading", { name: "Waiting for first email" }).closest("li")).not.toHaveClass("current", "done");
+  expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument();
+  expect(screen.getByText("Takes about a minute. You can disconnect any time.")).toBeVisible();
+  const facts = screen.getByRole("region", { name: "What you are agreeing to" });
+  expect(within(facts).getByText("Read-only")).toBeVisible();
+  expect(within(facts).getByText("Only NayaPay emails")).toBeVisible();
+});
+
+test("held-back emails are counted from the transactions list and point at Transactions", async () => {
+  mockFetch([
+    { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })) },
+    { test: urlContains("/api/transactions", "GET"), respond: () => jsonResponse([
+      { id: 1, amount: 0, date: "2026-11-01", vendorRaw: "x", vendorNormalized: "x", category: "Uncategorized", source: "gmail_email", provenance: "{}", reviewStatus: "pending_review", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: "m1", statementRowKey: null },
+      { id: 2, amount: 0, date: "2026-11-01", vendorRaw: "y", vendorNormalized: "y", category: "Uncategorized", source: "gmail_email", provenance: "{}", reviewStatus: "pending_review", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: "m2", statementRowKey: null },
+    ]) },
+  ]);
+  renderWithProviders(<CaptureHealth />);
+  expect(await screen.findByRole("heading", { name: "2 emails need a look" })).toBeVisible();
+  expect(screen.getByRole("link", { name: /look at them in transactions/i })).toHaveAttribute("href", "/transactions");
+});
+
+test("with nothing held back the side column says the queue is clear", async () => {
+  mockFetch([
+    { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })) },
+    { test: urlContains("/api/transactions", "GET"), respond: () => jsonResponse([]) },
+  ]);
+  renderWithProviders(<CaptureHealth />);
+  expect(await screen.findByRole("heading", { name: "Nothing waiting for review" })).toBeVisible();
+});
+
+const accountJson = (status: string) => ({ profile: { id: 1, email: "a@b.c", displayName: "A", avatarUrl: null, createdAt: "2026-11-01T00:00:00Z" }, gmail: { status, lastSuccessfulRun: null, errorType: null, errorDetail: null }, notifications: {}, sessions: [], rules: [] });
+
+describe("after connecting Gmail", () => {
+  test("landing with ?connected=1 starts the inbox scan by itself, once, and removes the flag", async () => {
+    const spy = mockFetch([
+      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
+      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
+      { test: urlContains("/api/capture/backfill", "POST"), respond: () => jsonResponse({ processed: 4, committed: 3, quarantined: 1, fetchFailed: 0, nextPageToken: null }) },
+    ]);
+    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
+    await vi.waitFor(() => expect(showSuccess).toHaveBeenCalledWith(expect.stringContaining("Backfill complete: 4 messages processed, 3 added")));
+    expect(spy.mock.calls.filter(([url, init]) => String(url).includes("/api/capture/backfill") && init?.method === "POST")).toHaveLength(1);
+    expect(screen.getByText("Gmail connected")).toBeInTheDocument();
+  });
+
+  test("while the first scan runs, the hero says so and shows live counts", async () => {
+    let resolveScan!: (r: Response) => void;
+    mockFetch([
+      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
+      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
+      { test: urlContains("/api/capture/backfill", "POST"), respond: () => new Promise<Response>((r) => { resolveScan = r; }) },
+    ]);
+    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
+    expect(await screen.findByRole("heading", { name: "Reading your inbox." })).toBeVisible();
+    expect(screen.getByText(/Reading your inbox for NayaPay emails now/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
+    await act(async () => { resolveScan(jsonResponse({ processed: 2, committed: 2, quarantined: 0, fetchFailed: 0, nextPageToken: null })); });
+  });
+
+  test("dismissing the banner keeps the page showing a connected account, never 'not connected'", async () => {
+    mockFetch([
+      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
+      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
+      { test: urlContains("/api/capture/backfill", "POST"), respond: () => jsonResponse({ processed: 0, committed: 0, quarantined: 0, fetchFailed: 0, nextPageToken: null }) },
+    ]);
+    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Gmail connected")).not.toBeInTheDocument();
+    expect(screen.queryByText(/not connected yet/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Connected . first sync pending/)).toBeInTheDocument();
+  });
+
+  test("an account with Gmail connected but nothing synced yet is shown as connected without any URL flag, and does not auto-scan", async () => {
+    const spy = mockFetch([
+      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
+      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
+    ]);
+    renderWithProviders(<CaptureHealth />);
+    expect(await screen.findByRole("heading", { name: "Waiting for your first email." })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
+    expect(spy.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  test("an account with no Gmail connection offers Connect Gmail", async () => {
+    mockFetch([
+      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
+      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("not_connected")) },
+    ]);
+    renderWithProviders(<CaptureHealth />);
+    expect(await screen.findByRole("button", { name: "Connect Gmail" })).toBeInTheDocument();
+  });
+});

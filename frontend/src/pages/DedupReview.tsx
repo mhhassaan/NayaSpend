@@ -1,12 +1,9 @@
 import { ApiError, errorText } from "../api/errors";
-import { DedupEmptyIllustration } from "../components/illustrations";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import { Button, Card, EmptyState, Pill, showError, showSuccess } from "../components";
-import { MerchantMark } from "../components/MerchantMark";
-import { PlusIcon } from "../components/icons";
-import { artSrc } from "../components/dashboard/model";
+import { showError, showSuccess } from "../components";
+import { Art, BusyBlock, DraftDrawer, EmptyBlock, ErrorBlock } from "../components/draft";
 import type { Transaction } from "../types/transaction";
 import { formatCents } from "../utils/money";
 import { maskAccountNumbers } from "../utils/mask";
@@ -15,9 +12,16 @@ function displayVendor(transaction: Transaction): string {
   return transaction.source === "statement_import" ? maskAccountNumbers(transaction.vendorRaw) : transaction.vendorRaw;
 }
 
-type DedupAction = "kept" | "discarded" | "confirmed_distinct";
+const SOURCE_LABEL: Record<Transaction["source"], string> = {
+  gmail_email: "NayaPay email",
+  statement_import: "Statement",
+  manual_missed: "Typed by you",
+};
 
-function groupPairs(transactions: Transaction[]): [Transaction, Transaction][] {
+type DedupAction = "kept" | "discarded" | "confirmed_distinct";
+type Pair = [Transaction, Transaction];
+
+function groupPairs(transactions: Transaction[]): Pair[] {
   const byGroup = new Map<string, Transaction[]>();
   for (const t of transactions) {
     if (t.dedupResolution !== "pending" || !t.dedupGroupId) continue;
@@ -25,19 +29,62 @@ function groupPairs(transactions: Transaction[]): [Transaction, Transaction][] {
     list.push(t);
     byGroup.set(t.dedupGroupId, list);
   }
-  const pairs: [Transaction, Transaction][] = [];
+  const pairs: Pair[] = [];
   for (const list of byGroup.values()) {
     if (list.length === 2) pairs.push([list[0], list[1]]);
   }
   return pairs;
 }
 
+type HistoryRow = { key: string; merchant: string; label: string; detail: string };
+
+// Resolved pairs, rebuilt from the transactions list. A discarded entry is
+// hidden by the API (it is soft-deleted), so a "kept" pair shows its surviving side.
+function resolvedHistory(transactions: Transaction[]): HistoryRow[] {
+  const byGroup = new Map<string, Transaction[]>();
+  for (const t of transactions) {
+    if (!t.dedupGroupId || !t.dedupResolution || t.dedupResolution === "pending") continue;
+    const list = byGroup.get(t.dedupGroupId) ?? [];
+    list.push(t);
+    byGroup.set(t.dedupGroupId, list);
+  }
+  const rows: HistoryRow[] = [];
+  for (const [key, list] of byGroup) {
+    const kept = list.find((t) => t.dedupResolution === "kept");
+    if (kept) rows.push({ key, merchant: displayVendor(kept), label: `${SOURCE_LABEL[kept.source]} kept`, detail: "One entry kept, the other discarded" });
+    else if (list.every((t) => t.dedupResolution === "confirmed_distinct")) rows.push({ key, merchant: displayVendor(list[0]), label: "Separate purchases · both kept", detail: "Both entries confirmed as distinct" });
+  }
+  return rows;
+}
+
+const sameFields = [["amount", "amount"], ["date", "date"], ["source", "source"], ["vendorRaw", "vendor string"]] as const;
+
+function signedMoney(t: Transaction): string {
+  return `${t.amount < 0 ? "− " : t.amount > 0 ? "+ " : ""}${formatCents(Math.abs(t.amount))}`;
+}
+
+type Provenance = { subject?: string; bodyExcerpt?: string; fileRef?: string; rowIndex?: number };
+function evidenceOf(t: Transaction): string[] {
+  try {
+    const p = JSON.parse(t.provenance) as Provenance;
+    return [p.subject, p.bodyExcerpt, p.fileRef ? `${p.fileRef}${p.rowIndex !== undefined ? ` (row ${p.rowIndex})` : ""}` : undefined].filter((s): s is string => !!s);
+  } catch {
+    return [];
+  }
+}
+
+function recommendation(strong: boolean, recommended: Transaction | undefined): string {
+  if (strong && recommended) return "Same amount and merchant, and one entry came from your NayaPay email. Probably the same purchase. Keep the email version unless the original evidence suggests otherwise.";
+  if (strong) return "Same amount and merchant. Compare the dates and sources before deciding.";
+  return "The details differ. Compare the original entries before deciding.";
+}
+
 export function DedupReview() {
   const queryClient = useQueryClient();
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // null = nothing chosen yet, so only the first pair is open.
-  const [opened, setOpened] = useState<Set<string> | null>(null);
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const query = useQuery({
     queryKey: ["transactions"],
@@ -68,40 +115,37 @@ export function DedupReview() {
     if (query.isError) showError(errorText(query.error));
   }, [query.isError, query.error]);
 
+  const header = (
+    <header className="page-header">
+      <div>
+        <h1>Duplicate review</h1>
+        <p>A little context before you decide.</p>
+      </div>
+      <div className="header-actions" />
+    </header>
+  );
+
   if (query.isPending) {
     return (
-      <div data-testid="dedup-review-skeleton" className="flex flex-col gap-3">
-        {[1, 2].map((i) => (
-          <div key={i} className="h-24 animate-pulse rounded-xl bg-mid-grey" />
-        ))}
+      <div className="dp dpA">
+        {header}
+        <BusyBlock testId="dedup-review-skeleton" title={"Loading candidate pairs…"} copy="Keeping your place." />
       </div>
     );
   }
 
   if (query.isError) {
     return (
-      <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">{errorText(query.error)}</p>
-        <button
-          type="button"
-          className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
-          onClick={() => query.refetch()}
-        >
-          Retry
-        </button>
+      <div className="dp dpA">
+        {header}
+        <ErrorBlock title={"We couldn’t load duplicate candidates."} message={errorText(query.error)} onRetry={() => query.refetch()} />
       </div>
     );
   }
 
-  const pairs = groupPairs(query.data!);
-
-  if (pairs.length === 0) {
-    return (
-      <div className="flex min-h-[55vh] items-center justify-center">
-        <EmptyState icon={<DedupEmptyIllustration />} message="No duplicates to review." />
-      </div>
-    );
-  }
+  const all = query.data!;
+  const pairs = groupPairs(all);
+  const history = resolvedHistory(all);
 
   function toggleSelected(groupId: string) {
     setSelected((prev) => {
@@ -110,6 +154,11 @@ export function DedupReview() {
       else next.add(groupId);
       return next;
     });
+  }
+
+  // A pair opens on request; a lone pair starts open (there is nothing else to look at).
+  function toggleOpen(groupId: string, single: boolean) {
+    setOpened((prev) => ({ ...prev, [groupId]: !(prev[groupId] ?? single) }));
   }
 
   // Bulk-resolving is limited to "confirmed_distinct" -- "kept" discards
@@ -143,113 +192,172 @@ export function DedupReview() {
     }
   }
 
-  return (
-    <div className="flex flex-col gap-4">
-      {bulkError && <p role="alert" className="text-sm text-danger">{bulkError}</p>}
-      {resolveMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(resolveMutation.error)}</p>}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-[20px] font-semibold">Duplicate candidates</h1>
-          <p className="mt-2 text-sm text-text-secondary">Compare the details, then choose what to keep.</p>
+  const tools = (
+    <>
+      <details className="more-tools">
+        <summary>More review tools</summary>
+        <div className="tools">
+          <button type="button" onClick={() => setHistoryOpen(true)}>View resolution history</button>
         </div>
-        <div className="flex items-center gap-4">
-          <img src={artSrc("nayapay-receipt")} alt="" draggable={false} className="hidden h-16 w-auto sm:block" />
-          <Pill>{pairs.length} {pairs.length === 1 ? "pair" : "pairs"} waiting</Pill>
-        </div>
-      </div>
-      <Card className="flex flex-col gap-4 border border-border !bg-silver-frost sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          {selected.size > 0 && <p className="font-semibold" aria-live="polite">{selected.size} {selected.size === 1 ? "pair" : "pairs"} selected</p>}
-          <p className="text-sm text-text-secondary">Confirming distinct keeps both entries in every selected pair.</p>
-        </div>
-        <Button variant="primary" disabled={selected.size === 0} onClick={resolveSelected}>
-          Confirm selected as distinct
-        </Button>
-      </Card>
-
-      <div className="flex flex-col gap-3">
-        {pairs.map(([a, b], index) => {
-          const gid = a.dedupGroupId!;
-          const open = opened ? opened.has(gid) : index === 0;
-          const strong = a.amount === b.amount && displayVendor(a).trim().toLowerCase() === displayVendor(b).trim().toLowerCase();
-          const toggle = () => {
-            const next = new Set(opened ?? (pairs[0] ? [pairs[0][0].dedupGroupId!] : []));
-            if (next.has(gid)) next.delete(gid);
-            else next.add(gid);
-            setOpened(next);
-          };
-          return (
-            <Card key={gid} className="overflow-hidden border border-border !p-0">
-              <div className="flex items-center gap-3 p-4">
+        {pairs.length > 0 && (
+          <>
+            <p>Select pairs to confirm they are separate purchases. Both entries will be kept.</p>
+            {pairs.map(([a]) => (
+              <label key={a.dedupGroupId} className="checkbox-label">
                 <input
                   type="checkbox"
-                  aria-label="select this pair"
-                  className="h-5 w-5 shrink-0 accent-[var(--color-accent)]"
-                  checked={selected.has(gid)}
-                  onChange={() => toggleSelected(gid)}
+                  aria-label={`select this pair: ${displayVendor(a)}`}
+                  checked={selected.has(a.dedupGroupId!)}
+                  onChange={() => toggleSelected(a.dedupGroupId!)}
                 />
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-controls={`pair-${gid}`}
-                  onClick={toggle}
-                  className="flex min-h-[48px] min-w-0 flex-1 items-center gap-3 rounded-md text-left transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] motion-reduce:transition-none"
-                >
-                  <MerchantMark name={displayVendor(a)} />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="break-words font-body text-[15px] font-semibold text-text-primary">{open ? (strong ? "Strong match" : "Needs a closer look") : displayVendor(a)}</span>
-                    <span className="font-body text-[13px] text-text-secondary">{open ? "Compare the two entries below" : `${strong ? "Strong match" : "Needs a closer look"} \u00b7 2 entries`}</span>
-                  </span>
-                  <span className="font-display text-[15px] font-medium tabular-nums text-text-primary">{formatCents(a.amount)}</span>
-                  <PlusIcon
-                    aria-hidden="true"
-                    className={`h-4 w-4 shrink-0 text-text-secondary transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${open ? "rotate-45" : ""}`}
-                  />
-                </button>
-              </div>
-              {open && (
-                <div id={`pair-${gid}`} className="border-t border-border">
-                  <div className="p-4">
-                    <div className="mb-4 flex flex-wrap gap-2" aria-label="Transaction comparison">
-                      {([ ["amount", "amount"], ["date", "date"], ["source", "source"], ["vendorRaw", "vendor string"] ] as const).map(([field, label]) => (
-                        <Pill key={field} tone={a[field] === b[field] ? "neutral" : "warning"}>
-                          {a[field] === b[field] ? "Same" : "Different"} {label}
-                        </Pill>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      {[a, b].map((t, i) => (
-                        <Card key={t.id} className="min-w-0 border border-border">
-                          <p className="text-xs font-semibold text-text-secondary">ENTRY {i === 0 ? "A" : "B"}</p>
-                          <h2 className="mt-2 break-words font-body font-semibold">{displayVendor(t)}</h2>
-                          <p className="mt-4 text-3xl font-bold tabular-nums">{formatCents(t.amount)}</p>
-                          <dl className="my-4 flex flex-col gap-2 text-sm">
-                            <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Date</dt><dd>{t.date}</dd></div>
-                            <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Source</dt><dd className="break-words">{t.source}</dd></div>
-                          </dl>
-                          <Button type="button" className="w-full" aria-describedby={`keep-${t.id}`}
-                            onClick={() => resolveMutation.mutate({ id: t.id, action: "kept" })}>
-                            Keep this one
-                          </Button>
-                          <p id={`keep-${t.id}`} className="mt-2 text-center text-xs text-text-secondary">Keeps entry {i === 0 ? "A" : "B"} and discards entry {i === 0 ? "B" : "A"}.</p>
-                        </Card>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-4 bg-light-purple p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div><p className="font-semibold">Two separate purchases</p>
-                    <p id={`distinct-${a.id}`} className="text-sm text-text-secondary">Keeps both entries and clears this duplicate flag.</p></div>
-                    <Button type="button" variant="secondary" aria-describedby={`distinct-${a.id}`}
-                      onClick={() => resolveMutation.mutate({ id: a.id, action: "confirmed_distinct" })}>
-                      Confirm distinct
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </Card>
-          );
-        })}
+                {displayVendor(a)}
+              </label>
+            ))}
+            {selected.size > 0 && <p className="caption" aria-live="polite">{selected.size} {selected.size === 1 ? "pair" : "pairs"} selected</p>}
+            <p className="caption">Confirming distinct keeps both entries in every selected pair.</p>
+            <div className="tools">
+              <button type="button" disabled={selected.size === 0} onClick={resolveSelected}>
+                Confirm selected as distinct{selected.size ? ` (${selected.size})` : ""}
+              </button>
+            </div>
+          </>
+        )}
+      </details>
+      <details>
+        <summary>Resolution history · {history.length}</summary>
+        {history.length ? history.map((h) => (
+          <div key={h.key} className="history-row"><strong>{h.merchant}</strong><p>{h.label}</p><small>{h.detail}</small></div>
+        )) : <p>Resolved pairs will stay here, with the version kept clearly named.</p>}
+      </details>
+    </>
+  );
+
+  const historyDrawer = (
+    <DraftDrawer open={historyOpen} label="Resolution history" onClose={() => setHistoryOpen(false)}>
+      <div className="row">
+        <h2>Resolution history</h2>
+        <button type="button" onClick={() => setHistoryOpen(false)}>Close</button>
       </div>
+      {history.length ? history.map((h) => (
+        <p key={h.key}>{h.merchant} · {h.label}<br />{h.detail}</p>
+      )) : <p>No resolved pairs yet. Nothing is waiting for review in this view.</p>}
+    </DraftDrawer>
+  );
+
+  if (pairs.length === 0) {
+    return (
+      <div className="dp dpA">
+        {header}
+        {bulkError && <p role="alert" className="form-error">{bulkError}</p>}
+        <EmptyBlock title="Nothing to review." copy="No possible duplicates are waiting. Resolved decisions stay in history." art="kept-savings">
+          <button type="button" className="primary" onClick={() => setHistoryOpen(true)}>View resolution history</button>
+        </EmptyBlock>
+        {tools}
+        {historyDrawer}
+      </div>
+    );
+  }
+
+  return (
+    <div className="dp dpA">
+      {header}
+      {bulkError && <p role="alert" className="form-error">{bulkError}</p>}
+      {resolveMutation.isError && <p role="alert" className="form-error">{errorText(resolveMutation.error)}</p>}
+      <div className="two-col">
+        <section aria-label="Duplicate candidates">
+          <div className="main-answer">
+            <h2>A second look, when you’re ready.</h2>
+            <p>{pairs.length} {pairs.length === 1 ? "pair is" : "pairs are"} waiting. Each choice is saved as soon as you make it.</p>
+          </div>
+
+          <div className="pair-list">
+            {pairs.map(([a, b]) => {
+              const gid = a.dedupGroupId!;
+              const single = pairs.length === 1;
+              const open = opened[gid] ?? single;
+              const strong = a.amount === b.amount && displayVendor(a).trim().toLowerCase() === displayVendor(b).trim().toLowerCase();
+              const emailSides = [a, b].filter((t) => t.source === "gmail_email");
+              const recommended = emailSides.length === 1 ? emailSides[0] : undefined;
+              return (
+                <details key={gid} open={open} data-pair-details={gid}>
+                  <summary onClick={(event) => { event.preventDefault(); toggleOpen(gid, single); }} aria-expanded={open}>
+                    <span className="pair-summary">
+                      {displayVendor(a)}
+                      <small>{strong ? "Strong match" : "Needs a closer look"} · 2 entries</small>
+                    </span>
+                    <span className="pair-total">{formatCents(Math.abs(a.amount))}</span>
+                  </summary>
+                  {open && (
+                    <div>
+                      <div className="tools" aria-label="Transaction comparison">
+                        {sameFields.map(([field, label]) => (
+                          <span key={field} className="status-chip">{a[field] === b[field] ? "Same" : "Different"} {label}</span>
+                        ))}
+                      </div>
+                      <div className="comparison">
+                        {[a, b].map((t, i) => {
+                          const other = i === 0 ? b : a;
+                          const evidence = evidenceOf(t);
+                          return (
+                            <article key={t.id} className={`entry ${recommended?.id === t.id ? "recommended" : ""}`}>
+                              <small>{recommended?.id === t.id ? "Recommended to keep" : `Entry ${i === 0 ? "A" : "B"}`} · {SOURCE_LABEL[t.source]}</small>
+                              <h3>{displayVendor(t)}</h3>
+                              <div className="figure">{signedMoney(t)}</div>
+                              <p>{t.amount < 0 ? "Money out" : t.amount > 0 ? "Money in" : "Amount needed"}</p>
+                              <dl>
+                                <div><dt>Date</dt><dd className={t.date !== other.date ? "difference" : ""}>{t.date}</dd></div>
+                                <div><dt>Category</dt><dd className={t.category !== other.category ? "difference" : ""}>{t.category}</dd></div>
+                                <div><dt>Source</dt><dd className={t.source !== other.source ? "difference" : ""}>{SOURCE_LABEL[t.source]}</dd></div>
+                              </dl>
+                              <button type="button" aria-describedby={`keep-${t.id}`} onClick={() => resolveMutation.mutate({ id: t.id, action: "kept" })}>
+                                Keep this one
+                              </button>
+                              <p id={`keep-${t.id}`} className="caption">Keeps entry {i === 0 ? "A" : "B"} and discards entry {i === 0 ? "B" : "A"}.</p>
+                              {evidence.length > 0 && (
+                                <details>
+                                  <summary>Original evidence</summary>
+                                  {evidence.map((line) => <p key={line} className="caption">{line}</p>)}
+                                </details>
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                      <p className="recommendation">{recommendation(strong, recommended)}</p>
+                      <div className="pair-decisions">
+                        {recommended && (
+                          <button type="button" className="primary" onClick={() => resolveMutation.mutate({ id: recommended.id, action: "kept" })}>
+                            They are the same
+                          </button>
+                        )}
+                        <button type="button" aria-describedby={`distinct-${a.id}`} onClick={() => resolveMutation.mutate({ id: a.id, action: "confirmed_distinct" })}>
+                          Keep both
+                        </button>
+                        <span id={`distinct-${a.id}`} className="sr-only">Keeps both entries and clears this duplicate flag.</span>
+                        <button type="button" onClick={() => toggleOpen(gid, single)}>Decide later</button>
+                      </div>
+                    </div>
+                  )}
+                </details>
+              );
+            })}
+          </div>
+
+          {tools}
+        </section>
+
+        <aside className="context" aria-label="About this page">
+          <h2>Start with the clearest matches.</h2>
+          <p>Pairs with the same merchant and amount are the clearest. Open one to compare the two entries side by side.</p>
+          <Art name="kept-savings" />
+          <p>“They are the same” keeps the NayaPay email entry. “Keep this one” lets you choose either version.</p>
+          <details>
+            <summary>How matching works here</summary>
+            <p>Amount, merchant and date are cues, not proof. NayaSpend flags entries that look alike and you decide what they are.</p>
+          </details>
+        </aside>
+      </div>
+      {historyDrawer}
     </div>
   );
 }

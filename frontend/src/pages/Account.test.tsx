@@ -37,7 +37,7 @@ describe("Account page", () => {
       expect(within(tabs()).getByRole("tab", { name: label })).toBeInTheDocument();
     }
     expect(screen.getAllByText("Yours to change, any time.").length).toBeGreaterThan(0);
-    expect(screen.getByRole("tabpanel")).toHaveTextContent("From your Google account");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("From Google");
   });
 
   test("a tab can be opened by link (?tab=gmail)", async () => {

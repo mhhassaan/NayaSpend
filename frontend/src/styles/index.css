@@ -1,5 +1,6 @@
-@import "./tokens.css";
+﻿@import "./tokens.css";
 @import "./app-theme.css";
+@import "./draft-pages.css";
 
 @tailwind base;
 @tailwind components;

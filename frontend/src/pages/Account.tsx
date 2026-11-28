@@ -87,8 +87,8 @@ function ProfilePanel({ data }: { data: AccountData }) {
   return (
     <div className={panelCard}>
       <h2 className="font-display text-[20px] font-semibold">Profile</h2>
-      <Row title="Name" hint="From your Google account"><span className="text-[15px]">{data.profile.displayName}</span></Row>
-      <Row title="Email" hint="From your Google account"><span className="text-[15px] [overflow-wrap:anywhere]">{data.profile.email}</span></Row>
+      <div className="field"><span className="fl">Name</span><div className="ro"><span>{data.profile.displayName}</span><small>From Google</small></div></div>
+      <div className="field"><span className="fl">Email</span><div className="ro"><span className="[overflow-wrap:anywhere]">{data.profile.email}</span><small>From Google</small></div></div>
       {new Date(data.profile.createdAt).getFullYear() > 2000 && <Row title="Member since"><span className="text-[15px]">{longDate(data.profile.createdAt)}</span></Row>}
       <p className="text-[13px] text-text-secondary">Your name, email and photo come from Google. Change them in your Google account and they update here the next time you sign in.</p>
     </div>
@@ -351,7 +351,7 @@ export function Account() {
   } : ({} as Record<TabId, ReactNode>);
 
   return (
-    <div className="mx-auto w-full max-w-[1500px]">
+    <div className="w-full px-[calc(clamp(24px,3vw,80px)-1rem)] pt-[calc(clamp(24px,2.4vw,64px)-1rem)]">
       <header>
         <h1 className="font-display text-[clamp(25px,1.85vw,43px)] font-semibold tracking-[-0.04em] text-text-primary">Account settings</h1>
         <p className="mt-1 text-[14px] text-text-secondary">Pick a section. Changes save as you make them.</p>
@@ -365,6 +365,7 @@ export function Account() {
           {data && (
             <div className="mt-2 flex flex-wrap gap-2">
               <span className="chip">Signed in with Google</span>
+              {new Date(data.profile.createdAt).getFullYear() > 2000 && <span className="chip quiet">Member since {new Date(data.profile.createdAt).toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</span>}
               {data.gmail.status === "connected" && <span className="chip ok">Gmail connected</span>}
               {data.gmail.status === "needs_reconnect" && <span className="chip warn">Gmail needs reconnecting</span>}
               {data.gmail.status === "not_connected" && <span className="chip quiet">Gmail not connected</span>}

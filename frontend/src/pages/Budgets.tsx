@@ -1,14 +1,15 @@
 import { ApiError, errorText } from "../api/errors";
 import { CategorySelect } from "../components/CategorySelect";
-import { BudgetsEmptyIllustration } from "../components/illustrations";
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import { Button, Card, EmptyState, Modal, showError, showSuccess } from "../components";
-import type { Budget } from "../types/transaction";
+import { showError, showSuccess } from "../components";
+import { Art, BusyBlock, DraftDrawer, EmptyBlock, ErrorBlock } from "../components/draft";
+import type { Budget, Transaction } from "../types/transaction";
 import { formatCents, parseRupeesToCents } from "../utils/money";
-import { artSrc, categoryArt } from "../components/dashboard/model";
-import { PlusIcon } from "../components/icons";
+import { maskAccountNumbers } from "../utils/mask";
+import { categoryArt, shiftMonth } from "../components/dashboard/model";
 
 type MonthlyTrends = {
   month: string;
@@ -18,8 +19,9 @@ type MonthlyTrends = {
   hasData: boolean;
 };
 
-// Fixed hues (not palette tokens) so every segment stays visible in dark mode.
-const SEGMENT_COLORS = ["#ff5018", "#c4b8ff", "#ffc6d4", "#9048c4", "#8c8085", "#ffab8c"];
+// The draft's segment colours. The blackberry one is swapped for a light tone in
+// dark mode by the theme layer.
+const SEGMENT_COLORS = ["#c4b8ff", "#381d2a", "#ffc6d4", "#d9d2d5", "#ff5018"];
 
 function currentMonth(): string {
   return new Date().toISOString().slice(0, 7);
@@ -29,8 +31,19 @@ function spentFor(category: string, trends: MonthlyTrends): number {
   return trends.byCategory.find((c) => c.category === category)?.totalCents ?? 0;
 }
 
-function monthTitle(month: string): string {
-  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en", { month: "long", timeZone: "UTC" });
+const monthName = (month: string, short = false) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en", { month: short ? "short" : "long", timeZone: "UTC" });
+
+const SOURCE_LABEL: Record<Transaction["source"], string> = { gmail_email: "NayaPay email", statement_import: "Statement", manual_missed: "Typed by you" };
+const shortDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+function Meter({ spent, limit }: { spent: number; limit: number }) {
+  const ratio = limit > 0 ? spent / limit : 0;
+  const state = ratio > 1 ? "over" : ratio > 0.9 ? "close" : "";
+  return (
+    <div className={`meter ${state}`} role="img" aria-label={`${formatCents(spent)} spent of plan; ${formatCents(limit)} planned`}>
+      <i style={{ transform: `scaleX(${Math.max(0.001, Math.min(1, ratio))})` }} />
+    </div>
+  );
 }
 
 function CreateBudgetForm({ onDone, extraCategories, initialCategory = "Uncategorized" }: { onDone: () => void; extraCategories: string[]; initialCategory?: string }) {
@@ -70,38 +83,27 @@ function CreateBudgetForm({ onDone, extraCategories, initialCategory = "Uncatego
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <h2 className="font-display text-[18px] font-semibold text-text-primary">Add a category plan</h2>
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Category</span>
+    <form className="form-grid" onSubmit={(e) => { e.preventDefault(); handleSave(); }} noValidate>
+      <label>
+        Category
         <CategorySelect aria-label="Category" value={category} onChange={setCategory} extraCategories={[...extraCategories, initialCategory]} />
       </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Limit (Rs.)</span>
-        <input
-          aria-label="Limit" placeholder="e.g. 10000"
-          type="text"
-          inputMode="numeric"
-          className="rounded-sm border border-mid-grey px-3 py-2"
-          value={limit}
-          onChange={(e) => setLimit(e.target.value)}
-        />
+      <label>
+        Monthly plan (Rs.)
+        <input aria-label="Monthly plan" placeholder="e.g. 10000" type="text" inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} />
       </label>
-      {clientError && <p className="font-body text-[13px] text-danger">{clientError}</p>}
-      <div className="flex gap-2">
-        <Button variant="primary" onClick={handleSave}>
-          Save
-        </Button>
-        <Button variant="secondary" onClick={onDone}>
-          Cancel
-        </Button>
+      <p className="form-error" role="alert">{clientError}</p>
+      <div className="actions">
+        <button type="submit" className="primary">Save plan</button>
+        <button type="button" onClick={onDone}>Cancel</button>
       </div>
-    </div>
+    </form>
   );
 }
 
 function LimitEditor({ budget, onDone }: { budget: Budget; onDone: () => void }) {
   const [value, setValue] = useState(String(budget.limitAmount / 100));
+  const [clientError, setClientError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
@@ -121,52 +123,55 @@ function LimitEditor({ budget, onDone }: { budget: Budget; onDone: () => void })
   });
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <label className="sr-only" htmlFor={`limit-${budget.id}`}>
-        {`Edit limit for ${budget.category}`}
+    <form
+      className="form-grid"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        const cents = parseRupeesToCents(value);
+        if (!Number.isInteger(cents) || cents <= 0) {
+          setClientError("Enter a limit greater than zero.");
+          return;
+        }
+        setClientError(null);
+        mutation.mutate();
+      }}
+    >
+      <label>
+        Monthly plan (Rs.)
+        <input aria-label={`Edit limit for ${budget.category}`} inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
       </label>
-      <input
-        id={`limit-${budget.id}`}
-        aria-label={`Edit limit for ${budget.category}`}
-        className="min-h-[40px] rounded-sm border border-mid-grey bg-bg-surface px-3 text-[14px] text-text-primary"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-      />
-      <button
-        type="button"
-        className="min-h-[40px] rounded-sm bg-accent px-4 text-[13px] font-semibold text-[var(--color-on-accent,#1e141e)]"
-        onClick={() => mutation.mutate()}
-      >
-        Save
-      </button>
-      <button type="button" className="min-h-[40px] px-2 text-[13px] text-text-secondary underline" onClick={onDone}>
-        Cancel
-      </button>
-      {mutation.isError && <p role="alert" className="w-full text-sm text-danger">{errorText(mutation.error)}</p>}
-    </div>
+      <p className="form-error" role="alert">{clientError ?? (mutation.isError ? errorText(mutation.error) : "")}</p>
+      <div className="actions">
+        <button type="submit" className="primary">Save plan</button>
+        <button type="button" onClick={onDone}>Cancel</button>
+      </div>
+    </form>
   );
 }
 
-function Meter({ spent, limit }: { spent: number; limit: number }) {
-  const ratio = limit > 0 ? spent / limit : 0;
-  return (
-    <span className="block h-1.5 overflow-hidden rounded-full bg-mid-grey" aria-hidden="true">
-      <i
-        className={`block h-full origin-left rounded-full transition-transform duration-[400ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${ratio > 1 ? "bg-danger" : "bg-accent"}`}
-        style={{ transform: `scaleX(${Math.max(0.001, Math.min(1, ratio))})` }}
-      />
-    </span>
-  );
-}
-
-function BudgetCard({ budget, trends, color, open, onToggle }: { budget: Budget; trends: MonthlyTrends; color: string; open: boolean; onToggle: () => void }) {
-  const [editing, setEditing] = useState(false);
+function PlanDetail({ budget, month, trends, transactions, onClose }: { budget: Budget; month: string; trends: MonthlyTrends; transactions: Transaction[]; onClose: () => void }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const queryClient = useQueryClient();
-
   const spent = spentFor(budget.category, trends);
-  const pct = budget.limitAmount > 0 ? Math.round((spent / budget.limitAmount) * 100) : 0;
-  const left = budget.limitAmount - spent;
+
+  const last3 = [shiftMonth(month, -2), shiftMonth(month, -1), month];
+  const history = useQueries({
+    queries: last3.map((m) => ({
+      queryKey: ["trends", m],
+      queryFn: async () => {
+        const res = await apiClient.trends.$get({ query: { month: m } });
+        if (!res.ok) throw await ApiError.fromResponse(res);
+        return (await res.json()) as MonthlyTrends;
+      },
+    })),
+  });
+  const scale = Math.max(budget.limitAmount, ...history.map((q) => (q.data ? spentFor(budget.category, q.data) : 0)), 1);
+
+  const purchases = transactions
+    .filter((t) => t.category === budget.category && t.date.slice(0, 7) === month && t.reviewStatus === "committed" && t.dedupResolution !== "discarded" && t.amount < 0)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 12);
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
@@ -177,85 +182,61 @@ function BudgetCard({ budget, trends, color, open, onToggle }: { budget: Budget;
     onSuccess: () => {
       showSuccess("Budget deleted");
       queryClient.invalidateQueries({ queryKey: ["budgets"] });
-      setConfirmingDelete(false);
+      onClose();
     },
     onError: (err) => showError(errorText(err)),
   });
 
   return (
-    <Card className="flex flex-col gap-3" data-budget-id={budget.id}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex w-full flex-col gap-2 text-left transition-transform duration-150 active:scale-[0.99]"
-      >
-        <span className="flex items-center gap-3">
-          <img src={artSrc(categoryArt(budget.category))} alt="" draggable={false} className="h-14 w-14 shrink-0 object-contain" />
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="flex items-center gap-2">
-              <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />
-              <strong className="break-words font-body text-[16px] text-text-primary">{budget.category}</strong>
-            </span>
-            <span className="font-body text-[14px] text-text-secondary">
-              {formatCents(Math.abs(left))} {left >= 0 ? "left" : "above plan"}, {pct}% used
-            </span>
-          </span>
-        </span>
-        <Meter spent={spent} limit={budget.limitAmount} />
-        <small className="font-body text-[13px] text-text-secondary">
-          {formatCents(spent)} spent of {formatCents(budget.limitAmount)} plan
-        </small>
-      </button>
+    <>
+      <div className="row">
+        <h2>{budget.category}</h2>
+        <button type="button" aria-label={`Close ${budget.category} plan`} onClick={onClose}>Close</button>
+      </div>
+      <div className="detail-content">
+        <p>{formatCents(spent)} captured spending · {formatCents(budget.limitAmount)} planned.</p>
+        <LimitEditor budget={budget} onDone={onClose} />
 
-      {open && (
-        <div className="flex flex-col gap-3 border-t border-border pt-3">
-          {editing ? (
-            <LimitEditor budget={budget} onDone={() => setEditing(false)} />
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="min-h-[40px] rounded-sm border border-border px-4 font-body text-[13px] font-semibold text-text-primary"
-                onClick={() => setEditing(true)}
-              >
-                Change plan
-              </button>
-              <button
-                type="button"
-                className="min-h-[40px] rounded-sm border border-border px-4 font-body text-[13px] font-semibold text-text-primary"
-                onClick={() => setConfirmingDelete(true)}
-              >
-                Delete
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      <Modal open={confirmingDelete} onClose={() => setConfirmingDelete(false)}>
-        <div className="flex flex-col gap-4">
-          <p className="font-body text-[15px]">Delete the {budget.category} budget?</p>
-          {deleteMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(deleteMutation.error)}</p>}
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="rounded-sm bg-hot-red px-4 py-2 text-[13px] font-semibold text-hyper-white"
-              onClick={() => deleteMutation.mutate()}
-            >
-              Confirm
-            </button>
-            <button
-              type="button"
-              className="rounded-sm border border-mid-grey px-4 py-2 text-[13px]"
-              onClick={() => setConfirmingDelete(false)}
-            >
-              Cancel
-            </button>
+        <h3>This month’s purchases</h3>
+        {purchases.length ? (
+          <div className="purchases">
+            {purchases.map((t) => (
+              <div key={t.id} className="purchase-line">
+                <span>{t.source === "statement_import" ? maskAccountNumbers(t.vendorRaw) : t.vendorRaw}<small>{shortDate(t.date)} · {SOURCE_LABEL[t.source]}</small></span>
+                <b>{formatCents(Math.abs(t.amount))}</b>
+              </div>
+            ))}
           </div>
-        </div>
-      </Modal>
-    </Card>
+        ) : <p>No captured purchases here yet.</p>}
+
+        <h3>Last three months</h3>
+        <p className="support">Plan in grey · spent in violet. Rupees, same scale in every month.</p>
+        {last3.map((m, i) => {
+          const actual = history[i].data ? spentFor(budget.category, history[i].data!) : 0;
+          return (
+            <div key={m} className="history-row">
+              <span>{monthName(m, true)}</span>
+              <div><small>Plan {formatCents(budget.limitAmount)}</small><div className="mini-bar plan" style={{ width: `${Math.min(100, (budget.limitAmount / scale) * 100)}%` }} /></div>
+              <div><small>Spent {formatCents(actual)}</small><div className="mini-bar" style={{ width: `${Math.min(100, (actual / scale) * 100)}%` }} /></div>
+            </div>
+          );
+        })}
+        <p className="support">Plans are the same every month, so earlier months compare against today’s plan.</p>
+
+        {confirmingDelete ? (
+          <div className="notice" role="alertdialog" aria-label={`Delete the ${budget.category} budget`}>
+            <p>Delete the {budget.category} budget?</p>
+            <p className="form-error" role="alert">{deleteMutation.isError ? errorText(deleteMutation.error) : ""}</p>
+            <div className="actions">
+              <button type="button" className="danger solid" onClick={() => deleteMutation.mutate()}>Confirm</button>
+              <button type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="danger" onClick={() => setConfirmingDelete(true)}>Delete this plan</button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -263,7 +244,8 @@ export function Budgets() {
   const [creating, setCreating] = useState(false);
   const [createFor, setCreateFor] = useState<string | undefined>(undefined);
   const [openId, setOpenId] = useState<number | null>(null);
-  const month = currentMonth();
+  const today = currentMonth();
+  const [month, setMonth] = useState(today);
 
   const budgetsQuery = useQuery({
     queryKey: ["budgets"],
@@ -281,6 +263,18 @@ export function Budgets() {
       if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as MonthlyTrends;
     },
+    // Keep the last month on screen while the next one loads, so the page doesn't flash.
+    placeholderData: (previous) => previous,
+  });
+
+  // Same list the Transactions page reads; only used for the purchases inside a plan.
+  const transactionsQuery = useQuery({
+    queryKey: ["transactions"],
+    queryFn: async () => {
+      const res = await apiClient.transactions.$get({ query: {} });
+      if (!res.ok) throw await ApiError.fromResponse(res);
+      return (await res.json()) as Transaction[];
+    },
   });
 
   useEffect(() => {
@@ -291,30 +285,39 @@ export function Budgets() {
     if (trendsQuery.isError) showError(errorText(trendsQuery.error));
   }, [trendsQuery.isError, trendsQuery.error]);
 
-  if (budgetsQuery.isPending || trendsQuery.isPending) {
+  const months = useMemo(() => [-5, -4, -3, -2, -1, 0].map((d) => shiftMonth(today, d)), [today]);
+
+  const header = (hideAdd: boolean) => (
+    <header className="page-header">
+      <div>
+        <h1>A little room for what matters.</h1>
+        <p>Give each category a plan. Change it as life happens.</p>
+      </div>
+      <div className="header-actions">
+        <Link className="btn" to="/log-transaction">+ Add transaction</Link>
+        {!hideAdd && <button type="button" className="primary" onClick={() => { setCreateFor(undefined); setCreating(true); }}>Add a plan</button>}
+      </div>
+    </header>
+  );
+
+  if (budgetsQuery.isPending || (trendsQuery.isPending && !trendsQuery.data)) {
     return (
-      <div data-testid="budgets-skeleton" className="flex flex-col gap-3">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="h-16 animate-pulse rounded-xl bg-mid-grey" />
-        ))}
+      <div className="dp dpB">
+        {header(true)}
+        <BusyBlock testId="budgets-skeleton" title="Getting your captured details." copy="No figures are shown until your data is ready." />
       </div>
     );
   }
 
-  if (budgetsQuery.isError || trendsQuery.isError) {
+  if (budgetsQuery.isError || (trendsQuery.isError && !trendsQuery.data)) {
     return (
-      <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">{errorText(budgetsQuery.error ?? trendsQuery.error)}</p>
-        <button
-          type="button"
-          className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
-          onClick={() => {
-            budgetsQuery.refetch();
-            trendsQuery.refetch();
-          }}
-        >
-          Retry
-        </button>
+      <div className="dp dpB">
+        {header(true)}
+        <ErrorBlock
+          title={"We could not load your budgets."}
+          message={errorText(budgetsQuery.error ?? trendsQuery.error)}
+          onRetry={() => { budgetsQuery.refetch(); trendsQuery.refetch(); }}
+        />
       </div>
     );
   }
@@ -323,140 +326,146 @@ export function Budgets() {
   const trends = trendsQuery.data!;
   const monthly = budgetsList.filter((b) => b.periodType === "monthly" || !b.periodType);
   const planned = monthly.reduce((n, b) => n + b.limitAmount, 0);
-  const plannedSpent = monthly.reduce((n, b) => n + spentFor(b.category, trends), 0);
-  const left = planned - plannedSpent;
   const unplanned = trends.byCategory.filter((c) => c.totalCents > 0 && !budgetsList.some((b) => b.category === c.category));
-  const today = new Date();
-  const dayOf = today.getUTCDate();
-  const daysInMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)).getUTCDate();
+  const now = new Date();
+  const isCurrent = month === today;
+  const dayOf = now.getUTCDate();
+  const daysInMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+  const forecast = isCurrent && dayOf > 0 ? Math.round((trends.spentCents / dayOf) * daysInMonth) : trends.spentCents;
+  const openBudget = monthly.find((b) => b.id === openId) ?? null;
 
   const openCreate = (category?: string) => {
     setCreateFor(category);
     setCreating(true);
   };
 
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-body text-[20px] font-semibold">Budgets</h1>
-          <p className="mt-1 font-body text-[14px] text-text-secondary">Give each category a plan. Change it as life happens.</p>
-        </div>
-        <Button variant="primary" onClick={() => openCreate()}>
-          <PlusIcon aria-hidden="true" className="mr-2 inline h-4 w-4 align-[-3px]" />
-          Create budget
-        </Button>
+  const createDrawer = (
+    <DraftDrawer className="drawer" open={creating} label="Add a plan" onClose={() => setCreating(false)}>
+      <div className="row">
+        <h2>Add a plan</h2>
+        <button type="button" onClick={() => setCreating(false)}>Close</button>
       </div>
+      <CreateBudgetForm
+        key={createFor ?? "new"}
+        onDone={() => setCreating(false)}
+        extraCategories={budgetsList.map((budget) => budget.category)}
+        initialCategory={createFor}
+      />
+    </DraftDrawer>
+  );
 
-      {creating && (
-        <Card>
-          <CreateBudgetForm
-            key={createFor ?? "new"}
-            onDone={() => setCreating(false)}
-            extraCategories={budgetsList.map((budget) => budget.category)}
-            initialCategory={createFor}
-          />
-        </Card>
-      )}
+  if (budgetsList.length === 0) {
+    return (
+      <div className="dp dpB">
+        {header(true)}
+        <EmptyBlock title="Start with a plan that fits." copy="There are no category plans yet. Captured spending is separate from your saved plans." art="budget-buffer">
+          <button type="button" className="primary" onClick={() => openCreate()}>Add a plan</button>
+        </EmptyBlock>
+        {createDrawer}
+      </div>
+    );
+  }
 
-      {budgetsList.length === 0 ? (
-        <div className="flex min-h-[55vh] items-center justify-center">
-          <EmptyState icon={<BudgetsEmptyIllustration />} message="No budgets yet." />
-        </div>
-      ) : (
-        <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-12">
-          <div className="flex min-w-0 flex-col gap-6">
-            <section aria-label="Your plan for the month" className="grid items-center gap-4 rounded-xl border border-border bg-bg-surface p-6 sm:grid-cols-[minmax(0,1fr)_170px]">
-              <div className="min-w-0">
-              <h2 className="font-display text-[clamp(22px,2.2vw,32px)] font-semibold leading-tight text-text-primary">Your plan for {monthTitle(month)}.</h2>
-              <p className="mt-3 font-display text-[clamp(30px,3.2vw,48px)] font-medium leading-tight tabular-nums text-text-primary">{formatCents(planned)}</p>
-              <p className="mt-1 font-body text-[14px] text-text-secondary">planned &middot; {formatCents(plannedSpent)} captured spending in these plans</p>
-              {planned > 0 && (
-                <div className="mt-5 flex h-3 gap-1 overflow-hidden rounded-full" role="img" aria-label={`Plan split across ${monthly.length} categories`}>
+  return (
+    <div className="dp dpB">
+      {header(false)}
+
+      <nav className="month-rail" aria-label="Month">
+        <span>{month.slice(0, 4)}</span>
+        {months.map((m) => (
+          <button key={m} type="button" aria-pressed={m === month} onClick={() => setMonth(m)}>{monthName(m, true)}</button>
+        ))}
+      </nav>
+
+      <div className="workspace">
+        <div>
+          <section className="answer" aria-label="Your plan for the month">
+            <h2>Your plan for {monthName(month)}.</h2>
+            <div className="big">{formatCents(planned)}</div>
+            <p>planned · {formatCents(trends.spentCents)} captured spending</p>
+            {planned > 0 && (
+              <>
+                <div className="segmented" aria-label="Explore category plan">
                   {monthly.map((b, i) => (
                     <button
                       key={b.id}
                       type="button"
-                      tabIndex={-1}
-                      aria-hidden="true"
-                      onClick={() => setOpenId(openId === b.id ? null : b.id)}
-                      className="h-full min-w-[6px] rounded-full"
-                      style={{ flexGrow: b.limitAmount, flexBasis: 0, background: SEGMENT_COLORS[i % SEGMENT_COLORS.length] }}
+                      style={{ ["--share" as string]: b.limitAmount, ["--segment" as string]: SEGMENT_COLORS[i % SEGMENT_COLORS.length] }}
+                      aria-label={`${b.category}: ${formatCents(b.limitAmount)} planned`}
+                      onClick={() => setOpenId(b.id)}
                     />
                   ))}
                 </div>
-              )}
-              </div>
-              <img src={artSrc("budget-buffer")} alt="" draggable={false} className="hidden h-auto w-full max-w-[170px] justify-self-center sm:block" />
-            </section>
-
-            <section aria-label="Category plans" className="grid gap-4 sm:grid-cols-2">
-              {monthly.map((b, i) => (
-                <BudgetCard
-                  key={b.id}
-                  budget={b}
-                  trends={trends}
-                  color={SEGMENT_COLORS[i % SEGMENT_COLORS.length]}
-                  open={openId === b.id}
-                  onToggle={() => setOpenId(openId === b.id ? null : b.id)}
-                />
-              ))}
-            </section>
-
-            {unplanned.length > 0 && (
-              <section aria-label="Spending outside a plan" className="rounded-xl border border-border p-5">
-                <h2 className="font-display text-[16px] font-semibold text-text-primary">Not in a plan yet</h2>
-                <p className="mt-1 font-body text-[13px] text-text-secondary">Captured this month, but not covered by any category plan.</p>
-                <ul className="mt-3 flex flex-col">
-                  {unplanned.map((c) => (
-                    <li key={c.category} className="flex items-center justify-between gap-3 border-b border-border py-2.5 last:border-b-0">
-                      <span className="flex min-w-0 items-center gap-3 font-body text-[14px] text-text-primary">
-                        <img src={artSrc(categoryArt(c.category))} alt="" draggable={false} className="h-10 w-10 shrink-0 object-contain" />
-                        <span className="break-words">
-                          {c.category} <span className="text-text-secondary">&middot; {formatCents(c.totalCents)}</span>
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-sm border border-border px-3 font-body text-[13px] font-semibold text-text-primary"
-                        onClick={() => openCreate(c.category)}
-                      >
-                        <PlusIcon aria-hidden="true" className="h-3.5 w-3.5" />
-                        Add a plan
-                      </button>
-                    </li>
+                <div className="legend">
+                  {monthly.map((b, i) => (
+                    <button key={b.id} type="button" style={{ ["--segment" as string]: SEGMENT_COLORS[i % SEGMENT_COLORS.length] }} onClick={() => setOpenId(b.id)}>
+                      <i />{b.category}
+                    </button>
                   ))}
-                </ul>
-              </section>
+                </div>
+              </>
             )}
-          </div>
-
-          <section aria-label="The month in context" className="border-t border-border pt-6 lg:sticky lg:top-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-2">
-            <h2 className="font-display text-[18px] font-semibold text-text-primary">The month, in context.</h2>
-            <dl className="mt-4 flex flex-col gap-3 font-body text-[14px]">
-              <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">Total planned</dt>
-                <dd className="font-semibold tabular-nums text-text-primary">{formatCents(planned)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">Spent in plans</dt>
-                <dd className="font-semibold tabular-nums text-text-primary">{formatCents(plannedSpent)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">{left >= 0 ? "Left in plans" : "Above plans by"}</dt>
-                <dd className="font-semibold tabular-nums text-text-primary">{formatCents(Math.abs(left))}</dd>
-              </div>
-            </dl>
-            <div className="mt-5">
-              <p className="font-body text-[13px] text-text-secondary">Day {dayOf} of {daysInMonth}</p>
-              <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-mid-grey" aria-hidden="true">
-                <i className="block h-full origin-left rounded-full bg-[#c4b8ff]" style={{ transform: `scaleX(${dayOf / daysInMonth})` }} />
-              </span>
-            </div>
-            <p className="mt-4 font-body text-[13px] leading-relaxed text-text-secondary">A plan is a guide, not a promise. Spending rarely happens evenly through the month.</p>
           </section>
+
+          <section className="two-grid" aria-label="Category plans">
+            {monthly.map((b) => {
+              const spent = spentFor(b.category, trends);
+              const pct = b.limitAmount > 0 ? Math.round((spent / b.limitAmount) * 100) : 0;
+              const left = b.limitAmount - spent;
+              return (
+                <button key={b.id} type="button" className="plan-card" data-budget-id={b.id} onClick={() => setOpenId(b.id)}>
+                  <Art name={categoryArt(b.category)} className="spot" />
+                  <strong>{b.category}</strong>
+                  <p>{formatCents(Math.abs(left))} {left >= 0 ? "left" : "above plan"}, {pct}% used</p>
+                  <Meter spent={spent} limit={b.limitAmount} />
+                  <small>{formatCents(spent)} spent of {formatCents(b.limitAmount)} plan</small>
+                </button>
+              );
+            })}
+          </section>
+
+          {unplanned.length > 0 && (
+            <section className="section-gap" aria-label="Spending outside a plan">
+              <h3>Not in a plan yet</h3>
+              <p className="support">Captured this month, but not covered by any category plan.</p>
+              <div className="purchases">
+                {unplanned.map((c) => (
+                  <div key={c.category} className="purchase-line">
+                    <span>{c.category}<small>{formatCents(c.totalCents)}</small></span>
+                    <button type="button" onClick={() => openCreate(c.category)}>Add a plan</button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
-      )}
+
+        <aside className="quiet-panel" aria-label="The month in context">
+          <Art name="budget-buffer" />
+          <h2>The month, in context.</h2>
+          <dl className="figures">
+            <div><dt>Total planned</dt><dd>{formatCents(planned)}</dd></div>
+            <div><dt>Captured spending</dt><dd>{formatCents(trends.spentCents)}</dd></div>
+            <div><dt>{isCurrent ? "Simple month-end forecast" : "Month total"}</dt><dd>{formatCents(forecast)}</dd></div>
+          </dl>
+          {isCurrent && <p>Forecast assumes the first {dayOf} days repeat at the same daily rate. It is an estimate, not a promise.</p>}
+          <p className="support">Pending review and duplicate candidates are excluded. Plans are monthly.</p>
+        </aside>
+      </div>
+
+      <DraftDrawer className="drawer" open={openBudget !== null} label={openBudget ? `${openBudget.category} plan` : "Plan"} onClose={() => setOpenId(null)}>
+        {openBudget && (
+          <PlanDetail
+            key={openBudget.id}
+            budget={openBudget}
+            month={month}
+            trends={trends}
+            transactions={transactionsQuery.data ?? []}
+            onClose={() => setOpenId(null)}
+          />
+        )}
+      </DraftDrawer>
+      {createDrawer}
     </div>
   );
 }

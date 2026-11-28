@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { DedupReview } from "./DedupReview";
@@ -31,6 +31,11 @@ function buildTransaction(overrides: Partial<Transaction> = {}): Transaction {
   };
 }
 
+const pair = (overrides: Partial<Transaction> = {}, second: Partial<Transaction> = {}, group = "g1", firstId = 1) => [
+  buildTransaction({ id: firstId, dedupGroupId: group, dedupResolution: "pending", ...overrides }),
+  buildTransaction({ id: firstId + 1, dedupGroupId: group, dedupResolution: "pending", ...overrides, ...second }),
+];
+
 describe("DedupReview", () => {
   test.each([
     ["left", 1, "kept", 200],
@@ -39,15 +44,12 @@ describe("DedupReview", () => {
     ["left", 1, "kept", 500],
   ] as const)("preserves %s action for entry %i (%s, HTTP %i)", async (side, id, action, status) => {
     const spy = mockFetch([
-      { test: urlContains("/api/transactions"), respond: () => jsonResponse([
-        buildTransaction({ id: 1, dedupGroupId: "g1", dedupResolution: "pending" }),
-        buildTransaction({ id: 2, dedupGroupId: "g1", dedupResolution: "pending" }),
-      ]) },
+      { test: urlContains("/api/transactions"), respond: () => jsonResponse(pair()) },
       { test: urlContains("/resolve-dedup", "POST"), respond: () => jsonResponse({}, status) },
     ]);
     renderWithProviders(<DedupReview />);
     const buttons = await screen.findAllByRole("button", { name: "Keep this one" });
-    await userEvent.click(side === "distinct" ? screen.getByRole("button", { name: "Confirm distinct" }) : buttons[side === "left" ? 0 : 1]);
+    await userEvent.click(side === "distinct" ? screen.getByRole("button", { name: "Keep both" }) : buttons[side === "left" ? 0 : 1]);
     await vi.waitFor(() => expect(status === 200 ? showSuccess : showError).toHaveBeenCalledWith(status === 200 ? "Resolved" : expect.stringContaining("Something broke on our side")));
     const calls = spy.mock.calls.filter(([url]) => String(url).includes("resolve-dedup"));
     expect(calls).toHaveLength(1);
@@ -68,15 +70,16 @@ describe("DedupReview", () => {
     ]);
     renderWithProviders(<DedupReview />);
     for (const checkbox of await screen.findAllByRole("checkbox")) await userEvent.click(checkbox);
-    await userEvent.click(screen.getByRole("button", { name: "Confirm selected as distinct" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Confirm selected as distinct/ }));
     await vi.waitFor(() => expect(showError).toHaveBeenCalledWith(expect.stringMatching(/^Confirmed 1 pair, 1 failed/)));
-    expect(screen.getByRole("button", { name: "Confirm selected as distinct" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Confirm selected as distinct/ })).toBeDisabled();
     for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).not.toBeChecked();
     const calls = spy.mock.calls.filter(([url]) => String(url).includes("resolve-dedup"));
     expect(calls).toHaveLength(2);
     for (const [, init] of calls) expect(JSON.parse(init!.body as string)).toEqual({ action: "confirmed_distinct" });
     await vi.waitFor(() => expect(spy.mock.calls.filter(([url]) => String(url).endsWith("/api/transactions"))).toHaveLength(2));
   });
+
   test.each([
     [{}, ["Same amount", "Same date", "Same source", "Same vendor string"]],
     [{ amount: 2000, date: "2026-11-02", source: "statement_import", vendorRaw: "X" }, ["Different amount", "Different date", "Different source", "Different vendor string"]],
@@ -91,14 +94,11 @@ describe("DedupReview", () => {
   });
 
   test("explains the consequence of each pair action", async () => {
-    mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse([
-      buildTransaction({ id: 1, dedupGroupId: "g1", dedupResolution: "pending" }),
-      buildTransaction({ id: 2, dedupGroupId: "g1", dedupResolution: "pending" }),
-    ]) }]);
+    mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse(pair()) }]);
     renderWithProviders(<DedupReview />);
     expect(await screen.findByText("Keeps entry A and discards entry B.")).toBeVisible();
     expect(screen.getByText("Keeps entry B and discards entry A.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Confirm distinct" })).toHaveAccessibleDescription("Keeps both entries and clears this duplicate flag.");
+    expect(screen.getByRole("button", { name: "Keep both" })).toHaveAccessibleDescription("Keeps both entries and clears this duplicate flag.");
     expect(screen.getByRole("button", { name: "Keep this one", description: "Keeps entry A and discards entry B." })).toBeVisible();
   });
 
@@ -107,7 +107,8 @@ describe("DedupReview", () => {
       Array.from({ length: 4 }, (_, i) => buildTransaction({ id: i + 1, dedupGroupId: `g${Math.floor(i / 2)}`, dedupResolution: "pending" }))
     ) }]);
     renderWithProviders(<DedupReview />);
-    expect(await screen.findByText("2 pairs waiting")).toBeVisible();
+    expect(await screen.findByText(/2 pairs are waiting/)).toBeVisible();
+    await userEvent.click(screen.getByText("More review tools"));
     const checkboxes = screen.getAllByRole("checkbox");
     await userEvent.click(checkboxes[0]);
     expect(screen.getByText("1 pair selected")).toBeVisible();
@@ -117,40 +118,28 @@ describe("DedupReview", () => {
     await userEvent.click(checkboxes[0]);
     await userEvent.click(checkboxes[1]);
     expect(screen.queryByText(/pairs? selected$/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Confirm selected as distinct" })).toBeDisabled();
-  });
-  test("groups candidate pairs by dedup_group_id and shows both sides", async () => {
-    mockFetch([
-      {
-        test: urlContains("/api/transactions"),
-        respond: () =>
-          jsonResponse([
-            buildTransaction({ id: 1, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: "Daraz", source: "gmail_email" }),
-            buildTransaction({ id: 2, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: "Daraz", source: "statement_import" }),
-          ]),
-      },
-    ]);
-    renderWithProviders(<DedupReview />);
-    expect(await screen.findAllByText("Daraz")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: /^Confirm selected as distinct/ })).toBeDisabled();
   });
 
-  test("shows an empty state when there are no pending candidates", async () => {
+  test("groups candidate pairs by dedup_group_id and shows both sides", async () => {
+    mockFetch([
+      { test: urlContains("/api/transactions"), respond: () => jsonResponse(pair({ vendorRaw: "Daraz" }, { source: "statement_import" })) },
+    ]);
+    renderWithProviders(<DedupReview />);
+    expect(await screen.findAllByRole("heading", { name: "Daraz", level: 3 })).toHaveLength(2);
+  });
+
+  test("shows the draft's empty state when there are no pending candidates", async () => {
     mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse([]) }]);
     renderWithProviders(<DedupReview />);
-    expect(await screen.findByText(/no duplicates to review/i)).toBeInTheDocument();
-    expect((await screen.findByText("No duplicates to review.")).closest(".min-h-\\[55vh\\]")).toHaveClass("items-center", "justify-center");
+    const title = await screen.findByText("Nothing to review.");
+    expect(title.closest(".empty-state")).not.toBeNull();
+    expect(within(title.closest(".empty-state") as HTMLElement).getByRole("button", { name: "View resolution history" })).toBeInTheDocument();
   });
 
   test("keeping one side resolves the pair and toasts success", async () => {
     mockFetch([
-      {
-        test: urlContains("/api/transactions"),
-        respond: () =>
-          jsonResponse([
-            buildTransaction({ id: 1, dedupGroupId: "g1", dedupResolution: "pending" }),
-            buildTransaction({ id: 2, dedupGroupId: "g1", dedupResolution: "pending" }),
-          ]),
-      },
+      { test: urlContains("/api/transactions"), respond: () => jsonResponse(pair()) },
       { test: urlContains("/resolve-dedup", "POST"), respond: () => jsonResponse({ resolved: "kept" }) },
     ]);
     renderWithProviders(<DedupReview />);
@@ -163,44 +152,30 @@ describe("DedupReview", () => {
     mockFetch([
       {
         test: urlContains("/api/transactions"),
-        respond: () =>
-          jsonResponse([
-            buildTransaction({ id: 1, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: "Acct 1234567890", source: "statement_import" }),
-            buildTransaction({ id: 2, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: "Daraz", source: "gmail_email" }),
-          ]),
+        respond: () => jsonResponse([
+          buildTransaction({ id: 1, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: "Acct 1234567890", source: "statement_import" }),
+          buildTransaction({ id: 2, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: "Daraz", source: "gmail_email" }),
+        ]),
       },
     ]);
     renderWithProviders(<DedupReview />);
-    expect(await screen.findByText(/Acct .*7890/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Acct .*7890/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/1234567890/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/1234567890/)).not.toBeInTheDocument();
   });
 
   test("[break-ui] a pair with a very long vendor name on one side still renders both sides in full", async () => {
     const longVendor = "Christopher Alexander Montgomery III Enterprises Limited Partnership";
-    mockFetch([
-      {
-        test: urlContains("/api/transactions"),
-        respond: () =>
-          jsonResponse([
-            buildTransaction({ id: 1, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: longVendor }),
-            buildTransaction({ id: 2, dedupGroupId: "g1", dedupResolution: "pending", vendorRaw: longVendor }),
-          ]),
-      },
-    ]);
+    mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse(pair({ vendorRaw: longVendor })) }]);
     renderWithProviders(<DedupReview />);
-    expect(await screen.findAllByText(longVendor)).toHaveLength(2);
+    expect(await screen.findAllByRole("heading", { name: longVendor, level: 3 })).toHaveLength(2);
   });
 
   test("batch-resolving several pairs via checkbox multi-select enables a bulk action", async () => {
     mockFetch([
       {
         test: urlContains("/api/transactions"),
-        respond: () =>
-          jsonResponse(
-            Array.from({ length: 4 }, (_, i) =>
-              buildTransaction({ id: i + 1, dedupGroupId: `g${Math.floor(i / 2)}`, dedupResolution: "pending" })
-            )
-          ),
+        respond: () => jsonResponse(Array.from({ length: 4 }, (_, i) => buildTransaction({ id: i + 1, dedupGroupId: `g${Math.floor(i / 2)}`, dedupResolution: "pending" }))),
       },
     ]);
     renderWithProviders(<DedupReview />);
@@ -213,12 +188,7 @@ describe("DedupReview", () => {
     const spy = mockFetch([
       {
         test: urlContains("/api/transactions"),
-        respond: () =>
-          jsonResponse(
-            Array.from({ length: 4 }, (_, i) =>
-              buildTransaction({ id: i + 1, dedupGroupId: `g${Math.floor(i / 2)}`, dedupResolution: "pending" })
-            )
-          ),
+        respond: () => jsonResponse(Array.from({ length: 4 }, (_, i) => buildTransaction({ id: i + 1, dedupGroupId: `g${Math.floor(i / 2)}`, dedupResolution: "pending" }))),
       },
       { test: urlContains("/resolve-dedup", "POST"), respond: () => jsonResponse({ resolved: "confirmed_distinct" }) },
     ]);
@@ -230,29 +200,76 @@ describe("DedupReview", () => {
     await vi.waitFor(() => expect(showSuccess).toHaveBeenCalledOnce());
     const resolveCalls = spy.mock.calls.filter(([url]) => String(url).includes("resolve-dedup"));
     expect(resolveCalls).toHaveLength(2);
-    for (const [, init] of resolveCalls) {
-      const body = JSON.parse(init!.body as string);
-      expect(body.action).toBe("confirmed_distinct");
-    }
+    for (const [, init] of resolveCalls) expect(JSON.parse(init!.body as string).action).toBe("confirmed_distinct");
   });
 
   test("[Review Focus] a failed page load shows the error block and toasts once", async () => {
     mockFetch([{ test: urlContains("/api/transactions"), respond: () => new Response("fail", { status: 500 }) }]);
     renderWithProviders(<DedupReview />);
     expect(await screen.findByRole("button", { name: /retry/i })).toBeInTheDocument();
+    expect(screen.getByText(/We couldn.t load duplicate candidates/)).toBeInTheDocument();
     await vi.waitFor(() => expect(showError).toHaveBeenCalledOnce());
+  });
+
+  test("a lone pair opens by itself and 'Decide later' folds it away again", async () => {
+    mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse(pair()) }]);
+    renderWithProviders(<DedupReview />);
+    expect(await screen.findAllByRole("button", { name: "Keep this one" })).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Decide later" }));
+    expect(screen.queryByRole("button", { name: "Keep this one" })).not.toBeInTheDocument();
+  });
+
+  test("'They are the same' keeps the NayaPay email entry and is only offered when one side is an email", async () => {
+    const spy = mockFetch([
+      { test: urlContains("/api/transactions"), respond: () => jsonResponse(pair({ vendorRaw: "Careem" }, { source: "statement_import" })) },
+      { test: urlContains("/resolve-dedup", "POST"), respond: () => jsonResponse({}) },
+    ]);
+    renderWithProviders(<DedupReview />);
+    expect(await screen.findByText("Recommended to keep · NayaPay email")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "They are the same" }));
+    const call = spy.mock.calls.find(([url]) => String(url).includes("resolve-dedup"))!;
+    expect(String(call[0])).toContain("/api/transactions/1/resolve-dedup");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ action: "kept" });
+  });
+
+  test("no email side means no recommendation and no 'They are the same'", async () => {
+    mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse(pair({ source: "statement_import" })) }]);
+    renderWithProviders(<DedupReview />);
+    await screen.findAllByRole("button", { name: "Keep this one" });
+    expect(screen.queryByRole("button", { name: "They are the same" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Recommended to keep/)).not.toBeInTheDocument();
+  });
+
+  test("resolution history is rebuilt from already-resolved pairs", async () => {
+    mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse([
+      buildTransaction({ id: 7, dedupGroupId: "old1", dedupResolution: "kept", vendorRaw: "Kolachi", source: "gmail_email" }),
+      buildTransaction({ id: 8, dedupGroupId: "old2", dedupResolution: "confirmed_distinct", vendorRaw: "Foodpanda" }),
+      buildTransaction({ id: 9, dedupGroupId: "old2", dedupResolution: "confirmed_distinct", vendorRaw: "Foodpanda" }),
+    ]) }]);
+    renderWithProviders(<DedupReview />);
+    expect(await screen.findByText("Nothing to review.")).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole("button", { name: "View resolution history" })[0]);
+    const drawer = screen.getByRole("dialog", { name: "Resolution history" });
+    expect(within(drawer).getByText(/Kolachi/)).toBeInTheDocument();
+    expect(within(drawer).getByText(/NayaPay email kept/)).toBeInTheDocument();
+    expect(within(drawer).getByText(/Foodpanda/)).toBeInTheDocument();
+    expect(within(drawer).getByText(/Separate purchases/)).toBeInTheDocument();
   });
 });
 
-test("pairs stack as a list: only the first is open, the others open on request", async () => {
+test("pairs stack as a list: all start closed, each opens on request", async () => {
   mockFetch([{ test: urlContains("/api/transactions"), respond: () => jsonResponse(
     Array.from({ length: 4 }, (_, i) => buildTransaction({ id: i + 1, dedupGroupId: `g${Math.floor(i / 2)}`, dedupResolution: "pending", vendorRaw: i < 2 ? "Daraz" : "Careem" }))
   ) }]);
   renderWithProviders(<DedupReview />);
-  expect(await screen.findAllByRole("button", { name: "Keep this one" })).toHaveLength(2);
-  const rows = screen.getAllByRole("button", { expanded: false });
-  await userEvent.click(rows[0]);
+  await screen.findByText(/2 pairs are waiting/);
+  expect(screen.queryByRole("button", { name: "Keep this one" })).not.toBeInTheDocument();
+  const summaries = Array.from(document.querySelectorAll("summary")).filter((s) => /Strong match/.test(s.textContent ?? ""));
+  expect(summaries).toHaveLength(2);
+  await userEvent.click(summaries[0]);
+  expect(screen.getAllByRole("button", { name: "Keep this one" })).toHaveLength(2);
+  await userEvent.click(summaries[1]);
   expect(screen.getAllByRole("button", { name: "Keep this one" })).toHaveLength(4);
-  await userEvent.click(screen.getAllByRole("button", { expanded: true })[0]);
+  await userEvent.click(summaries[0]);
   expect(screen.getAllByRole("button", { name: "Keep this one" })).toHaveLength(2);
 });

@@ -1,17 +1,16 @@
 import type { GmailErrorType } from "../../../backend/src/adapters/gmailClient";
-import { OAUTH_MESSAGES } from "../api/errors";
-import { ApiError, errorText } from "../api/errors";
-import { CaptureHealthEmptyIllustration } from "../components/illustrations";
+import { OAUTH_MESSAGES, ApiError, errorText } from "../api/errors";
 import { API_BASE } from "../api/base";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { accountApi } from "../api/account";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
-import { apiClient } from "../api/client";
-import { Button, Card, EmptyState, Pill, StatDisplay, showError, showSuccess } from "../components";
-
-import { CheckIcon, SpinnerIcon, WarningIcon } from "../components/icons";
-import { artSrc } from "../components/dashboard/model";
+import { Link, useSearchParams } from "react-router-dom";
 import { useReducedMotion } from "motion/react";
+import { apiClient } from "../api/client";
+import { showError, showSuccess } from "../components";
+import { Art, BusyBlock, ErrorBlock } from "../components/draft";
+import { CheckIcon, SpinnerIcon, WarningIcon } from "../components/icons";
+import type { Transaction } from "../types/transaction";
 
 type CaptureHealthData = {
   runStatus: "success" | "job_did_not_run" | "api_call_failed";
@@ -33,7 +32,7 @@ function backfillSummary(totals: BackfillTotals): string {
 const FAILURE_MESSAGES: Record<GmailErrorType, { headline: string; message: string }> = {
   token_revoked: { headline: "Gmail needs reconnecting", message: "Gmail access has expired or was revoked. Reconnect Gmail to resume capturing." },
   auth_failure: { headline: "Let's reconnect Gmail.", message: "Your Gmail authorization is no longer valid, so email capture is paused. Reconnect Gmail to resume capturing." },
-  client_misconfigured: { headline: "Our Google connection needs fixing", message: "NayaSpend's connection to Google is misconfigured on our side. Reconnecting will not fix this \u2014 the app owner needs to update the Google credentials." },
+  client_misconfigured: { headline: "Our Google connection needs fixing", message: "NayaSpend's connection to Google is misconfigured on our side. Reconnecting will not fix this — the app owner needs to update the Google credentials." },
   google_unavailable: { headline: "Waiting for Google", message: "Google is not responding. We'll retry automatically; nothing for you to do." },
   network_timeout: { headline: "Waiting for Google", message: "Google is not responding. We'll retry automatically; nothing for you to do." },
   rate_limit: { headline: "Capture is waiting", message: "Gmail asked us to slow down. Retrying automatically." },
@@ -44,56 +43,6 @@ const FAILURE_MESSAGES: Record<GmailErrorType, { headline: string; message: stri
   message_fetch_failed: { headline: "An email could not be read", message: "An email could not be fetched; it may have been deleted. Run a backfill to check again." },
   unknown: { headline: "Capture could not finish", message: "Gmail sync is failing. Run a backfill to try again; contact the app owner if it continues." },
 };
-
-function StatusSection({ health, justConnected }: { health: CaptureHealthData; justConnected: boolean }) {
-  if (health.runStatus === "success") {
-    return (
-      <div className="grid items-center gap-4 sm:grid-cols-[minmax(0,1fr)_150px]">
-        <div className="flex flex-col items-start gap-3">
-          <Pill tone="success">Connected</Pill>
-          <h2 className="font-display text-[clamp(22px,2.2vw,32px)] font-semibold leading-tight text-text-primary">Everything is flowing.</h2>
-          <p className="font-body text-[15px] text-text-secondary">Your NayaPay emails are captured as they arrive. Nothing needs your attention.</p>
-        </div>
-        <img src={artSrc("kept-savings")} alt="" draggable={false} className="hidden h-auto w-full max-w-[150px] justify-self-center sm:block" />
-      </div>
-    );
-  }
-
-  // The OAuth callback (authGmail.ts) redirects here with ?connected=1 the
-  // instant the token exchange succeeds -- before the hourly cron has had
-  // a chance to run a first sync, so `health` still reads exactly like a
-  // fresh, never-connected install. Trust the just-happened redirect over
-  // that stale server snapshot instead of showing "not connected yet" and
-  // "Gmail connected" in the same breath.
-  if (justConnected && health.runStatus === "job_did_not_run") {
-    return <Pill tone="success">Connected — first sync pending</Pill>;
-  }
-
-  if (health.runStatus === "job_did_not_run" && !health.lastAttemptedRun && !health.lastSuccessfulRun && !health.errorDetail) {
-    return (
-      <EmptyState icon={<CaptureHealthEmptyIllustration />}
-        message="Gmail not connected yet."
-        actionLabel="Connect Gmail"
-        onAction={() => {
-          window.location.href = `${API_BASE}/auth/gmail/connect`;
-        }}
-      />
-    );
-  }
-
-  const failure = health.runStatus === "job_did_not_run" ? { headline: "Capture is overdue", message: "The scheduled capture has not run. The app owner needs to check the scheduled Worker; you can run a backfill now." } : FAILURE_MESSAGES[health.errorType ?? "unknown"] ?? FAILURE_MESSAGES.unknown;
-  const reconnect = ["auth_failure", "token_revoked", "insufficient_permissions"].includes(health.errorType ?? "");
-  return <div role="alert" className="grid items-center gap-4 rounded-lg border border-border p-5 sm:grid-cols-[minmax(0,1fr)_130px]">
-    <div className="flex flex-col items-start gap-3">
-      <Pill tone="warning">{reconnect ? "Needs reconnect" : "Capture needs attention"}</Pill>
-      <h2 className="font-display text-lg font-semibold">{failure.headline}</h2>
-      <p className="font-body text-sm">{failure.message}</p>
-      {reconnect && <a className="inline-flex min-h-[44px] items-center rounded-md bg-accent px-4 font-body text-[14px] font-semibold text-[var(--color-on-accent,#1e141e)]" href={`${API_BASE}/auth/gmail/reconnect`}>Reconnect</a>}
-      {reconnect && <p className="text-sm text-text-secondary">Transactions already added remain in your account.</p>}
-    </div>
-    <img src={artSrc("statement-upload")} alt="" draggable={false} className="hidden h-auto w-full max-w-[130px] justify-self-center sm:block" />
-  </div>;
-}
 
 function ago(iso: string | null): string {
   if (!iso) return "Not yet";
@@ -113,35 +62,121 @@ function clock(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+function dayHeading(iso: string | null): string {
+  if (!iso) return "Upcoming";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Upcoming";
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return "Today";
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
+type Hero = {
+  title: string;
+  copy: string;
+  chip?: { label: string; tone: "ok" | "warn" | "quiet" };
+  action: { kind: "check" } | { kind: "connect" } | { kind: "reconnect" } | { kind: "none" };
+  art: string;
+  step: number | null;
+};
+
+// `connectedNow` is true when the account really has a Gmail connection (or the person has
+// just come back from connecting it), so the page never mistakes "connected, nothing synced
+// yet" for "not connected". `scanning` is true while the first inbox scan is running.
+function heroFor(health: CaptureHealthData, connectedNow: boolean, scanning: boolean): Hero {
+  if (health.runStatus === "success") {
+    return {
+      title: "Everything is flowing.",
+      copy: "Your NayaPay emails are captured as they arrive. Nothing needs your attention.",
+      chip: { label: "Connected", tone: "ok" },
+      action: { kind: "check" },
+      art: "kept-savings",
+      step: null,
+    };
+  }
+  // Right after connecting, the hourly cron has not run yet, so `health` still reads exactly
+  // like a fresh, never-connected install. The account's own Gmail status (or the redirect
+  // that just happened) says otherwise, and wins.
+  if (connectedNow && health.runStatus === "job_did_not_run" && !health.lastAttemptedRun && !health.lastSuccessfulRun) {
+    return {
+      title: scanning ? "Reading your inbox." : "Waiting for your first email.",
+      copy: scanning
+        ? "Looking for NayaPay emails and turning them into purchases. Your progress is saved if you leave this page."
+        : "Your connection is ready. The first capture will appear here after the next hourly check, or you can scan your inbox now.",
+      chip: { label: "Connected — first sync pending", tone: "ok" },
+      action: scanning ? { kind: "none" } : { kind: "check" },
+      art: "statement-upload",
+      step: 1,
+    };
+  }
+  if (health.runStatus === "job_did_not_run" && !health.lastAttemptedRun && !health.lastSuccessfulRun && !health.errorDetail) {
+    return {
+      title: "Your inbox can do the remembering.",
+      copy: "Connect Gmail to capture NayaPay transaction emails.",
+      chip: { label: "Gmail not connected yet", tone: "quiet" },
+      action: { kind: "connect" },
+      art: "statement-upload",
+      step: 0,
+    };
+  }
+  const failure = health.runStatus === "job_did_not_run"
+    ? { headline: "Capture is overdue", message: "The scheduled capture has not run. The app owner needs to check the scheduled Worker; you can run a backfill now." }
+    : FAILURE_MESSAGES[health.errorType ?? "unknown"] ?? FAILURE_MESSAGES.unknown;
+  const reconnect = ["auth_failure", "token_revoked", "insufficient_permissions"].includes(health.errorType ?? "");
+  return {
+    title: failure.headline,
+    copy: failure.message,
+    chip: { label: reconnect ? "Needs reconnect" : "Capture needs attention", tone: "warn" },
+    action: reconnect ? { kind: "reconnect" } : { kind: "check" },
+    art: "statement-upload",
+    step: null,
+  };
+}
+
+const STEPS = [
+  { title: "Connect", copy: "Sign in with Google and allow read-only access to your email." },
+  { title: "Waiting for first email", copy: "The next hourly check looks for NayaPay emails." },
+  { title: "Captured", copy: "Each email becomes a purchase in Transactions." },
+];
+
+const FACTS = [
+  { title: "Read-only", copy: "NayaSpend cannot send, change or delete email." },
+  { title: "Only NayaPay emails", copy: "It looks for transaction emails and nothing else." },
+  { title: "Yours to undo", copy: "Disconnect any time. What was captured stays in your account." },
+];
+
 // What we actually know: the last capture, the last check, and that checks run
-// on the hour. No invented event history.
-function ActivityTimeline({ health, backfill }: { health: CaptureHealthData; backfill: BackfillTotals | null }) {
+// on the hour. No invented event history, so the draft's seven-day bar is left out.
+function Timeline({ health, backfill }: { health: CaptureHealthData; backfill: BackfillTotals | null }) {
   const nextCheck = new Date();
   nextCheck.setMinutes(0, 0, 0);
   nextCheck.setHours(nextCheck.getHours() + 1);
-  const items = [
-    { label: "Last email captured", value: ago(health.lastSuccessfulRun), at: clock(health.lastSuccessfulRun), tone: "ok" as const },
-    { label: "Last check", value: ago(health.lastAttemptedRun), at: clock(health.lastAttemptedRun), tone: health.runStatus === "success" ? ("ok" as const) : ("warn" as const) },
-    { label: "Next check", value: "Within the hour", at: `Checks run on the hour, next around ${nextCheck.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, tone: "idle" as const },
-    ...(backfill ? [{ label: "Inbox scan", value: backfillSummary(backfill), at: "This visit", tone: "ok" as const }] : []),
+  const events: { day: string; title: string; value: string; detail: string }[] = [
+    { day: dayHeading(health.lastSuccessfulRun), title: "Last email captured", value: ago(health.lastSuccessfulRun), detail: clock(health.lastSuccessfulRun) },
+    { day: dayHeading(health.lastAttemptedRun), title: health.runStatus === "success" ? "Last check" : "Last check (did not finish)", value: ago(health.lastAttemptedRun), detail: clock(health.lastAttemptedRun) },
+    { day: "Upcoming", title: "Next check", value: "Within the hour", detail: `Checks run on the hour, next around ${nextCheck.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` },
+    ...(backfill ? [{ day: "Today", title: "Inbox scan", value: backfillSummary(backfill), detail: "This visit" }] : []),
   ];
-  const dot = { ok: "bg-[#c4b8ff]", warn: "bg-[#ffc6d4]", idle: "border border-current bg-transparent" } as const;
+  const days = [...new Set(events.map((e) => e.day))];
   return (
-    <section aria-label="Recent activity" className="flex flex-col gap-1">
-      <h2 className="font-display text-[16px] font-semibold text-text-primary">When things last ran</h2>
-      <ol className="mt-2 flex flex-col">
-        {items.map((item, i) => (
-          <li key={item.label} className="relative flex gap-4 pb-5 last:pb-0">
-            {i < items.length - 1 && <span aria-hidden="true" className="absolute left-[5px] top-4 h-full w-px bg-border" />}
-            <span aria-hidden="true" className={`relative mt-1.5 h-3 w-3 shrink-0 rounded-full text-text-secondary ${dot[item.tone]}`} />
-            <div className="min-w-0">
-              <p className="font-body text-[13px] text-text-secondary">{item.label}</p>
-              <p className="font-body text-[15px] font-semibold text-text-primary">{item.value}</p>
-              {item.at && <p className="font-body text-[12px] text-text-secondary">{item.at}</p>}
-            </div>
-          </li>
-        ))}
-      </ol>
+    <section aria-label="Recent activity">
+      <h2>Recent captures and checks</h2>
+      <p className="caption">Checks run every hour. Captured emails become purchases in Transactions.</p>
+      {days.map((day) => (
+        <section key={day} className="timeline-day">
+          <h3>{day}</h3>
+          {events.filter((e) => e.day === day).map((e) => (
+            <article key={e.title} className="event">
+              <small>{e.title}</small>
+              <strong>{e.value}</strong>
+              {e.detail && <p>{e.detail}</p>}
+            </article>
+          ))}
+        </section>
+      ))}
     </section>
   );
 }
@@ -150,9 +185,18 @@ export function CaptureHealth() {
   const reduceMotion = useReducedMotion();
   const [searchParams, setSearchParams] = useSearchParams();
   const [backfillResult, setBackfillResult] = useState<BackfillTotals | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
-  const connected = searchParams.get("connected") === "1";
+  // The OAuth callback redirects here with ?connected=1. That flag only starts the welcome
+  // (banner plus an automatic first scan); it is read once and removed from the address, and
+  // dismissing the banner never changes what the page believes about the connection.
+  const connectedParam = searchParams.get("connected") === "1";
+  const [welcome, setWelcome] = useState(connectedParam);
+  const autoStarted = useRef(false);
   const errorReason = searchParams.get("error");
+
+  const accountQuery = useQuery({ queryKey: ["account"], queryFn: accountApi.get });
+  const gmailConnected = accountQuery.data?.gmail.status === "connected";
 
   const healthQuery = useQuery({
     queryKey: ["capture-health"],
@@ -163,10 +207,23 @@ export function CaptureHealth() {
     },
   });
 
+  // Held-back emails show up as purchases that need a look; reuse the same list the
+  // Transactions page reads rather than a second endpoint.
+  const transactionsQuery = useQuery({
+    queryKey: ["transactions"],
+    queryFn: async () => {
+      const res = await apiClient.transactions.$get({ query: {} });
+      if (!res.ok) throw await ApiError.fromResponse(res);
+      return (await res.json()) as Transaction[];
+    },
+  });
+  const waiting = (transactionsQuery.data ?? []).filter((t) => t.reviewStatus === "pending_review" && t.source === "gmail_email").length;
+
   const backfillMutation = useMutation({
     mutationFn: async () => {
       let totals: BackfillTotals = { processed: 0, committed: 0, quarantined: 0, fetchFailed: 0 };
       setBackfillResult(totals);
+      setDetailsOpen(true);
       let nextPageToken: string | null;
       const seenPageTokens = new Set<string>();
       do {
@@ -198,106 +255,221 @@ export function CaptureHealth() {
     onError: (err) => showError(errorText(err)),
   });
 
+  const checkMutation = useMutation({
+    mutationFn: async () => {
+      const result = await healthQuery.refetch();
+      if (result.isError) throw result.error;
+    },
+    onSuccess: () => showSuccess("Checked just now. This page shows the latest status."),
+    onError: (err) => showError(errorText(err)),
+  });
+
   useEffect(() => {
     if (healthQuery.isError) showError(errorText(healthQuery.error));
   }, [healthQuery.isError, healthQuery.error]);
 
-  function dismissRedirectParams() {
+  // Just connected: start reading the inbox straight away instead of waiting for the hourly check.
+  useEffect(() => {
+    if (!connectedParam || autoStarted.current) return;
+    autoStarted.current = true;
+    setWelcome(true);
     const next = new URLSearchParams(searchParams);
     next.delete("connected");
+    setSearchParams(next, { replace: true });
+    backfillMutation.mutate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectedParam]);
+
+  function dismissError() {
+    const next = new URLSearchParams(searchParams);
     next.delete("error");
-    setSearchParams(next);
+    setSearchParams(next, { replace: true });
   }
+
+  const header = (
+    <header className="page-header">
+      <div>
+        <h1>Capture Health</h1>
+        <p>A clear view of your NayaPay email connection.</p>
+      </div>
+      <div className="header-actions" />
+    </header>
+  );
 
   if (healthQuery.isPending) {
     return (
-      <div data-testid="capture-health-skeleton" className="flex flex-col gap-3">
-        <div className="h-16 animate-pulse rounded-xl bg-mid-grey" />
+      <div className="dp dpA">
+        {header}
+        <BusyBlock testId="capture-health-skeleton" title={"Checking your connection…"} copy="This usually takes a moment." />
       </div>
     );
   }
 
   if (healthQuery.isError) {
     return (
-      <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">{errorText(healthQuery.error)}</p>
-        <button
-          type="button"
-          className="rounded-md bg-accent px-6 py-3 font-body text-[15px] font-semibold text-[var(--color-on-accent,#1e141e)]"
-          onClick={() => healthQuery.refetch()}
-        >
-          Retry
-        </button>
+      <div className="dp dpA">
+        {header}
+        <ErrorBlock title={"We couldn’t load Gmail connection status."} message={errorText(healthQuery.error)} onRetry={() => healthQuery.refetch()} />
       </div>
     );
   }
 
   const health = healthQuery.data!;
+  const hero = heroFor(health, welcome || gmailConnected, backfillMutation.isPending);
+  const hasHistory = !!(health.lastAttemptedRun || health.lastSuccessfulRun);
+  const neverConnected = hero.step === 0;
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="font-body text-[20px] font-semibold">Capture health</h1>
+    <div className="dp dpA cap">
+      {header}
 
-      {connected && (
-        <Card>
-          <div className="flex items-center justify-between">
-            <p className="font-body text-[15px] font-semibold text-success">Gmail connected</p>
-            <button type="button" onClick={dismissRedirectParams} className="font-body text-[13px] text-text-secondary">
-              Dismiss
-            </button>
+      {welcome && (
+        <div className="notice">
+          <div className="row">
+            <p>
+              <strong>Gmail connected</strong>
+              <br />
+              {backfillMutation.isPending ? "Reading your inbox for NayaPay emails now." : backfillMutation.isError ? "The inbox scan stopped. You can run it again from Details." : "Your inbox has been read."}
+            </p>
+            <button type="button" onClick={() => setWelcome(false)}>Dismiss</button>
           </div>
-        </Card>
+        </div>
       )}
 
       {errorReason && (
-        <Card>
-          <div className="flex items-center justify-between">
-            <p className="font-body text-[15px] font-semibold text-danger">
-              {OAUTH_MESSAGES[errorReason] ?? "Gmail could not be connected. Try again; contact the app owner if it continues."}
-            </p>
-            <button type="button" onClick={dismissRedirectParams} className="font-body text-[13px] text-text-secondary">
-              Dismiss
-            </button>
+        <div className="notice" role="alert">
+          <div className="row">
+            <p><strong>{OAUTH_MESSAGES[errorReason] ?? "Gmail could not be connected. Try again; contact the app owner if it continues."}</strong></p>
+            <button type="button" onClick={dismissError}>Dismiss</button>
           </div>
-        </Card>
+        </div>
       )}
 
-      <Card>
-        <div className="flex flex-col gap-4">
-          <StatusSection health={health} justConnected={connected} />
-          {health.errorDetail && health.runStatus !== "success" && <details className="break-words text-xs text-text-secondary"><summary className="cursor-pointer">Technical details</summary><p className="mt-2">{health.errorDetail}</p></details>}
-          {backfillMutation.isError && <p role="alert" className="text-sm text-danger">{errorText(backfillMutation.error, "Run backfill again to resume from the last saved page.")}</p>}
-          {(health.lastAttemptedRun || health.lastSuccessfulRun) && <ActivityTimeline health={health} backfill={backfillResult} />}
-          <p className="rounded-lg bg-light-purple p-4 font-body text-sm text-text-secondary">Gmail access is read-only, with your explicit consent, to find and parse transaction emails. NayaSpend cannot send, change or delete email.</p>
-
-          {backfillResult && (
-            <Card role="status" aria-label="Backfill progress"
-              className={`border ${backfillMutation.isPending ? "border-border" : backfillMutation.isError ? "border-danger" : "border-success"}`}>
-              <div className={`mb-4 flex items-center gap-2 ${backfillMutation.isPending ? "text-accent" : backfillMutation.isError ? "text-danger" : "text-success"}`}>
-                {backfillMutation.isPending
-                  ? <SpinnerIcon data-testid="pending-icon" aria-hidden="true" className={reduceMotion ? "" : "animate-spin"} />
-                  : backfillMutation.isError
-                    ? <WarningIcon data-testid="error-icon" aria-hidden="true" />
-                    : <CheckIcon data-testid="success-icon" aria-hidden="true" />}
-                <h2 className="font-display text-[18px] font-bold">
-                  {backfillMutation.isPending ? "Scanning your inbox..." : backfillMutation.isError ? "Backfill stopped" : "Backfill complete"}
-                </h2>
-              </div>
-              <div className={`grid grid-cols-3 gap-2 [&>div>div>span:last-child]:text-[24px] ${backfillResult.fetchFailed > 0 ? "sm:grid-cols-4" : ""}`}>
-                <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Scanned" value={String(backfillResult.processed)} /></div>
-                <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Added" value={String(backfillResult.committed)} /></div>
-                <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Needs review" value={String(backfillResult.quarantined)} /></div>
-                {backfillResult.fetchFailed > 0 && <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Failed to fetch" value={String(backfillResult.fetchFailed)} /></div>}
-              </div>
-            </Card>
+      <section className="status-hero" role={health.runStatus === "success" || hero.step !== null ? undefined : "alert"}>
+        <div>
+          {hero.chip && <span className={`chip ${hero.chip.tone}`}>{hero.chip.label}</span>}
+          <h2>{hero.title}</h2>
+          <p>{hero.copy}</p>
+          {hero.action.kind === "connect" && (
+            <>
+              <button type="button" className="primary" onClick={() => { window.location.href = `${API_BASE}/auth/gmail/connect`; }}>Connect Gmail</button>
+              <p className="caption">Takes about a minute. You can disconnect any time.</p>
+            </>
           )}
-          {!backfillMutation.isPending && (
-            <div>
-              <Button variant="secondary" onClick={() => backfillMutation.mutate()}>Run backfill now</Button>
-            </div>
+          {hero.action.kind === "reconnect" && (
+            <a className="btn primary" href={`${API_BASE}/auth/gmail/reconnect`}>Reconnect</a>
+          )}
+          {hero.action.kind === "check" && (
+            <button type="button" className="primary" disabled={checkMutation.isPending} onClick={() => checkMutation.mutate()}>
+              {checkMutation.isPending ? "Checking…" : "Check now"}
+            </button>
+          )}
+          {hero.action.kind === "reconnect" && <p className="caption">Transactions already added remain in your account.</p>}
+          {backfillMutation.isPending && backfillResult && (
+            <p className="caption" aria-live="polite">
+              <SpinnerIcon aria-hidden="true" width={14} height={14} className={reduceMotion ? "" : "animate-spin"} />{" "}
+              {backfillResult.processed} emails read · {backfillResult.committed} added so far
+            </p>
           )}
         </div>
-      </Card>
+        <Art name={hero.art} />
+      </section>
+
+      {hero.step !== null && (
+        <ol className="how" aria-label="Connection progress">
+          {STEPS.map((s, i) => (
+            <li key={s.title} className={i < hero.step! ? "done" : i === hero.step ? "current" : ""} aria-current={i === hero.step ? "step" : undefined}>
+              <b className="n" aria-hidden="true">{i < hero.step! ? "✓" : i + 1}</b>
+              <h3>{s.title}</h3>
+              <p>{s.copy}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {health.errorDetail && health.runStatus !== "success" && (
+        <details className="capture-details">
+          <summary>Technical details</summary>
+          <p>{health.errorDetail}</p>
+        </details>
+      )}
+      {backfillMutation.isError && <p role="alert" className="form-error">{errorText(backfillMutation.error, "Run backfill again to resume from the last saved page.")}</p>}
+
+      {neverConnected && (
+        <section aria-label="What you are agreeing to">
+          <h2>Only the emails you choose to connect.</h2>
+          <p>Gmail access is read-only, with your explicit consent, to find and parse transaction emails. NayaSpend cannot send, change or delete email.</p>
+          <div className="facts">
+            {FACTS.map((f) => (
+              <div key={f.title}><strong>{f.title}</strong><p>{f.copy}</p></div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!neverConnected && <div className="two-col">
+        <section>
+          {hasHistory && <Timeline health={health} backfill={backfillResult} />}
+          <p className="notice">Gmail access is read-only, with your explicit consent, to find and parse transaction emails. NayaSpend cannot send, change or delete email.</p>
+        </section>
+
+        <aside className="context" aria-label="Review and details">
+          {(
+            <>
+              <h2>{waiting > 0 ? `${waiting} email${waiting === 1 ? "" : "s"} need${waiting === 1 ? "s" : ""} a look` : "Nothing waiting for review"}</h2>
+              <p>
+                {waiting > 0
+                  ? "These emails were captured but could not become purchases yet. They are excluded from captured spending."
+                  : "Every captured email has a place. Your review queue is clear."}
+              </p>
+              {waiting > 0 && <Link className="btn" to="/transactions">Look at them in Transactions</Link>}
+              <details className="capture-details" open={detailsOpen}>
+                <summary onClick={(event) => { event.preventDefault(); setDetailsOpen((v) => !v); }}>Details</summary>
+                <div>
+                  <dl>
+                    <div><dt>Last attempted check</dt><dd>{clock(health.lastAttemptedRun) || "Not yet"}</dd></div>
+                    <div><dt>Last successful capture</dt><dd>{clock(health.lastSuccessfulRun) || "Not yet"}</dd></div>
+                    <div><dt>Polling</dt><dd>{health.runStatus === "success" ? "Healthy" : "Check pending"}</dd></div>
+                  </dl>
+
+                  {backfillResult && (
+                    <section role="status" aria-label="Backfill progress" className="notice">
+                      <div className="row progress-head">
+                        {backfillMutation.isPending
+                          ? <SpinnerIcon data-testid="pending-icon" aria-hidden="true" className={reduceMotion ? "" : "animate-spin"} />
+                          : backfillMutation.isError
+                            ? <WarningIcon data-testid="error-icon" aria-hidden="true" />
+                            : <CheckIcon data-testid="success-icon" aria-hidden="true" />}
+                        <h3>{backfillMutation.isPending ? "Scanning your inbox..." : backfillMutation.isError ? "Backfill stopped" : "Backfill complete"}</h3>
+                      </div>
+                      <div className="meter" role="progressbar" aria-label="Inbox scan" aria-valuetext={backfillMutation.isPending ? "Scan in progress" : "Scan finished"}>
+                        <i style={{ transform: `scaleX(${backfillMutation.isPending ? 0.4 : 1})` }} />
+                      </div>
+                      <div className="mini-row">
+                        <div className="mini-tile"><small>Scanned</small><b>{backfillResult.processed}</b></div>
+                        <div className="mini-tile"><small>Added</small><b>{backfillResult.committed}</b></div>
+                        <div className="mini-tile"><small>Needs review</small><b>{backfillResult.quarantined}</b></div>
+                        {backfillResult.fetchFailed > 0 && <div className="mini-tile"><small>Failed to fetch</small><b>{backfillResult.fetchFailed}</b></div>}
+                      </div>
+                    </section>
+                  )}
+
+                  {!backfillMutation.isPending && (
+                    <div className="tools">
+                      <button type="button" onClick={() => backfillMutation.mutate()}>Run backfill now</button>
+                    </div>
+                  )}
+
+                  <details>
+                    <summary>Why a check might pause</summary>
+                    <p>Gmail may limit requests, a network connection may time out, or its saved email history may expire and need a full resync. An unknown failure asks you to try again. Expired authorization needs a reconnect.</p>
+                  </details>
+                </div>
+              </details>
+            </>
+          )}
+        </aside>
+      </div>}
     </div>
   );
 }

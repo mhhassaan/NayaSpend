@@ -131,23 +131,39 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
 }
 .avatar-lg { width: 72px; height: 72px; font-size: 28px; }
 
+/* Rail: the full 240px sidebar sits still and is revealed, not resized. Only its visible edge moves
+   (clip-path on the panel, a transform on the edge line + shadow), so nothing reflows and the page
+   edge appears to slide back over it. Hover intent: opens at once, closes after 160ms. */
 @media (min-width: 900px) and (hover: hover) and (pointer: fine) {
   html[data-sidebar="rail"] .app-sidebar-slot { width: 76px; }
   html[data-sidebar="rail"] .app-sidebar {
-    width: 76px;
-    transition: width 240ms var(--ease-out) 160ms, box-shadow 240ms var(--ease-out) 160ms;
+    width: 240px; border-right-color: transparent;
+    clip-path: inset(0 164px 0 0);
+    transition: clip-path 300ms var(--ease-drawer) 160ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar-slot::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 240px; z-index: 1; pointer-events: none;
+    border-right: 1px solid var(--color-nav-line);
+    box-shadow: 24px 0 60px -34px rgba(56, 29, 42, 0);
+    transform: translateX(-164px);
+    transition: transform 300ms var(--ease-drawer) 160ms, box-shadow 300ms var(--ease-out) 160ms;
   }
   html[data-sidebar="rail"] .app-sidebar:is(:hover, :focus-within, :has([data-menu-open="true"])) {
-    width: 240px; transition-delay: 0ms;
-    box-shadow: 0 0 0 1px var(--color-nav-line), 24px 0 60px -34px rgba(56, 29, 42, 0.45);
+    clip-path: inset(0 0 0 0); transition-delay: 0ms;
   }
-  html[data-sidebar="rail"] .app-sidebar :is(.nav-label, .brand-label, .acct-text) { opacity: 0; transition: opacity 110ms var(--ease-out); }
+  /* The account menu is drawn outside the panel (fixed, left 250px); widen the clip to the right while it's open. */
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) { clip-path: inset(0 -420px 0 0); }
+  /* Labels sit under the closed edge; hide them so no half-letters peek out of the rail. */
+  html[data-sidebar="rail"] .app-sidebar :is(.nav-label, .brand-label, .acct-text) { opacity: 0; transition: opacity 120ms var(--ease-out) 160ms; }
   html[data-sidebar="rail"] .app-sidebar:is(:hover, :focus-within, :has([data-menu-open="true"])) :is(.nav-label, .brand-label, .acct-text) {
-    opacity: 1; transition: opacity 180ms var(--ease-out) 90ms;
+    opacity: 1; transition: opacity 160ms var(--ease-out) 60ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar-slot:has(.app-sidebar:is(:hover, :focus-within, :has([data-menu-open="true"])))::after {
+    transform: translateX(0); box-shadow: 24px 0 60px -34px rgba(56, 29, 42, 0.45); transition-delay: 0ms;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-sidebar, .app-sidebar * { transition-duration: 90ms !important; transition-delay: 0ms !important; }
+  .app-sidebar, .app-sidebar *, .app-sidebar-slot::after { transition-duration: 90ms !important; transition-delay: 0ms !important; }
 }
 
 /* ---------- account menu ---------- */
@@ -188,6 +204,11 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
 .chip.ok { background: rgba(30, 138, 76, 0.14); color: var(--color-success); }
 .chip.warn { background: var(--color-warn-bg); color: var(--color-link); }
 .chip.quiet { background: var(--color-tint-2); color: var(--color-text-primary); }
+/* read-only profile fields (the draft's .field .ro) */
+.field { display: grid; gap: 6px; }
+.field .fl { font-size: 13px; color: var(--color-text-secondary); }
+.field .ro { padding: 12px 14px; border: 1px dashed var(--color-border); border-radius: 12px; background: var(--color-tint-2); font-size: 15px; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.field .ro small { font-size: 12px; color: var(--color-text-secondary); flex-shrink: 0; }
 .vtabs button { display: flex; align-items: center; gap: 12px; text-align: left; border-radius: 14px; padding: 10px 14px; min-height: 46px; font-size: 14px; width: 100%; color: var(--color-text-primary); }
 .vtabs button svg { flex-shrink: 0; }
 @media (hover: hover) and (pointer: fine) { .vtabs button:hover { background: var(--color-nav-hover); } }
