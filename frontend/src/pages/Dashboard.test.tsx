@@ -1,16 +1,13 @@
 import { screen, waitFor, within, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Dashboard } from "./Dashboard";
 import { renderWithProviders, jsonResponse } from "../../test/helpers";
-import { currentMonth, shiftMonth, daysIn, monthName } from "../components/dashboard/model";
+import { setSessionUser } from "../lib/session";
+import { currentMonth, shiftMonth, daysIn, elapsed, monthName } from "../components/dashboard/model";
 const month = currentMonth();
-function setup(options: {
-  empty?: boolean;
-  fail?: boolean;
-  pending?: boolean;
-  auxiliaryFail?: boolean;
-} = {}) {
+const nextMonth = shiftMonth(month, 1);
+function setup(options: { empty?: boolean; fail?: boolean; pending?: boolean; auxiliaryFail?: boolean; review?: number } = {}) {
   let fail = options.fail;
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
@@ -21,332 +18,202 @@ function setup(options: {
         month: url.searchParams.get("month"),
         spentCents: options.empty ? 0 : 30000,
         receivedCents: options.empty ? 0 : 60000,
-        byCategory: options.empty ? [] : [{
-          category: "Food & Dining",
-          totalCents: 20000
-        }, {
-          category: "Transport",
-          totalCents: 10000
-        }],
+        byCategory: options.empty ? [] : [{ category: "Food & Dining", totalCents: 20000 }, { category: "Transport", totalCents: 10000 }],
         hasData: !options.empty,
-        biggestPurchase: options.empty ? null : {
-          vendorRaw: "Chai house",
-          amountCents: -20000
-        }
+        biggestPurchase: options.empty ? null : { vendorRaw: "Chai house", amountCents: -20000 },
       });
     }
     if (options.auxiliaryFail) return jsonResponse({}, 500);
-    if (url.pathname.endsWith("/history")) return jsonResponse({
-      months: Array.from({
-        length: 12
-      }, (_, i) => ({
-        month: `${month.slice(0, 4)}-${String(i + 1).padStart(2, "0")}`,
-        spentCents: options.empty ? 0 : 12000,
-        receivedCents: 0,
-        byCategory: [],
-        hasData: !options.empty
-      }))
-    });
-    if (url.pathname.endsWith("/daily")) return jsonResponse({
-      days: Array.from({
-        length: daysIn(month)
-      }, (_, i) => ({
-        date: `${url.searchParams.get("month")}-${String(i + 1).padStart(2, "0")}`,
-        spentCents: i === 0 ? 30000 : 0,
-        receivedCents: 0,
-        count: i === 0 ? 2 : 0
-      }))
-    });
-    if (url.pathname.endsWith("/years")) return jsonResponse({
-      years: options.empty ? [] : [{
-        year: month.slice(0, 4),
-        spentCents: 30000,
-        receivedCents: 60000
-      }]
-    });
-    if (url.pathname.endsWith("/budgets")) return jsonResponse([{
-      id: 1,
-      category: "Food & Dining",
-      limitAmount: 25000,
-      periodType: "monthly"
-    }]);
-    if (url.pathname.endsWith("/bills")) return jsonResponse([{
-      id: 1,
-      vendor: "Electricity",
-      expectedAmount: 50000,
-      nextDueDate: `${month}-28`
-    }]);
-    if (url.pathname.endsWith("/transactions")) return jsonResponse(options.empty ? [] : [{
-      id: 1,
-      amount: -20000,
-      date: `${month}-01`,
-      vendorRaw: "Chai house",
-      category: "Food & Dining",
-      reviewStatus: "committed",
-      deletedAt: null,
-      dedupGroupId: null,
-      dedupResolution: null
-    }, {
-      id: 2,
-      amount: -10000,
-      date: `${month}-02`,
-      vendorRaw: "Ride home",
-      category: "Transport",
-      reviewStatus: "committed",
-      deletedAt: null,
-      dedupGroupId: null,
-      dedupResolution: null
-    }, {
-      id: 3,
-      amount: -99999,
-      date: `${month}-03`,
-      vendorRaw: "Discarded duplicate",
-      category: "Transport",
-      reviewStatus: "committed",
-      dedupResolution: "discarded"
-    }]);
+    if (url.pathname.endsWith("/history")) {
+      const year = (url.searchParams.get("end") ?? month).slice(0, 4);
+      return jsonResponse({ months: Array.from({ length: 12 }, (_, i) => ({ month: `${year}-${String(i + 1).padStart(2, "0")}`, spentCents: options.empty ? 0 : 12000 + i * 1000, receivedCents: 0, byCategory: [], hasData: !options.empty })) });
+    }
+    if (url.pathname.endsWith("/daily")) return jsonResponse({ days: Array.from({ length: daysIn(month) }, (_, i) => ({ date: `${url.searchParams.get("month")}-${String(i + 1).padStart(2, "0")}`, spentCents: i === 0 ? 30000 : 0, receivedCents: 0, count: i === 0 ? 2 : 0 })) });
+    if (url.pathname.endsWith("/years")) return jsonResponse({ years: options.empty ? [] : [{ year: month.slice(0, 4), spentCents: 30000, receivedCents: 60000 }] });
+    if (url.pathname.endsWith("/budgets")) return jsonResponse([{ id: 1, category: "Food & Dining", limitAmount: 25000, periodType: "monthly" }]);
+    // due next month, so the greeting's "bill due soon" case never depends on today's date
+    if (url.pathname.endsWith("/bills")) return jsonResponse([{ id: 1, vendor: "Electricity", expectedAmount: 50000, nextDueDate: `${nextMonth}-28` }]);
+    if (url.pathname.endsWith("/transactions")) {
+      if (url.searchParams.get("reviewStatus") === "pending_review") return jsonResponse(Array.from({ length: options.review ?? 0 }, (_, i) => ({ id: 100 + i })));
+      return jsonResponse(options.empty ? [] : [
+        { id: 1, amount: -20000, date: `${month}-01`, vendorRaw: "Chai house", category: "Food & Dining", reviewStatus: "committed", deletedAt: null, dedupGroupId: null, dedupResolution: null },
+        { id: 2, amount: -10000, date: `${month}-02`, vendorRaw: "Ride home", category: "Transport", reviewStatus: "committed", deletedAt: null, dedupGroupId: null, dedupResolution: null },
+        { id: 3, amount: -99999, date: `${month}-03`, vendorRaw: "Discarded duplicate", category: "Transport", reviewStatus: "committed", dedupResolution: "discarded" },
+      ]);
+    }
     return jsonResponse({});
   });
   vi.stubGlobal("fetch", fetch);
   renderWithProviders(<Dashboard />);
-  return {
-    fetch,
-    recover: () => {
-      fail = false;
-    }
-  };
+  return { fetch, recover: () => { fail = false; } };
 }
+const overview = () => screen.findByRole("region", { name: "Monthly spending overview" });
+async function openMenuItem(name: string) {
+  await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+  await userEvent.click(screen.getByRole("menuitem", { name }));
+}
+afterEach(() => act(() => setSessionUser(null)));
+
 describe("Dashboard", () => {
   test("respects reduced motion and live preference changes", async () => {
     const listeners: (() => void)[] = [];
-    const media = {
-      matches: true,
-      addEventListener: vi.fn((_event: string, fn: () => void) => {
-        listeners.push(fn);
-      }),
-      removeEventListener: vi.fn()
-    };
+    const media = { matches: true, addEventListener: vi.fn((_event: string, fn: () => void) => { listeners.push(fn); }), removeEventListener: vi.fn() };
     vi.stubGlobal("matchMedia", () => media);
     setup();
-    await screen.findByRole("region", {
-      name: "Monthly spending overview"
-    });
+    await overview();
     expect(document.querySelector(".ns-dashboard")).toHaveAttribute("data-reduced-motion", "true");
     media.matches = false;
     fireEvent(window, new Event("change"));
-    act(() => listeners.forEach(fn => fn()));
+    act(() => listeners.forEach((fn) => fn()));
     await waitFor(() => expect(document.querySelector(".ns-dashboard")).toHaveAttribute("data-reduced-motion", "false"));
   });
   test("shows loading skeleton", () => {
-    setup({
-      pending: true
-    });
+    setup({ pending: true });
     expect(screen.getByTestId("dashboard-skeleton")).toBeInTheDocument();
   });
   test("recovers from an error using retry", async () => {
-    const s = setup({
-      fail: true
-    });
+    const s = setup({ fail: true });
     await screen.findByRole("alert");
     s.recover();
-    await userEvent.click(screen.getByRole("button", {
-      name: "Retry"
-    }));
-    expect(await screen.findByRole("region", {
-      name: "Monthly spending overview"
-    })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await overview()).toBeInTheDocument();
   });
   test("first run has transparent art and exact next step", async () => {
-    setup({
-      empty: true
-    });
-    expect(await screen.findByRole("heading", {
-      name: /Welcome/
-    })).toBeInTheDocument();
-    expect(screen.getByRole("link", {
-      name: "Add your first transaction"
-    })).toHaveAttribute("href", "/log-transaction");
+    setup({ empty: true });
+    expect(await screen.findByRole("heading", { name: /Welcome/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add your first transaction" })).toHaveAttribute("href", "/log-transaction");
     expect(screen.getByText(/Next step: enter the merchant/)).toBeInTheDocument();
     expect(screen.getByAltText("A wallet beside an empty calendar").getAttribute("src")).toContain("empty-month-t.webp");
   });
-  test("month chips and keyboard select months without arrows", async () => {
-    const {
-      fetch
-    } = setup();
-    await screen.findByRole("region", {
-      name: "Monthly spending overview"
-    });
-    const rail = screen.getByRole("tablist", {
-      name: "Dashboard month"
-    });
-    const target = shiftMonth(month, month.endsWith("01") ? 1 : -1);
-    await userEvent.click(within(rail).getByRole("tab", {
-      name: `${monthName(target)} ${target.slice(0, 4)}`
-    }));
+  test("one-line greeting names the person, highlights one figure and ends with a status emoji", async () => {
+    act(() => setSessionUser({ id: 1, email: "m@example.com", displayName: "Muhammad Ali" }));
+    setup();
+    const h1 = await screen.findByRole("heading", { level: 1, name: /Rs\. 50 left/ });
+    expect(h1).toHaveTextContent(/^Good (morning|afternoon|evening|night), Muhammad\.|^Still up, Muhammad\?/);
+    expect(h1.querySelector(".nd-name")).toHaveTextContent("Muhammad");
+    expect(h1.querySelector("mark")).toHaveTextContent("Rs. 50 left");
+    expect(h1).toHaveTextContent("and you’re on track.");
+    expect(h1.querySelector(".nd-emoji")).toHaveTextContent("🌿");
+    expect(h1.querySelector(".nd-emoji")).toHaveAttribute("aria-hidden", "true");
+  });
+  test("the month ruler shows each month's spending, ahead months can't be picked, and Back returns", async () => {
+    const { fetch } = setup();
+    await overview();
+    const ruler = screen.getByRole("listbox", { name: "Month" });
+    expect(within(ruler).getByRole("option", { selected: true })).toHaveAccessibleName(new RegExp(`^${monthName(month)} ${month.slice(0, 4)}`));
+    const target = shiftMonth(month, -1);
+    const option = await within(ruler).findByRole("option", { name: new RegExp(`^${monthName(target)} ${target.slice(0, 4)}, Rs\\. [\\d,]+ spent`) });
+    await userEvent.click(option);
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes(`month=${target}`))).toBe(true));
-    const selected = within(rail).getByRole("tab", {
-      selected: true
-    });
-    selected.focus();
-    await userEvent.keyboard("{ArrowRight}");
-    await waitFor(() => expect(within(rail).getByRole("tab", {
-      selected: true
-    })).toHaveAttribute("data-month", shiftMonth(target, 1)));
-    expect(rail.textContent).not.toMatch(/[\u2190\u2192\u2197]/);
+    expect(await screen.findByText(`Spent in ${monthName(target)} ${target.slice(0, 4)}`)).toBeInTheDocument();
+    expect(within(ruler).queryByRole("option", { name: new RegExp(`^${monthName(nextMonth)}`) })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: `Back to ${monthName(month)}` }));
+    await waitFor(() => expect(within(ruler).getByRole("option", { selected: true })).toHaveAccessibleName(new RegExp(`^${monthName(month)}`)));
+    ruler.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(within(ruler).getByRole("option", { selected: true })).toHaveAccessibleName(new RegExp(`^${monthName(target)}`)));
+    expect(screen.getByRole("button", { name: "Next month" })).toBeEnabled();
   });
-  test("glance cards answer a question and open the tab with the detail", async () => {
+  test("summary card shows the plan, the next bill and four facts", async () => {
     setup();
-    const plan = await screen.findByRole("button", {
-      name: /Left in the plan/
-    });
-    expect(plan).toHaveTextContent("Rs. 50.00");
-    await userEvent.click(plan);
-    expect(screen.getByRole("tab", {
-      name: "Categories"
-    })).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByRole("heading", {
-      name: "Where it went"
-    })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", {
-      name: /Next bill/
-    }));
-    expect(screen.getByRole("tab", {
-      name: "Bills"
-    })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Electricity")).toBeInTheDocument();
-    expect(document.querySelector(".ns-calm-glance")?.textContent).not.toMatch(/[\u2190\u2192\u2197]/);
+    const card = await overview();
+    expect(within(card).getByText(/Spent so far in/)).toBeInTheDocument();
+    expect(within(card).getByText("Left in plan").parentElement).toHaveTextContent("Rs. 50.00");
+    expect(within(card).getByText("Plan used").parentElement).toHaveTextContent("80%");
+    expect(within(card).getByText("Received").parentElement).toHaveTextContent("Rs. 300.00 kept");
+    expect(within(card).getByText(/Next bill:/)).toHaveTextContent("Electricity");
   });
-  test("tabs switch with arrow keys and keep one panel", async () => {
+  test("purchases awaiting review get one clear line in the card", async () => {
+    setup({ review: 2 });
+    expect(await screen.findByText("2 purchases to review.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/transactions");
+  });
+  test("tabs switch with arrow keys, keep one panel and show a headline strip", async () => {
     setup();
-    const first = await screen.findByRole("tab", {
-      name: "Everyday"
-    });
+    const first = await screen.findByRole("tab", { name: "Everyday" });
     expect(first).toHaveAttribute("aria-selected", "true");
     first.focus();
     await userEvent.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", {
-      name: "Categories"
-    })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Categories" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("1 plan")).toBeInTheDocument();
     await userEvent.keyboard("{End}");
-    expect(screen.getByRole("tab", {
-      name: "Bills"
-    })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Bills" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   });
-  test("donut slice and legend explain a category", async () => {
+  test("categories show a compact donut whose legend carries plan progress, and focus reads a category out", async () => {
     setup();
-    await userEvent.click(await screen.findByRole("tab", {
-      name: "Categories"
-    }));
-    const slice = await screen.findByRole("button", {
-      name: /Food & Dining: Rs/
-    });
-    await userEvent.click(slice);
-    expect(screen.getByText(/Food & Dining accounts for/)).toHaveTextContent("67%");
-    const row = screen.getByRole("button", {
-      name: /Food & Dining Close to limit/
-    });
-    expect(row).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(row);
-    expect(row).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(await screen.findByRole("tab", { name: "Categories" }));
+    expect(screen.getByRole("img", { name: /Spending by category: Rs\. 300\.00 across 2 categories/ })).toBeInTheDocument();
+    const food = screen.getByRole("button", { name: /Food & Dining/ });
+    expect(food).toHaveTextContent("80% of Rs. 250");
+    expect(food).toHaveTextContent("Rs. 50.00 left");
+    expect(screen.getByRole("button", { name: /Transport/ })).toHaveTextContent("33% of spending");
+    act(() => food.focus());
+    const mid = document.querySelector(".nd-mid") as HTMLElement;
+    expect(mid).toHaveTextContent("Food & Dining");
+    expect(mid).toHaveTextContent("80% of plan");
+    act(() => food.blur());
+    expect(mid).toHaveTextContent("Spent in 2 categories");
   });
-  test("day, month, year panels and calendar running total", async () => {
+  test("days tab shows pace bars and the chosen day's purchases", async () => {
     setup();
-    await userEvent.click(await screen.findByRole("tab", {
-      name: "Days"
-    }));
-    await screen.findByRole("heading", {
-      name: "A day at a time"
-    });
-    await userEvent.click(await screen.findByRole("button", {
-      name: new RegExp(`${month}-01:.*2 transactions`)
-    }));
-    expect(screen.getByText("Running month total: Rs. 300.00")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", {
-      name: "Month"
-    }));
-    expect(screen.getByRole("heading", {
-      name: /month by month/
-    })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", {
-      name: "Year"
-    }));
-    expect(screen.getByRole("heading", {
-      name: "The bigger picture"
-    })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("tab", { name: "Days" }));
+    const gone = elapsed(month);
+    expect(await screen.findByText(`1 of ${gone} ${gone === 1 ? "day" : "days"}`)).toBeInTheDocument();
+    const day1 = screen.getByRole("button", { name: `1 ${monthName(month)}: Rs. 300.00 spent` });
+    await userEvent.click(day1);
+    expect(day1).toHaveAttribute("aria-pressed", "true");
+    const detail = screen.getByRole("heading", { level: 3, name: new RegExp(`1 ${monthName(month)}$`) }).parentElement!;
+    expect(within(detail).getByText("Chai house")).toBeInTheDocument();
+  });
+  test("bills tab groups reminders by when they fall due, with totals", async () => {
+    setup();
+    await userEvent.click(await screen.findByRole("tab", { name: "Bills" }));
+    expect(screen.getByRole("region", { name: "This week" })).toHaveTextContent("Nothing due");
+    const due = [screen.getByRole("region", { name: "Next two weeks" }), screen.getByRole("region", { name: "Later" })].find((g) => within(g).queryByText("Electricity"))!;
+    expect(due).toHaveTextContent("Rs. 500.00");
+    expect(screen.getByText(/These are reminders, not confirmed payments/)).toBeInTheDocument();
   });
   test("the everyday feed excludes discarded duplicates and highlights newest", async () => {
     setup();
-    const heading = await screen.findByRole("heading", {
-      name: "The everyday things."
-    });
-    const feed = heading.closest(".ns-feed") as HTMLElement;
+    const heading = await screen.findByRole("heading", { name: "The everyday things." });
+    const feed = heading.closest(".nd-feed") as HTMLElement;
     expect(await within(feed).findByText("Ride home")).toBeInTheDocument();
     expect(feed.querySelector(".ns-newest")).toHaveTextContent("Ride home");
     expect(within(feed).queryByText("Discarded duplicate")).not.toBeInTheDocument();
   });
-  test("comparison loads previous month and supports choosing another", async () => {
-    const {
-      fetch
-    } = setup();
-    await screen.findByRole("region", {
-      name: "Monthly spending overview"
-    });
-    await userEvent.click(screen.getByRole("button", {
-      name: "Compare months"
-    }));
-    const panel = screen.getByRole("region", {
-      name: "Compare months"
-    });
+  test("comparison opens from the menu, loads the previous month and supports choosing another", async () => {
+    const { fetch } = setup();
+    await overview();
+    await openMenuItem("Compare months");
+    const panel = screen.getByRole("region", { name: "Compare months" });
     expect(await within(panel).findByText("What changed by category")).toBeInTheDocument();
     expect(fetch.mock.calls.some(([u]) => String(u).includes(`month=${shiftMonth(month, -1)}`))).toBe(true);
-    fireEvent.change(within(panel).getByLabelText("Compare with"), {
-      target: {
-        value: "2024-02"
-      }
-    });
+    fireEvent.change(within(panel).getByLabelText("Compare with"), { target: { value: "2024-02" } });
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes("month=2024-02"))).toBe(true));
-    await userEvent.click(within(panel).getByRole("button", {
-      name: "Close comparison"
-    }));
-    await waitFor(() => expect(screen.queryByRole("region", {
-      name: "Compare months"
-    })).not.toBeInTheDocument());
+    await userEvent.click(within(panel).getByRole("button", { name: "Close comparison" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Compare months" })).not.toBeInTheDocument());
   });
-  test("keeps share recap and quick action routes", async () => {
+  test("keeps share recap and quick action routes in the header", async () => {
     setup();
-    await userEvent.click(await screen.findByRole("button", {
-      name: "Share your month"
-    }));
+    expect(await screen.findByRole("link", { name: "+ Add transaction" })).toHaveAttribute("href", "/log-transaction");
+    await overview();
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Upload statement" })).toHaveAttribute("href", "/statement-upload");
+    expect(screen.getByRole("menuitem", { name: "Budgets" })).toHaveAttribute("href", "/budgets");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await openMenuItem("Share your month");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByRole("link", {
-      name: "+ Add transaction"
-    })).toHaveAttribute("href", "/log-transaction");
-    expect(screen.getByRole("link", {
-      name: "Upload statement"
-    })).toHaveAttribute("href", "/statement-upload");
   });
-  test("auxiliary failures remain explicit and do not block the hero", async () => {
-    setup({
-      auxiliaryFail: true
-    });
-    await screen.findByRole("region", {
-      name: "Monthly spending overview"
-    });
-    expect(screen.getByRole("button", {
-      name: "Retry budgets"
-    })).toBeInTheDocument();
-    expect(screen.getByRole("button", {
-      name: "Retry bills"
-    })).toBeInTheDocument();
-    expect(screen.getByRole("button", {
-      name: "Retry transactions"
-    })).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole("tab", {
-      name: "Days"
-    }));
-    expect(screen.getByRole("button", {
-      name: "Retry day totals"
-    })).toBeInTheDocument();
+  test("auxiliary failures remain explicit and do not block the summary", async () => {
+    setup({ auxiliaryFail: true });
+    await overview();
+    expect(screen.getByRole("button", { name: "Retry budgets" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry transactions" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Days" }));
+    expect(screen.getByRole("button", { name: "Retry day totals" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Bills" }));
+    expect(screen.getByRole("button", { name: "Retry bills" })).toBeInTheDocument();
   });
 });

@@ -4,9 +4,12 @@
   --ease-out: cubic-bezier(.23,1,.32,1);
   --ease-in-out: cubic-bezier(.77,0,.175,1);
   --ease-drawer: cubic-bezier(.32,.72,0,1);
-  max-width: 1480px;
-  margin: auto;
-  padding: 24px 20px 36px;
+  /* full width like the other pages: same side padding as .dp, less the shell's own p-4 */
+  --ns-edge: calc(clamp(24px, 3vw, 80px) - 1rem);
+  --ns-top: calc(clamp(24px, 2.4vw, 64px) - 1rem);
+  max-width: none;
+  margin: 0;
+  padding: var(--ns-top) var(--ns-edge) 36px;
   color: var(--color-blackberry);
   font-family: var(--font-body);
   font-variant-numeric: tabular-nums;
@@ -1001,7 +1004,7 @@
 @media(min-width:1600px) {
 
   .ns-dashboard {
-    padding: 32px 40px;
+    padding: var(--ns-top) var(--ns-edge) 32px;
   }
 
   .ns-hero-main {
@@ -1025,7 +1028,7 @@
 @media(max-width:1200px) {
 
   .ns-dashboard {
-    padding: 12px 4px;
+    padding: var(--ns-top) var(--ns-edge) 24px;
   }
 
   .ns-hero {
@@ -1127,7 +1130,7 @@
 @media(max-width:760px) {
 
   .ns-dashboard {
-    padding: 10px 0 calc(20px + env(safe-area-inset-bottom,0px));
+    padding: 10px calc(22px - 1rem) calc(20px + env(safe-area-inset-bottom,0px));
   }
 
   .ns-intro {
@@ -1556,3 +1559,8 @@ html[data-ns-input=keyboard] .ns-dashboard button:active {
     transform: translateY(8px);
   }
 }
+
+/* ---- break-ui pass 2: dashboard tap targets ---- */
+.ns-dashboard .ns-actions a,.ns-dashboard .ns-actions button{display:inline-flex;align-items:center;min-height:44px}
+.ns-dashboard .ns-actions{row-gap:0}
+.ns-dashboard a[href="/transactions"]:not(.ns-btn){display:inline-flex;align-items:center;min-height:44px;padding-inline:4px}

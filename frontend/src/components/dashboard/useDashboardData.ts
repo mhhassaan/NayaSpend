@@ -1,15 +1,14 @@
 import { ApiError } from "../../api/errors";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { apiClient } from "../../api/client";
 import type { Budget, Bill, Transaction } from "../../types/transaction";
-import { eligible, type Month, type Day } from "./model";
+import { currentMonth, eligible, type Month, type Day } from "./model";
 async function read<T>(response: Promise<Response>): Promise<T> {
   const res = await response;
   if (!res.ok) throw await ApiError.fromResponse(res);
   return res.json() as Promise<T>;
 }
 export function useDashboardData(month: string) {
-  const year = month.slice(0, 4);
   const monthQuery = useQuery({
     queryKey: ["trends", month],
     queryFn: () => read<Month>(apiClient.trends.$get({
@@ -19,18 +18,6 @@ export function useDashboardData(month: string) {
     })),
     retry: false,
     placeholderData: previous => previous
-  });
-  const history = useQuery({
-    queryKey: ["dashboard-history", year],
-    queryFn: () => read<{
-      months: Month[];
-    }>(apiClient.trends.history.$get({
-      query: {
-        months: "24",
-        end: `${year}-12`
-      }
-    })),
-    retry: false
   });
   const daily = useQuery({
     queryKey: ["daily", month],
@@ -54,6 +41,24 @@ export function useDashboardData(month: string) {
     }>(apiClient.trends.years.$get()),
     retry: false
   });
+  // Month totals for every year that has data, for the month ruler and last month's comparison.
+  const thisYear = Number(currentMonth().slice(0, 4));
+  const firstYear = Math.max(2020, Math.min(thisYear, ...(years.data?.years ?? []).map((y) => Number(y.year)).filter(Number.isFinite)));
+  const yearList = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(firstYear + i));
+  const history = useQueries({
+    queries: yearList.map((y) => ({
+      queryKey: ["dashboard-history", y],
+      queryFn: () => read<{ months: Month[] }>(apiClient.trends.history.$get({ query: { months: "12", end: `${y}-12` } })),
+      retry: false,
+    })),
+    combine: (results) => ({
+      data: results.every((r) => r.data) ? { months: results.flatMap((r) => r.data!.months) } : undefined,
+      months: results.flatMap((r) => r.data?.months ?? []),
+      error: results.find((r) => r.error)?.error ?? null,
+      refetch: () => results.forEach((r) => void r.refetch()),
+    }),
+  });
+  const firstMonth = `${firstYear}-01`;
   const budgets = useQuery({
     queryKey: ["budgets"],
     queryFn: () => read<Budget[]>(apiClient.budgets.$get()),
@@ -76,6 +81,7 @@ export function useDashboardData(month: string) {
   return {
     monthQuery,
     history,
+    firstMonth,
     daily,
     years,
     budgets,

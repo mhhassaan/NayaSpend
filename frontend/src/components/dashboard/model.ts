@@ -14,6 +14,7 @@ export type Month = {
     amountCents: number;
   } | null;
 };
+export type DetailTab = "Everyday" | "Categories" | "Days" | "Bills";
 export type Day = {
   date: string;
   spentCents: number;
