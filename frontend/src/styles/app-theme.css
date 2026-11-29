@@ -143,7 +143,7 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
 /* The nav is the flexible part: brand, Add, the foot and the account always show, the list scrolls if the window is short. */
 .app-sidebar nav { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .app-sidebar nav::-webkit-scrollbar { display: none; }
-.app-sidebar .acct-wrap-outer { flex-shrink: 0; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--color-nav-line); }
+.app-sidebar .acct-wrap-outer { flex-shrink: 0; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--color-nav-line); margin-inline: -12px; padding-inline: 12px; }
 /* The aside clips its own overflow, so focus rings are drawn inside the element. */
 .app-sidebar :is(.nav-link, .acct-button, .brand-link, .side-toggle, .side-add, .gc-link, .gc-go):focus-visible { outline: 2px solid var(--color-nav-active-ink, currentColor); outline-offset: -2px; }
 .app-sidebar .side-add:focus-visible { outline-color: var(--color-on-accent); }
@@ -204,6 +204,17 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
   html[data-sidebar="rail"] .app-sidebar:hover :is(.nav-link, .side-add, .acct-button),
   html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) :is(.nav-link, .side-add, .acct-button),
   html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) :is(.nav-link, .side-add, .acct-button) { transition-delay: 0ms, 0ms, 0ms, 0ms, 0ms; }
+  /* The bill / capture rows: only their tile shows in the closed rail, like the links. Open, the clip
+     reaches well past the row so the card that grows upward on hover (and its shadow) is never cut. */
+  html[data-sidebar="rail"] .app-sidebar .gc {
+    clip-path: inset(0 calc(100% - 52px) 0 0 round 12px);
+    transition: clip-path 280ms var(--ease-drawer) 200ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar:hover .gc,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .gc,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .gc {
+    clip-path: inset(-260px -40px -40px -40px round 12px); transition-delay: 0ms;
+  }
   /* Labels sit under the closed edge; fade them out before the clip arrives so no half-letters are cut. */
   html[data-sidebar="rail"] .app-sidebar :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx) { opacity: 0; transition: opacity 90ms var(--ease-out) 140ms; }
   html[data-sidebar="rail"] .app-sidebar:hover :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx),
@@ -215,7 +226,7 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
   html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-head-text,
   html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-head-text { opacity: 0.75; }
   /* Rail extras: a hairline in place of each heading, and corner badges / dots in place of inline counts. */
-  html[data-sidebar="rail"] .app-sidebar .nav-head::after { content: ""; position: absolute; left: 20px; width: 36px; bottom: 6px; height: 1px; background: var(--color-nav-line); transition: opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar .nav-head::after { content: ""; position: absolute; left: 8px; width: 36px; bottom: 6px; height: 1px; background: var(--color-nav-line); transition: opacity 90ms var(--ease-out) 140ms; }
   html[data-sidebar="rail"] .app-sidebar:hover .nav-head::after,
   html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-head::after,
   html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-head::after { opacity: 0; transition: opacity 90ms var(--ease-out); }
@@ -223,6 +234,23 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
   html[data-sidebar="rail"] .app-sidebar:hover .nav-corner,
   html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-corner,
   html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-corner { opacity: 0; transition: opacity 70ms var(--ease-out); }
+  /* Closed rail polish: one column of tiles centred at 38px.
+     - The bill / capture rows repeat the Bills and Capture Health tiles (which already carry the dots),
+       so they stay hidden until the panel opens.
+     - The current page is marked by the tile's ring alone; the row highlight returns when open.
+     - "+ Add" narrows to a 40px block on the same centre. */
+  html[data-sidebar="rail"] .app-sidebar .gc { opacity: 0; pointer-events: none; transition: clip-path 280ms var(--ease-drawer) 200ms, opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover .gc,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .gc,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .gc { opacity: 1; pointer-events: auto; transition: clip-path 280ms var(--ease-drawer) 0ms, opacity 160ms var(--ease-out) 50ms; }
+  html[data-sidebar="rail"] .app-sidebar .nav-link[aria-current="page"] { background-color: transparent; }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-link[aria-current="page"],
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-link[aria-current="page"],
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-link[aria-current="page"] { background-color: var(--color-nav-active-bg); }
+  html[data-sidebar="rail"] .app-sidebar .side-add { clip-path: inset(0 calc(100% - 46px) 0 6px round 12px); }
+  html[data-sidebar="rail"] .app-sidebar:hover .side-add,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .side-add,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .side-add { clip-path: inset(0 0 0 0 round 14px); }
   html[data-sidebar="rail"] .app-sidebar-slot:hover::after,
   html[data-sidebar="rail"] .app-sidebar-slot:has(:focus-visible)::after,
   html[data-sidebar="rail"] .app-sidebar-slot:has([data-menu-open="true"])::after {
