@@ -1,352 +1,496 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { CaptureHealth } from "./CaptureHealth";
-import { renderWithProviders, mockFetch, jsonResponse, urlContains } from "../../test/helpers";
+import { renderWithProviders, jsonResponse } from "../../test/helpers";
 import { showError, showSuccess } from "../components";
+import { NAYAPAY_QUERY } from "../../../backend/src/adapters/gmailClient";
+import { SUBJECTS } from "../components/capture/model";
+import type { Transaction } from "../types/transaction";
 
 vi.mock("../components", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../components")>();
   return { ...actual, showError: vi.fn(), showSuccess: vi.fn() };
 });
 
-function healthResponse(overrides: Record<string, unknown>) {
-  return { runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null, ...overrides };
+// "Now" is fixed: Sat 28 Nov 2026, 10:00 local.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-28T10:00:00"));
+  vi.mocked(showError).mockClear();
+  vi.mocked(showSuccess).mockClear();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function mail(id: number, over: Partial<Transaction> & { subject?: string; excerpt?: string; reason?: string } = {}): Transaction {
+  const { subject, excerpt, reason, ...rest } = over;
+  return {
+    id, amount: -125000, date: "2026-11-27", vendorRaw: "Starbucks", vendorNormalized: "starbucks", category: "Food & Dining", source: "gmail_email",
+    provenance: JSON.stringify({ gmailMessageId: `m${id}`, threadId: `t${id}`, parserVersion: 1, subject: subject ?? "You spent Rs. 1,250 at Starbucks", bodyExcerpt: excerpt ?? "", ...(reason ? { quarantineReason: reason } : {}) }),
+    reviewStatus: "committed", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: `m${id}`, statementRowKey: null,
+    ...rest,
+  };
 }
+const STARBUCKS = mail(1, { excerpt: "Hi Ali, Rs. 1,250.00 was paid to Starbucks with your NayaPay Visa on 27 November 2026, 5:42 pm. Transaction ID NP-70001." });
+const CARREFOUR = mail(2, { amount: -420000, vendorRaw: "Carrefour", vendorNormalized: "carrefour", category: "Groceries", subject: "You spent Rs. 4,200 at Carrefour", excerpt: "Rs. 4,200 paid to Carrefour on 27 Nov 2026." });
+const OLD = mail(3, { amount: -90000, date: "2026-11-20", subject: "You spent Rs. 900 at Starbucks", excerpt: "Rs. 900.00 was paid to Starbucks on 20 November 2026." });
+const WAIT = mail(4, { amount: 0, date: "2026-11-26", vendorRaw: "no-reply@nayapay.com", vendorNormalized: "no-reply", category: "Uncategorized", reviewStatus: "pending_review", subject: "You spent PKR — at AMZN Mktp", excerpt: "Your card was used at AMZN Mktp on 26 November 2026. Amount: PKR —", reason: "We couldn't read the amount." });
+const WAIT2 = mail(5, { amount: 0, date: "2026-11-25", vendorRaw: "no-reply@nayapay.com", vendorNormalized: "no-reply", category: "Uncategorized", reviewStatus: "pending_review", subject: "Card Authorization", excerpt: "Authorization.", reason: "No merchant in the email." });
+const ANCIENT = mail(6, { date: "2026-10-01", subject: "You spent Rs. 300 at Imtiaz" });
+const STATEMENT = mail(7, { source: "statement_import", vendorRaw: "Transfer to 1234567890123456 Ali", subject: "stmt" });
+const DELETED = mail(8, { deletedAt: "2026-11-20T00:00:00Z", subject: "Deleted email" });
+const VAGUE = mail(9, { amount: -50000, vendorRaw: "Zed", vendorNormalized: "zed", subject: "You spent something", excerpt: "A payment was made on 27 Nov 2026." });
 
+const OK_ROWS = [STARBUCKS, CARREFOUR, OLD, ANCIENT, STATEMENT, DELETED];
+const ROWS = [...OK_ROWS, WAIT, WAIT2];
 
-function expectTotals(scanned: number, added: number, review: number, failed = 0) {
-  const panel = screen.getByRole("status", { name: "Backfill progress" });
-  for (const [label, value] of [["Scanned", scanned], ["Added", added], ["Needs review", review], ...(failed > 0 ? [["Failed to fetch", failed]] : [])] as [string, number][]) {
-    const tile = within(panel).getByText(label).parentElement!;
-    expect(within(tile).getByText(String(value))).toBeInTheDocument();
-  }
-  if (failed === 0) expect(within(panel).queryByText("Failed to fetch")).not.toBeInTheDocument();
+const HEALTHY = { runStatus: "success", lastAttemptedRun: "2026-11-28T09:22:00", lastSuccessfulRun: "2026-11-28T09:22:00", errorType: null };
+const failed = (errorType: string, extra: Record<string, unknown> = {}) => ({ runStatus: "api_call_failed", lastAttemptedRun: "2026-11-28T08:00:00", lastSuccessfulRun: "2026-11-27T08:00:00", errorType, errorDetail: "safe Google reason", ...extra });
+const FRESH = { runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null };
+const account = (status: string) => ({ profile: { id: 1, email: "hassaan@gmail.com", displayName: "Hassaan Z", avatarUrl: null, createdAt: "2026-11-01T00:00:00Z" }, gmail: { status, lastSuccessfulRun: null, errorType: null, errorDetail: null }, notifications: {}, sessions: [], rules: [] });
+
+type Call = { url: string; method: string; body?: Record<string, unknown> };
+type Opts = { account?: string; rows?: Transaction[] | "fail"; backfill?: () => Response | Promise<Response>; health?: () => Response | Promise<Response> };
+function api(health: Record<string, unknown>, o: Opts = {}) {
+  const db = (o.rows === "fail" ? [] : o.rows ?? ROWS).map((t) => ({ ...t }));
+  const calls: Call[] = [];
+  const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    calls.push({ url, method, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    if (method === "GET" && url.includes("/api/capture/health")) return o.health ? o.health() : jsonResponse(health);
+    if (method === "GET" && url.includes("/api/account")) return jsonResponse(account(o.account ?? "connected"));
+    if (method === "GET" && url.includes("/api/transactions")) return o.rows === "fail" ? new Response("x", { status: 500 }) : jsonResponse(db);
+    if (method === "POST" && url.includes("/api/capture/backfill")) return o.backfill ? o.backfill() : jsonResponse({ processed: 0, committed: 0, quarantined: 0, fetchFailed: 0, nextPageToken: null });
+    const m = url.match(/\/api\/transactions\/(\d+)\/resolve-review/);
+    if (method === "POST" && m) { db.splice(db.findIndex((t) => t.id === Number(m[1])), 1); return jsonResponse({ resolved: "reject", matched: false }); }
+    throw new Error(`unhandled ${method} ${url}`);
+  });
+  vi.stubGlobal("fetch", spy);
+  return { calls, count: (method: string, frag: string) => calls.filter((c) => c.method === method && c.url.includes(frag)).length };
 }
+const open = async (path = "/capture-health") => { renderWithProviders(<CaptureHealth />, { initialEntries: [path] }); await waitFor(() => expect(screen.queryByTestId("capture-skeleton")).not.toBeInTheDocument()); };
+const h1 = () => screen.getByRole("heading", { level: 1 });
+const list = () => screen.getByRole("listbox", { name: "Emails" });
+const detail = () => screen.getByRole("region", { name: /Email evidence|How the connection works/ });
+const pill = () => document.querySelector(".cp-pill") as HTMLElement;
 
-describe("CaptureHealth", () => {
-  test("reassures users that Gmail access is read-only", async () => {
-    mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success" })) }]);
+describe("states", () => {
+  test("loading shows the skeleton", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByText(/Gmail access is read-only/)).toBeVisible();
-    expect(screen.getByText(/NayaSpend cannot send, change or delete email/)).toBeVisible();
+    expect(screen.getByTestId("capture-skeleton")).toBeInTheDocument();
+    expect(h1()).toHaveTextContent("Checking on capture");
   });
 
-  test("explains paused capture and reassures existing data is safe before reconnecting", async () => {
-    mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "api_call_failed", errorType: "auth_failure" })) }]);
+  test("a load error offers Try again and toasts once", async () => {
+    const user = userEvent.setup();
+    const a = api({}, { health: () => new Response("fail", { status: 500 }) });
     renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByRole("heading", { name: "Let's reconnect Gmail." })).toBeVisible();
-    expect(screen.getByText(/authorization is no longer valid, so email capture is paused/)).toBeVisible();
-    expect(screen.getByText(/Transactions already added remain in your account/)).toBeVisible();
-    expect(screen.getByRole("link", { name: /reconnect/i })).toHaveAttribute("href", "/api/auth/gmail/reconnect");
-  });
-  test("shows a 'Connected' status Pill when runStatus is success", async () => {
-    mockFetch([
-      {
-        test: urlContains("/api/capture/health", "GET"),
-        respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })),
-      },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByText(/connected/i)).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("couldn’t load Gmail connection status");
+    await waitFor(() => expect(showError).toHaveBeenCalledOnce());
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(a.count("GET", "/api/capture/health")).toBeGreaterThanOrEqual(2));
   });
 
-  test("shows a 'Needs reconnect' status and a reconnect link when errorType is auth_failure", async () => {
-    mockFetch([
-      {
-        test: urlContains("/api/capture/health", "GET"),
-        respond: () =>
-          jsonResponse(healthResponse({ runStatus: "api_call_failed", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: null, errorType: "auth_failure" })),
-      },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByText(/needs reconnect/i)).toBeInTheDocument();
-    const link = screen.getByRole("link", { name: /reconnect/i });
-    expect(link).toHaveAttribute("href", "/api/auth/gmail/reconnect");
+  test("never connected: one Connect Gmail button, no reconnect, empty list", async () => {
+    api(FRESH, { account: "not_connected", rows: [] });
+    await open();
+    expect(h1()).toHaveTextContent("Gmail isn't connected yet");
+    expect(pill()).toHaveTextContent("Not connected");
+    expect(screen.getAllByRole("button", { name: "Connect Gmail" })).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: /reconnect/i })).not.toBeInTheDocument();
+    expect(await screen.findByText("No emails read yet.")).toBeVisible();
   });
 
-  test("shows a never-run empty state for a fresh install", async () => {
-    mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) }]);
-    renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByText(/never run|not connected yet/i)).toBeInTheDocument();
+  test("connected but nothing read yet: waiting for the first email, one Read past emails button, no auto-scan", async () => {
+    const a = api(FRESH, { rows: [] });
+    await open();
+    expect(h1()).toHaveTextContent("waiting for the first email");
+    expect(screen.getAllByRole("button", { name: "Read past emails" })).toHaveLength(1);
+    expect(a.count("POST", "/api/capture/backfill")).toBe(0);
   });
 
-  test("[Review Focus] landing with ?connected=1 shows a one-time success banner", async () => {
-    mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) }]);
-    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
-    expect(await screen.findByText(/gmail connected/i)).toBeInTheDocument();
+  test("healthy: sentence, pill, one Refresh status", async () => {
+    api(HEALTHY, { rows: OK_ROWS });
+    await open();
+    expect(h1()).toHaveTextContent("Capture is working, last checked 38 min ago");
+    expect(pill()).toHaveTextContent("Working · checked 38 min ago");
+    expect(screen.getAllByRole("button", { name: "Refresh status" })).toHaveLength(1);
+    expect(await screen.findByText("Nothing needs a look")).toBeVisible();
   });
 
-  test("[Review Focus] landing with ?connected=1 does not also show the stale 'not connected yet' state", async () => {
-    mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) }]);
-    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
-    await screen.findByText(/gmail connected/i);
-    expect(screen.queryByText(/not connected yet/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/first sync pending/i)).toBeInTheDocument();
+  test("emails need a look: sentence, cards and a review link for the newest", async () => {
+    api(HEALTHY);
+    await open();
+    expect(h1()).toHaveTextContent("2 emails need a look");
+    const cards = await screen.findAllByRole("article", { name: /Needs a look/ });
+    expect(cards).toHaveLength(2);
+    expect(within(cards[0]).getByText("We couldn't read the amount.")).toBeVisible();
+    expect(within(cards[0]).getByRole("link", { name: "Review in Transactions" })).toHaveAttribute("href", "/transactions?id=4&month=2026-11");
+    const header = document.querySelector(".nd-head") as HTMLElement;
+    expect(within(header).getByRole("link", { name: "Review in Transactions" })).toHaveAttribute("href", "/transactions?id=4&month=2026-11");
   });
 
-  test("[Review Focus] landing with ?error=exchange_failed shows the specific named failure, not a generic message", async () => {
-    mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) }]);
-    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?error=exchange_failed"] });
-    expect(await screen.findByText(/Google could not finish the sign-in/i)).toBeInTheDocument();
+  test("needs reconnect: the fix once as the primary, gap in the list, checks on hold", async () => {
+    api(failed("token_revoked"), { rows: OK_ROWS });
+    await open();
+    expect(h1()).toHaveTextContent("sign in again");
+    const links = screen.getAllByRole("link", { name: "Reconnect Gmail" });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/api/auth/gmail/reconnect");
+    expect(await screen.findByRole("separator")).toHaveTextContent("Nothing came in after 27 Nov");
+    expect(screen.getByText("On hold")).toBeVisible();
+    expect(screen.getByText(/Transactions already added remain in your account/)).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Technical details"));
+    expect(screen.getByText("safe Google reason")).toBeVisible();
   });
 
-  test("[break-ui] an unmapped errorType falls back to a generic message instead of rendering undefined", async () => {
-    mockFetch([
-      {
-        test: urlContains("/api/capture/health", "GET"),
-        respond: () =>
-          jsonResponse(
-            healthResponse({ runStatus: "api_call_failed", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: null, errorType: "some_future_error_type" })
-          ),
-      },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByText(/gmail sync is failing/i)).toBeInTheDocument();
-    expect(screen.queryByText(/undefined/i)).not.toBeInTheDocument();
+  test("app setup problem is the owner's: no Reconnect, Copy details instead", async () => {
+    const user = userEvent.setup();
+    api(failed("client_misconfigured"), { rows: OK_ROWS });
+    await open();
+    expect(h1()).toHaveTextContent("setup problem");
+    expect(screen.queryByRole("link", { name: /reconnect/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/app owner needs to update the Google credentials/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy details" }));
+    expect(await navigator.clipboard.readText()).toContain("client_misconfigured");
+    expect(showSuccess).toHaveBeenCalled();
   });
 
-  test("[Review Focus] a failed page load shows the error block and toasts once", async () => {
-    mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => new Response("fail", { status: 500 }) }]);
-    renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByRole("button", { name: /retry/i })).toBeInTheDocument();
-    await vi.waitFor(() => expect(showError).toHaveBeenCalledOnce());
+  test("Gmail down (temporary): Refresh status, retrying", async () => {
+    api(failed("google_unavailable"), { rows: OK_ROWS });
+    await open();
+    expect(h1()).toHaveTextContent("down for a moment");
+    expect(screen.getAllByRole("button", { name: "Refresh status" })).toHaveLength(1);
+    expect(screen.getByText("Retrying")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /reconnect/i })).not.toBeInTheDocument();
   });
 
-  test("a manual backfill trigger calls the backfill endpoint and toasts its result", async () => {
-    mockFetch([
-      {
-        test: urlContains("/api/capture/health", "GET"),
-        respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })),
-      },
-      { test: urlContains("/api/capture/backfill", "POST"), respond: () => jsonResponse({ processed: 3, committed: 1, quarantined: 2, fetchFailed: 0, nextPageToken: null }) },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    await userEvent.click(await screen.findByRole("button", { name: /run backfill now/i }));
-    const summary = "Backfill complete: 3 messages processed, 1 added, 2 need review";
-    expect(await screen.findByRole("heading", { name: "Backfill complete" })).toBeInTheDocument();
-    expect(screen.getByTestId("success-icon")).toBeInTheDocument();
-    expectTotals(3, 1, 2);
-    await vi.waitFor(() => expect(showSuccess).toHaveBeenCalledWith(summary));
+  test("a temporary failure with no attempt for 30+ hours is checks stopped, not 'retrying'", async () => {
+    api(failed("google_unavailable", { lastAttemptedRun: "2026-11-25T08:00:00" }), { rows: OK_ROWS });
+    await open();
+    expect(h1()).toHaveTextContent("stopped checking");
+    expect(pill()).toHaveTextContent("Checks stopped");
+    expect(screen.queryByText("Retrying")).not.toBeInTheDocument();
   });
 
-  test("[Review Focus] a multi-chunk backfill shows live running totals across chunks and a grand-total summary at the end", async () => {
-    let resolveFirst!: (response: Response) => void;
-    let resolveSecond!: (response: Response) => void;
-    const first = new Promise<Response>((resolve) => { resolveFirst = resolve; });
-    const second = new Promise<Response>((resolve) => { resolveSecond = resolve; });
-    let chunks = 0;
-    const spy = mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success" })) },
-      { test: urlContains("/api/capture/backfill", "POST"), respond: () => ++chunks === 1 ? first : second },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    const button = await screen.findByRole("button", { name: /run backfill now/i });
-    await userEvent.click(button);
-    expect(await screen.findByRole("heading", { name: "Scanning your inbox..." })).toBeInTheDocument();
-    expect(screen.getByTestId("pending-icon")).toHaveClass("animate-spin");
-    expectTotals(0, 0, 0);
-    expect(screen.queryByRole("button", { name: /run backfill now/i })).not.toBeInTheDocument();
-
-    await act(async () => {
-      resolveFirst(jsonResponse({ processed: 5, committed: 2, quarantined: 3, fetchFailed: 1, nextPageToken: "page2" }));
-    });
-    await vi.waitFor(() => expectTotals(5, 2, 3, 1));
-    expect(screen.getByTestId("pending-icon")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /run backfill now/i })).not.toBeInTheDocument();
-    expect(showSuccess).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/backfill"))).toHaveLength(2));
-
-    await act(async () => {
-      resolveSecond(jsonResponse({ processed: 7, committed: 3, quarantined: 4, fetchFailed: 2, nextPageToken: null }));
-    });
-    const summary = "Backfill complete: 12 messages processed, 5 added, 7 need review, 3 failed to fetch";
-    expect(await screen.findByRole("heading", { name: "Backfill complete" })).toBeInTheDocument();
-    expectTotals(12, 5, 7, 3);
-    expect(screen.queryByTestId("pending-icon")).not.toBeInTheDocument();
-    await vi.waitFor(() => expect(screen.getByRole("button", { name: /run backfill now/i })).toBeEnabled());
-    expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/backfill"))).toHaveLength(2);
-    expect(showSuccess).toHaveBeenCalledOnce();
-    expect(showSuccess).toHaveBeenCalledWith(summary);
+  test("checks stopped: no attempt for 30+ hours", async () => {
+    api({ ...HEALTHY, lastAttemptedRun: "2026-11-26T20:00:00", lastSuccessfulRun: "2026-11-26T20:00:00" }, { rows: OK_ROWS });
+    await open();
+    expect(h1()).toHaveTextContent("stopped checking");
+    expect(pill()).toHaveTextContent("Checks stopped");
+    expect(screen.getByText("Overdue")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Refresh status" })).toHaveLength(1);
   });
 
-  test("a chunk that repeats the saved page token stops instead of retrying indefinitely", async () => {
-    let chunks = 0;
-    const spy = mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success" })) },
-      {
-        test: urlContains("/api/capture/backfill", "POST"),
-        respond: () => {
-          chunks++;
-          if (chunks === 1) return jsonResponse({ processed: 5, committed: 2, quarantined: 3, fetchFailed: 0, nextPageToken: "page2" });
-          return jsonResponse({ processed: 0, committed: 0, quarantined: 0, fetchFailed: 0, nextPageToken: chunks === 2 ? "page2" : null });
-        },
-      },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    await userEvent.click(await screen.findByRole("button", { name: /run backfill now/i }));
-    expect(await screen.findByRole("heading", { name: "Backfill stopped" })).toBeInTheDocument();
-    expect(screen.getByTestId("error-icon")).toBeInTheDocument();
-    expectTotals(5, 2, 3);
-    expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/backfill"))).toHaveLength(2);
+  test.each([
+    ["token_revoked", "Gmail needs reconnecting", true],
+    ["auth_failure", "Let's reconnect Gmail.", true],
+    ["insufficient_permissions", "Gmail read permission is missing", true],
+    ["google_unavailable", "Waiting for Google", false],
+    ["rate_limit", "Capture is waiting", false],
+    ["history_expired", "Catching up on your inbox", false],
+    ["quota_exceeded", "Waiting for Gmail's quota to reset", false],
+    ["message_fetch_failed", "An email could not be read", false],
+    ["unknown", "Capture could not finish", false],
+    ["some_future_type", "Capture could not finish", false],
+  ])("%s says what happened", async (type, headline, reconnect) => {
+    api(failed(type), { rows: OK_ROWS });
+    await open();
+    expect(await screen.findByRole("heading", { level: 2, name: headline })).toBeVisible();
+    expect(!!screen.queryByRole("link", { name: "Reconnect Gmail" })).toBe(reconnect);
+    expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
+  });
+
+  test("OAuth ?error= shows the named reason and can be dismissed", async () => {
+    api(FRESH, { account: "not_connected", rows: [] });
+    await open("/capture-health?error=exchange_failed");
+    expect(screen.getByRole("alert")).toHaveTextContent("Google could not finish the sign-in");
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("band and list", () => {
+  test("band numbers", async () => {
+    api(HEALTHY);
+    await open();
+    const band = screen.getByLabelText("Capture at a glance");
+    await waitFor(() => expect(within(band).getByText("Rs. 5,450")).toBeVisible());
+    expect(within(band).getByText("2 captured")).toBeVisible();
+    expect(within(band).getByText("2 emails")).toBeVisible();
+    expect(within(band).getByText("Not counted yet")).toBeVisible();
+    expect(within(band).getByText("in about 22 min")).toBeVisible();
+    expect(within(band).getByRole("button", { name: /NayaPay to Gmail to NayaSpend/ })).toBeVisible();
+    expect(within(band).getByText("ha•••••@gmail.com")).toBeVisible();
+    expect(band).not.toHaveTextContent("hassaan@gmail.com");
+  });
+
+  test("grouped by day, the purchase each email became, gmail emails only, last 14 days", async () => {
+    api(HEALTHY);
+    await open();
+    const yesterday = await screen.findByRole("group", { name: "Yesterday" });
+    expect(within(yesterday).getByText("2 emails · Rs. 5,450")).toBeVisible();
+    const row = within(yesterday).getByRole("option", { name: /You spent Rs. 1,250 at Starbucks/ });
+    expect(row).toHaveTextContent("Rs. 1,250");
+    expect(row).toHaveTextContent("Starbucks");
+    expect(within(list()).getAllByText("Couldn't read")).toHaveLength(2);
+    expect(within(list()).getByRole("option", { name: /You spent Rs. 900 at Starbucks/ })).toBeVisible();
+    expect(screen.queryByText(/Imtiaz/)).not.toBeInTheDocument();
+    expect(screen.queryByText("stmt")).not.toBeInTheDocument();
+    expect(screen.queryByText(/1234567890123456/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Deleted email")).not.toBeInTheDocument();
+    expect(screen.getByText("5 emails in the last 14 days · 3 became purchases")).toBeVisible();
+    expect(screen.getByText(/every NayaPay email from the last 14 days/)).toBeVisible();
+  });
+
+  test("selecting an email shows its evidence with the three things highlighted", async () => {
+    api(HEALTHY);
+    await open();
+    await userEvent.click(await screen.findByRole("option", { name: /You spent Rs. 1,250 at Starbucks/ }));
+    const d = await screen.findByRole("region", { name: "Email evidence: You spent Rs. 1,250 at Starbucks" });
+    expect(d).toHaveTextContent("From NayaPay · Fri 27 Nov");
+    const marks = [...d.querySelectorAll("mark.cp-hit")].map((m) => m.textContent);
+    expect(marks).toEqual(["Rs. 1,250.00", "Starbucks", "27 November 2026"]);
+    expect(within(d).getByText("We read these three things")).toBeVisible();
+    expect(within(d).getByText("27 Nov 2026")).toBeVisible();
+    expect(within(d).getByRole("link", { name: /Open in Transactions/ })).toHaveAttribute("href", "/transactions?id=1&month=2026-11");
+    expect(within(d).getByText("Counted in your November spending")).toBeVisible();
+    expect(within(d).getByRole("button", { name: /Apr|27 Nov|20 Nov/ })).toHaveTextContent("Rs. 900");
+  });
+
+  test("things not in the text say Not found", async () => {
+    api(HEALTHY, { rows: [VAGUE] });
+    await open();
+    await userEvent.click(await screen.findByRole("option", { name: /You spent something/ }));
+    const d = await screen.findByRole("region", { name: /Email evidence/ });
+    expect(within(d).getByText("We could only read one of these three things")).toBeVisible();
+    expect(within(d).getAllByText("Not found")).toHaveLength(2);
+  });
+
+  test("a waiting email explains why and offers the fixes", async () => {
+    api(HEALTHY);
+    await open();
+    await userEvent.click(await screen.findByRole("option", { name: /AMZN Mktp/ }));
+    const d = await screen.findByRole("region", { name: /Email evidence/ });
+    expect(within(d).getByText("Why it's waiting")).toBeVisible();
+    expect(within(d).getAllByText("We couldn't read the amount.").length).toBeGreaterThan(0);
+    expect(within(d).getAllByText("Not found")).toHaveLength(2);
+    expect(within(d).getByRole("link", { name: "Review in Transactions" })).toHaveAttribute("href", "/transactions?id=4&month=2026-11");
+  });
+
+  test("Not a purchase asks first, then rejects with the right body", async () => {
+    const user = userEvent.setup();
+    const a = api(HEALTHY);
+    await open();
+    const cards = await screen.findAllByRole("article", { name: /Needs a look/ });
+    await user.click(within(cards[0]).getByRole("button", { name: "Not a purchase" }));
+    expect(a.count("POST", "resolve-review")).toBe(0);
+    await user.click(within(cards[0]).getByRole("button", { name: "Keep it" }));
+    expect(within(cards[0]).getByRole("button", { name: "Not a purchase" })).toBeVisible();
+    await user.click(within(cards[0]).getByRole("button", { name: "Not a purchase" }));
+    await user.click(within(cards[0]).getByRole("button", { name: "Yes, remove it" }));
+    await waitFor(() => expect(a.count("POST", "/api/transactions/4/resolve-review")).toBe(1));
+    expect(a.calls.find((c) => c.method === "POST")!.body).toEqual({ action: "reject" });
+    await waitFor(() => expect(screen.getAllByRole("article", { name: /Needs a look/ })).toHaveLength(1));
+    expect(showSuccess).toHaveBeenCalled();
+  });
+
+  test("search narrows by subject or merchant and clears", async () => {
+    const user = userEvent.setup();
+    api(HEALTHY);
+    await open();
+    await screen.findByRole("option", { name: /Carrefour/ });
+    await user.type(screen.getByRole("textbox", { name: "Search emails or merchants" }), "carrefour");
+    expect(within(list()).getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByText("1 of 5 emails match")).toBeVisible();
+    await user.clear(screen.getByRole("textbox", { name: "Search emails or merchants" }));
+    await user.type(screen.getByRole("textbox", { name: "Search emails or merchants" }), "zzz");
+    expect(screen.getByText(/No email or merchant matches/)).toBeVisible();
+    await user.click(within(document.querySelector(".cp-sf") as HTMLElement).getByRole("button", { name: "Clear search" }));
+    expect(within(list()).getAllByRole("option")).toHaveLength(5);
+  });
+
+  test("j and k move through the emails, Escape goes back to the overview", async () => {
+    const user = userEvent.setup();
+    api(HEALTHY, { rows: OK_ROWS });
+    await open();
+    await screen.findByRole("option", { name: /Carrefour/ });
+    await user.keyboard("j");
+    const opts = within(list()).getAllByRole("option");
+    expect(opts[0]).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("j");
+    expect(opts[1]).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("k");
+    expect(opts[0]).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Escape}");
+    expect(detail()).toHaveAccessibleName("How the connection works");
+    await user.keyboard("/");
+    expect(screen.getByRole("textbox", { name: "Search emails or merchants" })).toHaveFocus();
+  });
+
+  test("below 1000px the evidence opens as a sheet", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    const user = userEvent.setup();
+    api(HEALTHY, { rows: OK_ROWS });
+    await open();
+    const sheet = await screen.findByRole("dialog", { name: "How the connection works" });
+    expect(sheet).toHaveAttribute("data-open", "false");
+    await user.click(await screen.findByRole("option", { name: /Carrefour/ }));
+    const opened = screen.getByRole("dialog", { name: /Email evidence/ });
+    expect(opened).toHaveAttribute("data-open", "true");
+    await user.keyboard("{Escape}");
+    expect(opened).toHaveAttribute("data-open", "false");
+  });
+
+  test("the overview says what we read, how often, and offers a statement upload", async () => {
+    api(HEALTHY, { rows: OK_ROWS });
+    await open();
+    const d = detail();
+    for (const s of SUBJECTS) expect(within(d).getByText(s)).toBeVisible();
+    expect(within(d).getByText(/nayapay.com/)).toBeVisible();
+    expect(within(d).getByText(/can't run the check from your browser/)).toBeVisible();
+    expect(within(d).getByRole("link", { name: "Upload a statement instead" })).toHaveAttribute("href", "/statement-upload");
+  });
+
+  test("the subjects match what the server searches for", () => {
+    const found = [...NAYAPAY_QUERY.matchAll(/subject:"([^"]+)"/g)].map((m) => m[1]);
+    expect(SUBJECTS).toEqual(found);
+  });
+
+  test("the pill opens a popover with cause, what still works and the fix; Escape closes it", async () => {
+    const user = userEvent.setup();
+    api(failed("token_revoked"), { rows: OK_ROWS });
+    await open();
+    await user.click(pill());
+    const pop = screen.getByRole("dialog", { name: "Connection status" });
+    expect(within(pop).getByText("What still works")).toBeVisible();
+    expect(within(pop).getByRole("link", { name: "Reconnect Gmail" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Connection status" })).not.toBeInTheDocument();
+  });
+
+  test("the more menu has the three secondary actions", async () => {
+    const user = userEvent.setup();
+    api(HEALTHY, { rows: OK_ROWS });
+    await open();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Read past emails" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Upload a statement instead" })).toHaveAttribute("href", "/statement-upload");
+    expect(within(menu).getByRole("menuitem", { name: "Account & privacy" })).toHaveAttribute("href", "/account");
+  });
+
+  test("a list that fails to load says so and can retry", async () => {
+    api(HEALTHY, { rows: "fail" });
+    await open();
+    expect(await screen.findByText("We couldn't load your emails.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+});
+
+describe("refresh status", () => {
+  test("re-reads the status and reports what it found", async () => {
+    const user = userEvent.setup();
+    const a = api(HEALTHY, { rows: OK_ROWS });
+    await open();
+    await user.click(screen.getByRole("button", { name: "Refresh status" }));
+    await waitFor(() => expect(showSuccess).toHaveBeenCalledWith("Last check was 38 min ago · fine"));
+    expect(a.count("GET", "/api/capture/health")).toBeGreaterThanOrEqual(2);
+    expect(a.count("POST", "/api/capture")).toBe(0);
+  });
+
+  test("says so when the status is still a problem", async () => {
+    const user = userEvent.setup();
+    api(failed("google_unavailable"), { rows: OK_ROWS });
+    await open();
+    await user.click(screen.getByRole("button", { name: "Refresh status" }));
+    await waitFor(() => expect(showError).toHaveBeenCalledWith(expect.stringContaining("waiting for google")));
+  });
+});
+
+describe("reading past emails", () => {
+  const page = (token: string | null, n = 5) => jsonResponse({ processed: n, committed: 2, quarantined: 1, fetchFailed: 0, nextPageToken: token });
+
+  test("Read older emails loops through the pages and reports the total", async () => {
+    const user = userEvent.setup();
+    let n = 0;
+    const a = api(HEALTHY, { rows: OK_ROWS, backfill: () => (++n === 1 ? page("p2") : page(null, 7)) });
+    await open();
+    await user.click(await screen.findByRole("button", { name: /Read older emails/ }));
+    expect(await screen.findByText("Finished reading past emails")).toBeVisible();
+    expect(a.count("POST", "/api/capture/backfill")).toBe(2);
+    await waitFor(() => expect(showSuccess).toHaveBeenCalledWith("Backfill complete: 12 messages processed, 4 added, 2 need review"));
+    expect(screen.getByRole("status", { name: "Past emails progress" })).toHaveTextContent("12 read · 4 added");
+  });
+
+  test("pause stops after the current page, resume calls backfill again", async () => {
+    const user = userEvent.setup();
+    let resolveFirst!: (r: Response) => void;
+    let n = 0;
+    const a = api(HEALTHY, { rows: OK_ROWS, backfill: () => (++n === 1 ? new Promise<Response>((r) => { resolveFirst = r; }) : page(null, 3)) });
+    await open();
+    await user.click(await screen.findByRole("button", { name: /Read older emails/ }));
+    await user.click(await screen.findByRole("button", { name: "Pause" }));
+    expect(screen.getByText("Pausing after this page…")).toBeVisible();
+    await act(async () => { resolveFirst(page("p2")); });
+    expect(await screen.findByText("Paused")).toBeVisible();
+    expect(a.count("POST", "/api/capture/backfill")).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(await screen.findByText("Finished reading past emails")).toBeVisible();
+    expect(a.count("POST", "/api/capture/backfill")).toBe(2);
+    expect(screen.getByRole("status", { name: "Past emails progress" })).toHaveTextContent("8 read");
+  });
+
+  test("a repeated page token stops the read instead of looping", async () => {
+    const user = userEvent.setup();
+    let n = 0;
+    const a = api(HEALTHY, { rows: OK_ROWS, backfill: () => (++n <= 2 ? page("p2") : page(null)) });
+    await open();
+    await user.click(await screen.findByRole("button", { name: /Read older emails/ }));
+    expect(await screen.findByText("Reading stopped")).toBeVisible();
+    expect(a.count("POST", "/api/capture/backfill")).toBe(2);
     expect(showError).toHaveBeenCalledWith(expect.stringContaining("inbox scan could not move"));
-    expect(showSuccess).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Run backfill again to resume");
   });
 
-  test("a failed later chunk stops the backfill and keeps partial totals visible", async () => {
-    let chunks = 0;
-    const spy = mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success" })) },
-      {
-        test: urlContains("/api/capture/backfill", "POST"),
-        respond: () => ++chunks === 1
-          ? jsonResponse({ processed: 5, committed: 2, quarantined: 3, fetchFailed: 1, nextPageToken: "page2" })
-          : new Response("fail", { status: 500 }),
-      },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    const button = await screen.findByRole("button", { name: /run backfill now/i });
-    await userEvent.click(button);
-    expect(await screen.findByRole("heading", { name: "Backfill stopped" })).toBeInTheDocument();
-    expect(screen.getByTestId("error-icon")).toBeInTheDocument();
-    expectTotals(5, 2, 3, 1);
-    await vi.waitFor(() => expect(screen.getByRole("button", { name: /run backfill now/i })).toBeEnabled());
-    expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/backfill"))).toHaveLength(2);
-    expect(showError).toHaveBeenCalledOnce();
-    expect(showError).toHaveBeenCalledWith(expect.stringContaining("Something broke on our side"));
-    expect(showSuccess).not.toHaveBeenCalled();
-  });
-});
-
-test.each([
-  ["token_revoked", "Gmail needs reconnecting", "Reconnect Gmail", true],
-  ["client_misconfigured", "Our Google connection needs fixing", "Reconnecting will not fix", false],
-  ["google_unavailable", "Waiting for Google", "retry automatically", false],
-  ["network_timeout", "Waiting for Google", "retry automatically", false],
-  ["rate_limit", "Capture is waiting", "Retrying automatically", false],
-  ["history_expired", "Catching up on your inbox", "last backfill", false],
-  ["insufficient_permissions", "Gmail read permission is missing", "permission to read", true],
-  ["api_not_enabled", "Our Gmail API needs enabling", "app owner", false],
-  ["quota_exceeded", "Waiting for Gmail's quota to reset", "quota resets", false],
-  ["message_fetch_failed", "An email could not be read", "may have been deleted", false],
-  ["unknown", "Capture could not finish", "app owner", false],
-])("renders an actionable %s state", async (errorType, headline, message, reconnect) => {
-  mockFetch([{ test: urlContains("/api/capture/health"), respond: () => jsonResponse(healthResponse({ runStatus: "api_call_failed", errorType, errorDetail: "safe Google reason" })) }]);
-  renderWithProviders(<CaptureHealth />);
-  expect(await screen.findByRole("heading", { name: headline as string })).toBeVisible();
-  expect(screen.getByText(new RegExp(message as string, "i"))).toBeInTheDocument();
-  expect(!!screen.queryByRole("link", { name: "Reconnect" })).toBe(reconnect);
-  const summary = screen.getByText("Technical details");
-  expect(summary.closest("details")).not.toHaveAttribute("open");
-  await userEvent.click(summary);
-  expect(screen.getByText("safe Google reason")).toBeVisible();
-});
-
-test("'Check now' re-reads the status and says so", async () => {
-  const spy = mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })) }]);
-  renderWithProviders(<CaptureHealth />);
-  await userEvent.click(await screen.findByRole("button", { name: "Check now" }));
-  await vi.waitFor(() => expect(showSuccess).toHaveBeenCalledWith(expect.stringMatching(/checked just now/i)));
-  expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/capture/health")).length).toBeGreaterThanOrEqual(2);
-});
-
-test("a fresh install shows the three connection steps and a Connect Gmail button", async () => {
-  mockFetch([{ test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) }]);
-  renderWithProviders(<CaptureHealth />);
-  expect(await screen.findByRole("heading", { name: "Your inbox can do the remembering." })).toBeVisible();
-  const steps = screen.getByLabelText("Connection progress");
-  expect(within(steps).getAllByRole("listitem")).toHaveLength(3);
-  expect(within(steps).getByRole("heading", { name: "Connect" }).closest("li")).toHaveClass("current");
-  expect(within(steps).getByRole("heading", { name: "Waiting for first email" }).closest("li")).not.toHaveClass("current", "done");
-  expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument();
-  expect(screen.getByText("Takes about a minute. You can disconnect any time.")).toBeVisible();
-  const facts = screen.getByRole("region", { name: "What you are agreeing to" });
-  expect(within(facts).getByText("Read-only")).toBeVisible();
-  expect(within(facts).getByText("Only NayaPay emails")).toBeVisible();
-});
-
-test("held-back emails are counted from the transactions list and point at Transactions", async () => {
-  mockFetch([
-    { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })) },
-    { test: urlContains("/api/transactions", "GET"), respond: () => jsonResponse([
-      { id: 1, amount: 0, date: "2026-11-01", vendorRaw: "x", vendorNormalized: "x", category: "Uncategorized", source: "gmail_email", provenance: "{}", reviewStatus: "pending_review", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: "m1", statementRowKey: null },
-      { id: 2, amount: 0, date: "2026-11-01", vendorRaw: "y", vendorNormalized: "y", category: "Uncategorized", source: "gmail_email", provenance: "{}", reviewStatus: "pending_review", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: "m2", statementRowKey: null },
-    ]) },
-  ]);
-  renderWithProviders(<CaptureHealth />);
-  expect(await screen.findByRole("heading", { name: "2 emails need a look" })).toBeVisible();
-  expect(screen.getByRole("link", { name: /look at them in transactions/i })).toHaveAttribute("href", "/transactions");
-});
-
-test("with nothing held back the side column says the queue is clear", async () => {
-  mockFetch([
-    { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({ runStatus: "success", lastAttemptedRun: "2026-11-01T00:00:00Z", lastSuccessfulRun: "2026-11-01T00:00:00Z" })) },
-    { test: urlContains("/api/transactions", "GET"), respond: () => jsonResponse([]) },
-  ]);
-  renderWithProviders(<CaptureHealth />);
-  expect(await screen.findByRole("heading", { name: "Nothing waiting for review" })).toBeVisible();
-});
-
-const accountJson = (status: string) => ({ profile: { id: 1, email: "a@b.c", displayName: "A", avatarUrl: null, createdAt: "2026-11-01T00:00:00Z" }, gmail: { status, lastSuccessfulRun: null, errorType: null, errorDetail: null }, notifications: {}, sessions: [], rules: [] });
-
-describe("after connecting Gmail", () => {
-  test("landing with ?connected=1 starts the inbox scan by itself, once, and removes the flag", async () => {
-    const spy = mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
-      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
-      { test: urlContains("/api/capture/backfill", "POST"), respond: () => jsonResponse({ processed: 4, committed: 3, quarantined: 1, fetchFailed: 0, nextPageToken: null }) },
-    ]);
-    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
-    await vi.waitFor(() => expect(showSuccess).toHaveBeenCalledWith(expect.stringContaining("Backfill complete: 4 messages processed, 3 added")));
-    expect(spy.mock.calls.filter(([url, init]) => String(url).includes("/api/capture/backfill") && init?.method === "POST")).toHaveLength(1);
-    expect(screen.getByText("Gmail connected")).toBeInTheDocument();
+  test("a failure inside a 200 response stops the read and re-reads the status", async () => {
+    const user = userEvent.setup();
+    const a = api(HEALTHY, { rows: OK_ROWS, backfill: () => jsonResponse({ processed: 0, committed: 0, quarantined: 0, fetchFailed: 0, nextPageToken: "p1", failure: { code: "google_unavailable", message: "Gmail said no." } }) });
+    await open();
+    await user.click(await screen.findByRole("button", { name: /Read older emails/ }));
+    await waitFor(() => expect(showError).toHaveBeenCalledWith(expect.stringContaining("Gmail said no.")));
+    await waitFor(() => expect(a.count("GET", "/api/capture/health")).toBeGreaterThanOrEqual(2));
+    expect(screen.getByText("Reading stopped")).toBeVisible();
   });
 
-  test("while the first scan runs, the hero says so and shows live counts", async () => {
-    let resolveScan!: (r: Response) => void;
-    mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
-      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
-      { test: urlContains("/api/capture/backfill", "POST"), respond: () => new Promise<Response>((r) => { resolveScan = r; }) },
-    ]);
-    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
-    expect(await screen.findByRole("heading", { name: "Reading your inbox." })).toBeVisible();
-    expect(screen.getByText(/Reading your inbox for NayaPay emails now/)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
-    await act(async () => { resolveScan(jsonResponse({ processed: 2, committed: 2, quarantined: 0, fetchFailed: 0, nextPageToken: null })); });
+  test("it can't start while the connection needs fixing", async () => {
+    const a = api(failed("token_revoked"), { rows: OK_ROWS });
+    await open();
+    expect(await screen.findByRole("button", { name: "Sign in again first, then older emails can be read." })).toBeDisabled();
+    expect(a.count("POST", "/api/capture/backfill")).toBe(0);
   });
 
-  test("dismissing the banner keeps the page showing a connected account, never 'not connected'", async () => {
-    mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
-      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
-      { test: urlContains("/api/capture/backfill", "POST"), respond: () => jsonResponse({ processed: 0, committed: 0, quarantined: 0, fetchFailed: 0, nextPageToken: null }) },
-    ]);
-    renderWithProviders(<CaptureHealth />, { initialEntries: ["/capture-health?connected=1"] });
-    await userEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  test("?connected=1 starts the first read once, removes the flag and shows live counts", async () => {
+    let resolve!: (r: Response) => void;
+    const a = api(FRESH, { rows: [], backfill: () => new Promise<Response>((r) => { resolve = r; }) });
+    await open("/capture-health?connected=1");
+    expect(h1()).toHaveTextContent("reading your past emails");
+    expect(screen.getByText("Gmail connected")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Pause reading" })).toBeVisible();
+    expect(pill()).toHaveTextContent("Reading past emails");
+    expect(a.count("POST", "/api/capture/backfill")).toBe(1);
+    const band = screen.getByLabelText("Capture at a glance");
+    expect(within(band).getByText("0 read")).toBeVisible();
+    await act(async () => { resolve(page(null, 4)); });
+    await waitFor(() => expect(showSuccess).toHaveBeenCalledWith(expect.stringContaining("Backfill complete: 4 messages processed")));
+    expect(a.count("POST", "/api/capture/backfill")).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("Gmail connected")).not.toBeInTheDocument();
-    expect(screen.queryByText(/not connected yet/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Connected . first sync pending/)).toBeInTheDocument();
-  });
-
-  test("an account with Gmail connected but nothing synced yet is shown as connected without any URL flag, and does not auto-scan", async () => {
-    const spy = mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
-      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("connected")) },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByRole("heading", { name: "Waiting for your first email." })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
-    expect(spy.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
-  });
-
-  test("an account with no Gmail connection offers Connect Gmail", async () => {
-    mockFetch([
-      { test: urlContains("/api/capture/health", "GET"), respond: () => jsonResponse(healthResponse({})) },
-      { test: urlContains("/api/account", "GET"), respond: () => jsonResponse(accountJson("not_connected")) },
-    ]);
-    renderWithProviders(<CaptureHealth />);
-    expect(await screen.findByRole("button", { name: "Connect Gmail" })).toBeInTheDocument();
+    expect(h1()).not.toHaveTextContent("isn't connected");
   });
 });
