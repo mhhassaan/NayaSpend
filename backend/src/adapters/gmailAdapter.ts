@@ -12,6 +12,17 @@ import type { GmailClient, GmailMessage } from "./gmailClient";
 import { classifyNayaPaySubject, parseNayaPayEmail, type ParsedTransaction } from "./parseNayaPayEmail";
 
 const DEFAULT_MAX_MESSAGES_PER_CHUNK = 50;
+// Backfill pages. Each message costs one sequential messages.get (about 0.7-0.8 s
+// each on the measured local run: 50 messages took 35-39 s), so page size is
+// really "seconds until the user sees numbers". The first page is kept small so
+// the Capture Health card shows real totals within ~10 s; later pages are 25
+// (~20 s) because each page also pays fixed costs (list call, token refresh, D1
+// batch) and because a Worker invocation is limited in subrequests (50 on the
+// free plan): 25 gets + list + history seed + refresh stays well under it, where
+// 50 sat right on the limit. Gmail's per-user quota (250 units/s; list and get
+// cost 5 units each) is never the constraint at sequential speed.
+const FIRST_BACKFILL_PAGE_SIZE = 10;
+const LATER_BACKFILL_PAGE_SIZE = 25;
 const BODY_EXCERPT_LENGTH = 500;
 
 type TransactionInsert = typeof transactions.$inferInsert;
@@ -156,9 +167,8 @@ export async function runBackfill(
   userId: number,
   options?: { maxMessagesPerChunk?: number } & SuggestionOptions
 ): Promise<{ processed: number; nextPageToken: string | null; committed: number; quarantined: number; fetchFailed: number; authorizationCount?: number }> {
-  const maxMessagesPerChunk = options?.maxMessagesPerChunk ?? DEFAULT_MAX_MESSAGES_PER_CHUNK;
-
   const run = await getOrCreateCaptureRun(db, userId);
+  const maxMessagesPerChunk = options?.maxMessagesPerChunk ?? (run.backfillPageToken ? LATER_BACKFILL_PAGE_SIZE : FIRST_BACKFILL_PAGE_SIZE);
 
   // backfillPageToken alone can't distinguish "backfill finished" from
   // "backfill never started" -- both leave it null. backfillCompletedAt

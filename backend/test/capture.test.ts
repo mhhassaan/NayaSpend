@@ -64,7 +64,7 @@ test("[Review Focus] GET /health only returns the authenticated user's own captu
   await db.insert(captureRuns).values({ userId: other.userId, runStatus: "api_call_failed", errorType: "auth_failure" });
   const res = await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv);
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null, errorDetail: null });
+  expect(await res.json()).toEqual({ runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null, errorDetail: null, connectedAt: null, awaitingFirstCheck: false });
 });
 test("[Review Focus] POST /backfill with no Gmail account connected for this user still returns 409 even if another user has one connected", async () => {
   const db = drizzle(env.DB);
@@ -85,4 +85,47 @@ test("capture status exposes persisted error detail, and a successful backfill c
   const success = await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv);
   expect(await success.json()).toMatchObject({ runStatus: "success", errorType: null, errorDetail: null });
   vi.unstubAllGlobals();
+});
+
+describe("reconnecting Gmail after an auth failure", () => {
+  const before = "2026-11-01T00:00:00.000Z";
+  const connectedAt = "2026-11-02T00:00:00.000Z";
+  const connect = async (at: string | null) => drizzle(env.DB).insert(gmailCredentials).values({ userId, encryptedAccessToken: await encryptToken("access", testEnv.TOKEN_ENCRYPTION_KEY), encryptedRefreshToken: await encryptToken("refresh", testEnv.TOKEN_ENCRYPTION_KEY), expiresAt: "2099-01-01", connectedAt: at });
+  const health = async () => (await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv)).json() as Promise<Record<string, unknown>>;
+
+  test("GET /health nulls an auth error from before connected_at and says it is awaiting the first check", async () => {
+    await connect(connectedAt);
+    await drizzle(env.DB).insert(captureRuns).values({ userId, runStatus: "api_call_failed", errorType: "token_revoked", errorDetail: "invalid_grant: expired", lastAttemptedRun: before });
+    expect(await health()).toMatchObject({ errorType: null, errorDetail: null, connectedAt, awaitingFirstCheck: true });
+  });
+
+  test("GET /health keeps an auth error that is newer than connected_at", async () => {
+    await connect(connectedAt);
+    await drizzle(env.DB).insert(captureRuns).values({ userId, runStatus: "api_call_failed", errorType: "token_revoked", errorDetail: "invalid_grant: expired", lastAttemptedRun: "2026-11-03T00:00:00.000Z" });
+    expect(await health()).toMatchObject({ errorType: "token_revoked", errorDetail: "invalid_grant: expired", awaitingFirstCheck: false });
+  });
+
+  test("GET /health is awaiting the first check when connected but no run row exists, and not for a pre-column connection", async () => {
+    await connect(connectedAt);
+    expect(await health()).toMatchObject({ connectedAt, awaitingFirstCheck: true });
+    await drizzle(env.DB).update(gmailCredentials).set({ connectedAt: null });
+    expect(await health()).toMatchObject({ connectedAt: null, awaitingFirstCheck: false });
+  });
+
+  test("POST /backfill does not report a failure left over from before the request", async () => {
+    await connect(connectedAt);
+    await drizzle(env.DB).insert(captureRuns).values({ userId, runStatus: "api_call_failed", errorType: "token_revoked", errorDetail: "invalid_grant", lastAttemptedRun: before, backfillCompletedAt: before });
+    const res = await captureRoutes.request("/backfill", { method: "POST", headers: { Cookie: cookie } }, testEnv);
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("failure");
+  });
+
+  test("POST /backfill still reports a failure recorded by this very call", async () => {
+    await connect(connectedAt);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "bad" } }), { status: 500 })));
+    const res = await captureRoutes.request("/backfill", { method: "POST", headers: { Cookie: cookie } }, testEnv);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toHaveProperty("failure");
+    vi.unstubAllGlobals();
+  });
 });

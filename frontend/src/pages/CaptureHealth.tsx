@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { accountApi, type AccountData } from "../api/account";
 import { API_BASE } from "../api/base";
@@ -12,7 +12,7 @@ import { CaptureHeader } from "../components/capture/Header";
 import { ListPane } from "../components/capture/ListPane";
 import { CaptureSkeleton } from "../components/capture/Skeleton";
 import {
-  daysBefore, displayFor, emailsOf, matchEmail, maskEmail, refreshLine, situationOf, txLink, WINDOW_DAYS,
+  connectingPoll, daysBefore, displayFor, emailsOf, matchEmail, maskEmail, refreshLine, situationOf, txLink, WINDOW_DAYS,
   type Act, type CaptureHealthData, type Display,
 } from "../components/capture/model";
 import { fetchCaptureHealth, fetchTransactions } from "../components/nav/queries";
@@ -51,19 +51,22 @@ export function CaptureHealth() {
   const hour = new Date().getHours();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // The OAuth callback redirects here with ?connected=1. That flag only starts the welcome (a notice plus an
-  // automatic first read); it is read once and removed from the address. Dismissing the notice never changes
-  // what the page believes about the connection.
+  // The OAuth callback redirects here with ?connected=1. That flag only starts the automatic first read and
+  // the "reconnected, checking" state (which is the one message about it: there is no separate notice); it is
+  // read once and removed from the address.
   const connectedParam = searchParams.get("connected") === "1";
-  const [welcome, setWelcome] = useState(connectedParam);
   const [justConnected, setJustConnected] = useState(connectedParam);
   const autoStarted = useRef(false);
   const errorReason = searchParams.get("error");
 
-  const accountQuery = useQuery({ queryKey: ["account"], queryFn: accountApi.get });
+  // While Gmail waits for its first check after (re)connecting, re-read the server every few seconds so the
+  // page moves on by itself; connectingPoll gives up after 3 minutes and the real state shows.
+  const qc = useQueryClient();
+  const accountQuery = useQuery({ queryKey: ["account"], queryFn: accountApi.get, refetchInterval: () => connectingPoll(qc.getQueryData<CaptureHealthData>(["capture-health"])) });
   const healthQuery = useQuery({
     queryKey: ["capture-health"],
     queryFn: fetchCaptureHealth,
+    refetchInterval: (query) => connectingPoll(query.state.data),
   });
   // Captured emails are the purchases whose source is gmail_email; held-back ones need a look. Same list Transactions reads.
   const transactionsQuery = useQuery({
@@ -96,7 +99,6 @@ export function CaptureHealth() {
   useEffect(() => {
     if (!connectedParam || autoStarted.current) return;
     autoStarted.current = true;
-    setWelcome(true);
     setJustConnected(true);
     const next = new URLSearchParams(searchParams);
     next.delete("connected");
@@ -113,16 +115,6 @@ export function CaptureHealth() {
 
   const notices = (
     <>
-      {welcome && (
-        <div className="cp-note" role="status">
-          <p>
-            <strong>Gmail connected</strong>
-            <br />
-            {backfill.running ? "Reading your inbox for NayaPay emails now." : backfill.status === "error" ? "The inbox scan stopped. You can resume it from the list." : backfill.status === "paused" ? "Reading is paused. You can resume it from the list." : backfill.status === "done" ? "Your inbox has been read." : "Your connection is ready."}
-          </p>
-          <button type="button" className="cp-btn sm" onClick={() => setWelcome(false)}>Dismiss</button>
-        </div>
-      )}
       {errorReason && (
         <div className="cp-note bad" role="alert">
           <p><strong>{OAUTH_MESSAGES[errorReason] ?? "Gmail could not be connected. Try again; contact the app owner if it continues."}</strong></p>
@@ -378,7 +370,7 @@ function Workspace({ health, account, transactions, transactionsFailed, retryTra
     <div className="nd cap" ref={rootRef}>
       <CaptureHeader greeting={greeting} gkey={gkey} display={display} checking={checking} onAct={onAct} reviewTo={reviewTo} onPast={readOlder} />
       {notices}
-      <Band display={display} stateKey={sit.key} emails={emails} loading={loading} now={now} bf={{ status: backfill.status, totals: backfill.totals }} mail={mail} onPipe={() => { if (selId != null) select(null, "ptr"); if (!wide) { opener.current = document.activeElement as HTMLElement | null; setSheet(true); } }} />
+      <Band display={display} stateKey={sit.key} emails={emails} loading={loading} now={now} bf={{ status: backfill.status, totals: backfill.totals, pages: backfill.pages }} mail={mail} onPipe={() => { if (selId != null) select(null, "ptr"); if (!wide) { opener.current = document.activeElement as HTMLElement | null; setSheet(true); } }} />
 
       <section className="cp-card cp-split" ref={splitRef} aria-label="Emails we read">
         <ListPane

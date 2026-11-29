@@ -312,6 +312,17 @@ describe("runBackfill", () => {
     expect(client.listMessagesCalls[0].maxResults).toBe(7);
   });
 
+  test("the first backfill page is small (10) so numbers land fast; later pages are 25", async () => {
+    const db = drizzle(env.DB);
+    const first = fakeClient({ first: { messages: [], nextPageToken: "p2" } }, {});
+    await runBackfill(db, first, userId);
+    expect(first.listMessagesCalls[0].maxResults).toBe(10);
+
+    const second = fakeClient({ p2: { messages: [] } }, {});
+    await runBackfill(db, second, userId);
+    expect(second.listMessagesCalls[0].maxResults).toBe(25);
+  });
+
   test("[C3] once backfill is marked complete, a later call does not contact Gmail again or reprocess anything", async () => {
     const db = drizzle(env.DB);
     const completingClient = fakeClient(

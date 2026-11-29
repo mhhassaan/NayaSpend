@@ -6,6 +6,7 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { captureRuns, gmailCredentials, users } from "../db/schema";
 import { sendTemplate } from "./notificationEngine";
 import { alertKeyFor, describeCapture } from "./captureAlert";
+import { isStaleAuthError } from "./captureState";
 import { agoText, formatWhen, maskEmail } from "../emails/format";
 import { appUrl, envLabel } from "../emails/context";
 import type { ConfigEnv } from "../config";
@@ -193,10 +194,23 @@ export async function checkCaptureHealth(
   }
 
   const now = Date.now();
-  const lastAttempted = run?.lastAttemptedRun ? new Date(run.lastAttemptedRun).getTime() : null;
+  const lastAttemptedRaw = run?.lastAttemptedRun ? new Date(run.lastAttemptedRun).getTime() : null;
+  // Reconnecting restarts the clock: capture is not "overdue" until the normal
+  // threshold has passed since Gmail was (re)connected.
+  const connectedMs = credentials.connectedAt ? Date.parse(credentials.connectedAt) : NaN;
+  const lastAttempted = Number.isNaN(connectedMs) ? lastAttemptedRaw : Math.max(lastAttemptedRaw ?? connectedMs, connectedMs);
   const attemptsAreStale = lastAttempted === null || now - lastAttempted >= MISSED_RUN_THRESHOLD_MS;
 
-  if (!run || run.runStatus === "success") {
+  // An auth error from before the latest reconnect describes the old login:
+  // never alert on it. If nothing has run for the threshold since reconnecting,
+  // that is the ordinary "job did not run" case below.
+  const staleAuthError = isStaleAuthError(run, credentials.connectedAt);
+
+  if (staleAuthError && !attemptsAreStale) {
+    return { escalated: false };
+  }
+
+  if (!run || run.runStatus === "success" || staleAuthError) {
     // A connected account means capture should be attempting a run every
     // hour, success or failure -- lastAttemptedRun is updated on every
     // single path through runBackfill/runOngoingPoll/the scheduler's own

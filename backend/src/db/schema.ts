@@ -106,6 +106,8 @@ export const gmailCredentials = sqliteTable("gmail_credentials", {
   encryptedAccessToken: text("encrypted_access_token").notNull(),
   encryptedRefreshToken: text("encrypted_refresh_token").notNull(),
   expiresAt: text("expires_at").notNull(),
+  // When the user last (re)connected Gmail; null on rows from before this column existed.
+  connectedAt: text("connected_at"),
 }, (table) => ({
   userIdUnique: unique().on(table.userId),
 }));

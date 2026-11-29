@@ -1,6 +1,8 @@
 import { Link, NavLink } from "react-router-dom";
 import { API_BASE } from "../../api/base";
 import { formatCents } from "../../utils/money";
+import { GmailLogo } from "../GmailLogo";
+import { PipeLink } from "../PipeLink";
 import { landingArt } from "../landing/art";
 import { dueChip, formatCount, type CaptureRow, type NavItem, type NextBill } from "./model";
 import type { NavStatus } from "./useNavStatus";
@@ -55,8 +57,8 @@ export function BillCard({ bill, slim = true }: { bill: NextBill; slim?: boolean
   );
 }
 
-function Flow() {
-  return <span className="gc-flow"><img src={landingArt("np-icon")} alt="" width={30} height={30} /><i className="pipe" /><img src={landingArt("ic-inbox")} alt="" width={30} height={30} /></span>;
+function Flow({ pipe }: { pipe: CaptureRow["pipe"] }) {
+  return <span className="gc-flow"><img src={landingArt("np-icon")} alt="" width={30} height={30} /><PipeLink state={pipe.state} run={pipe.run} /><span className="gm"><GmailLogo /></span></span>;
 }
 
 export function CaptureCard({ row, slim }: { row: CaptureRow; slim: boolean }) {
@@ -68,10 +70,10 @@ export function CaptureCard({ row, slim }: { row: CaptureRow; slim: boolean }) {
         <Link className="gc-link" to="/capture-health">
           <span className="gc-row">
             <span className="gc-art"><img src={landingArt("ic-inbox")} alt="" width={48} height={48} /></span>
-            <Flow />
+            <Flow pipe={row.pipe} />
             <span className="gc-tx"><span className="gc-tt"><i className={`sd ${row.tone === "ok" ? "ok" : warn ? "bad" : "mid"}`} /><b className="gc-nm">{row.title}</b></span>{row.line && <span className="gc-wh"><span className="dt">{row.line}</span></span>}</span>
           </span>
-          {warn ? <span className="gc-d">{row.detail}</span> : <span className="gc-more"><span className="gc-in"><span className="gc-inn"><Flow /><span className="gc-s">{row.detail}</span></span></span></span>}
+          {warn ? <span className="gc-d">{row.detail}</span> : <span className="gc-more"><span className="gc-in"><span className="gc-inn"><Flow pipe={row.pipe} /><span className="gc-s">{row.detail}</span></span></span></span>}
         </Link>
         {row.reconnect && <a className="gc-go" href={`${API_BASE}/auth/gmail/reconnect`}>Sign in to Gmail</a>}
       </div>

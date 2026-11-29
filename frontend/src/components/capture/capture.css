@@ -7,6 +7,7 @@
   --surface: var(--nd-surface); --bg: var(--nd-bg); --tint: var(--nd-tint); --track: var(--nd-track); --chip-on: var(--nd-chip);
   --chip-on-ink: var(--color-chip-on-ink, #2c1a3d); --accent: var(--nd-accent); --good: var(--nd-good); --warn: var(--nd-warn); --bill: var(--nd-bill);
   --bad: #c7392a; --amber: #a86a0b;
+  --pl-ok: var(--good); --pl-off: var(--faint); --pl-bad: var(--bad); --pl-amber: var(--amber); --pl-surface: var(--surface); --pl-ease: cubic-bezier(0.23, 1, 0.32, 1);
   --shadow: rgba(56, 29, 42, 0.12); --ease-out: var(--nd-ease); --t-head: 22px;
   --cp-sh: 110px;
 }
@@ -83,15 +84,44 @@ html[data-mode="dark"] .cap { --bad: #ff8f7e; --amber: #f2bd5c; }
 @media (hover: hover) and (pointer: fine) { .cap .cp-pipe:hover { background: var(--tint); } }
 .cap .cp-pn { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--bg); border: 1px solid var(--line); }
 .cap .cp-pn img { width: 26px; height: 26px; border-radius: 8px; object-fit: cover; }
-.cap .cp-pn.mk { background: var(--accent); border-color: var(--accent); color: var(--nd-accent-ink); font: 600 16px var(--font-display); }
-.cap .cp-pn.warn { border-color: var(--amber); } .cap .cp-pn.off { opacity: 0.55; }
-.cap .cp-lk { --lc: var(--good); position: relative; flex: none; width: 22px; height: 0; border-top: 2px solid var(--lc); overflow: visible; }
-.cap .cp-lk.off { border-top: 2px dashed var(--faint); --lc: var(--faint); }
-.cap .cp-lk.bad { border-top: 2px dashed var(--bad); --lc: var(--bad); }
-.cap .cp-lk.warn { border-top: 2px dashed var(--amber); --lc: var(--amber); }
-.cap .cp-lk.bad::after, .cap .cp-lk.warn::after { content: "×"; position: absolute; left: 50%; top: -9px; width: 16px; height: 16px; margin-left: -8px; display: grid; place-items: center; border-radius: 99px; background: var(--surface); border: 1.5px solid var(--lc); color: var(--lc); font: 700 11px/1 var(--font-body); }
-.cap .cp-lk.run::before { content: ""; position: absolute; left: 0; top: -4px; width: 6px; height: 6px; border-radius: 99px; background: var(--lc); animation: cp-flow 900ms linear infinite; }
-@keyframes cp-flow { from { transform: translateX(-2px); opacity: 0; } 20% { opacity: 1; } to { transform: translateX(20px); opacity: 0; } }
+.cap .cp-pn.gm svg { width: 22px; height: auto; display: block; }
+.cap .cp-pn.ns svg { width: 24px; height: 24px; display: block; }
+.cap .cp-pn.warn { border-color: var(--amber); } .cap .cp-pn.bad { border-color: var(--bad); } .cap .cp-pn.off { opacity: 0.55; }
+html[data-mode="dark"] .cap .cp-pn.warn { border-color: var(--amber); } html[data-mode="dark"] .cap .cp-pn.bad { border-color: var(--bad); }
+.cap .cp-pp { display: flex; align-items: center; gap: 6px; }
+.cap .cp-pn { transition: opacity 200ms ease, border-color 200ms ease; }
+/* link: two halves, each a solid and a dashed layer; a break parts them 5px */
+.cap .cp-lk, .gc-flow .cp-lk { --lc: var(--pl-ok); position: relative; flex: none; width: 22px; height: 2px; }
+.gc-flow .cp-lk { flex: 1 1 auto; width: auto; min-width: 18px; }
+:is(.cap, .gc-flow) .cp-lk[data-s="off"] { --lc: var(--pl-off); opacity: 0.8; }
+:is(.cap, .gc-flow) .cp-lk[data-s="bad"] { --lc: var(--pl-bad); }
+:is(.cap, .gc-flow) .cp-lk[data-s="warn"] { --lc: var(--pl-amber); }
+:is(.cap, .gc-flow) .cp-ln { position: absolute; inset: 0; transform-origin: 0 50%; }
+:is(.cap, .gc-flow) .cp-h { position: absolute; top: 0; height: 2px; overflow: hidden; transition: transform 200ms var(--pl-ease); }
+:is(.cap, .gc-flow) .cp-h1 { left: 0; width: 50%; }
+:is(.cap, .gc-flow) .cp-h2 { right: 0; width: 50%; }
+:is(.cap, .gc-flow) .cp-sd, :is(.cap, .gc-flow) .cp-ds { position: absolute; inset: 0; background: var(--lc); transition: opacity 200ms ease, background-color 200ms ease; }
+:is(.cap, .gc-flow) .cp-ds { background: repeating-linear-gradient(90deg, var(--lc) 0 3px, transparent 3px 6px); opacity: 0; }
+:is(.cap, .gc-flow) .cp-lk:not([data-s="ok"]) .cp-sd { opacity: 0; }
+:is(.cap, .gc-flow) .cp-lk:not([data-s="ok"]) .cp-ds { opacity: 1; }
+:is(.cap, .gc-flow) .cp-sh { position: absolute; inset: -1px 0; opacity: 0; transition: opacity 200ms ease; pointer-events: none; background: linear-gradient(90deg, transparent 0, #fff 50%, transparent 100%) 0 0 / 60% 100% no-repeat; animation: cp-sheen 1300ms linear infinite; animation-play-state: paused; }
+:is(.cap, .gc-flow) .cp-lk[data-run="1"] .cp-sh { opacity: 0.9; animation-play-state: running; }
+@keyframes cp-sheen { from { background-position: -110% 0; } to { background-position: 210% 0; } }
+:is(.cap, .gc-flow) .cp-lk:is([data-s="bad"], [data-s="warn"]) .cp-h { width: calc(50% - 1px); }
+:is(.cap, .gc-flow) .cp-lk:is([data-s="bad"], [data-s="warn"]) .cp-h1 { transform: translateX(-5px); }
+:is(.cap, .gc-flow) .cp-lk:is([data-s="bad"], [data-s="warn"]) .cp-h2 { transform: translateX(5px); }
+/* break mark pops in from .9, never from nothing */
+:is(.cap, .gc-flow) .cp-mk { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; display: grid; place-items: center; border-radius: 99px; background: var(--lc); color: #fff; opacity: 0; transform: scale(0.9); transition: opacity 160ms ease, transform 200ms var(--pl-ease); pointer-events: none; }
+:is(.cap, .gc-flow) .cp-lk[data-s="warn"] .cp-mk { color: var(--pl-surface); }
+:is(.cap, .gc-flow) .cp-mk svg { width: 6px; height: 6px; display: block; }
+:is(.cap, .gc-flow) .cp-lk:is([data-s="bad"], [data-s="warn"]) .cp-mk { opacity: 1; transform: scale(1); }
+/* entrance, first render of the band only: nodes fade up, lines draw from the left, 40ms apart */
+@keyframes cp-pp-in { from { opacity: 0; transform: scale(0.92); } }
+@keyframes cp-pp-draw { from { transform: scaleX(0); } }
+.cap .cp-pp.enter .cp-pn { animation: cp-pp-in 260ms var(--pl-ease) var(--d) backwards; }
+.cap .cp-pp.enter .cp-ln { animation: cp-pp-draw 240ms var(--pl-ease) var(--d) backwards; }
+.cap .cp-pp.enter > :nth-child(1) { --d: 0ms; } .cap .cp-pp.enter > :nth-child(2) { --d: 40ms; } .cap .cp-pp.enter > :nth-child(3) { --d: 80ms; } .cap .cp-pp.enter > :nth-child(4) { --d: 120ms; } .cap .cp-pp.enter > :nth-child(5) { --d: 160ms; }
+.cap .cp-pp.enter .cp-mk { transition: none; }
 .cap .cp-pm { margin-left: 8px; min-width: 0; }
 .cap .cp-pm b { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .cap .cp-pm small { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; }
@@ -325,7 +355,11 @@ body.cp-sheet-open { overflow: hidden; }
   @keyframes cp-din-fade { from { opacity: 0; } }
   .cap .cp-r:active, .cap .cp-sim:active, .cap .cp-pill:active, .cap .cp-pipe:active, .cap .cp-qx:active, .cap .cp-back:active, .cap .cp-btn:active { transform: none; }
   .cap .cp-pop { animation: none; }
-  .cap .cp-lk.run::before { animation: none; }
+  :is(.cap, .gc-flow) .cp-sh { display: none; }
+  :is(.cap, .gc-flow) .cp-lk:is([data-s="bad"], [data-s="warn"]) :is(.cp-h1, .cp-h2) { transform: none; }
+  :is(.cap, .gc-flow) .cp-mk { transform: none !important; }
+  .cap .cp-pp.enter .cp-pn, .cap .cp-pp.enter .cp-ln { animation: cp-pp-fade 200ms ease backwards; }
+  @keyframes cp-pp-fade { from { opacity: 0; } }
   .cap .cp-pill.live .cp-pd, .cap .cp-live, .cap .cp-bfp.run .cp-live2 { animation: none; }
   .cap .cp-split { animation: none; }
 }
@@ -336,3 +370,9 @@ body.cp-sheet-open { overflow: hidden; }
 }
 @media (prefers-reduced-transparency: reduce) { .cap .cp-scrim { background: rgba(30, 10, 22, 0.8); } }
 @media (prefers-contrast: more) { .cap .cp-sf, .cap .cp-band, .cap .cp-nl, .cap .cp-became, .cap .cp-why-card, .cap .cp-pill, .cap .cp-card { border-color: var(--ink); } }
+
+/* Indeterminate bar for the first page of the past-email read: no total exists, so it shows motion, not progress. */
+.cap .cp-bfp-bar { position: relative; overflow: hidden; height: 6px; margin-top: 10px; border-radius: 999px; background: color-mix(in srgb, var(--accent, #6d5ce8) 16%, transparent); }
+.cap .cp-bfp-bar i { position: absolute; inset: 0 auto 0 0; width: 38%; border-radius: inherit; background: var(--accent, #6d5ce8); animation: cp-indeterminate 1.4s ease-in-out infinite; }
+@keyframes cp-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(270%); } }
+@media (prefers-reduced-motion: reduce) { .cap .cp-bfp-bar i { animation: none; width: 100%; opacity: 0.5; } }

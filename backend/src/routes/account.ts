@@ -8,6 +8,7 @@ import {
   bills, budgets, captureRuns, cardAuthorizations, categoryRules, gmailCredentials,
   notificationPreferences, sessions, subscriptions, transactions, users,
 } from "../db/schema";
+import { isStaleAuthError } from "../services/captureState";
 import {
   NOTIFICATION_KEYS, getPreferences, savePreferences, type NotificationKey,
 } from "../services/notificationPreferences";
@@ -42,10 +43,11 @@ export const accountRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
     const user = c.get("user");
     const currentToken = getCookie(c, "session") ?? "";
     const [profile] = await db.select().from(users).where(eq(users.id, user.id));
-    const [credentials] = await db.select({ id: gmailCredentials.id }).from(gmailCredentials).where(eq(gmailCredentials.userId, user.id));
+    const [credentials] = await db.select({ id: gmailCredentials.id, connectedAt: gmailCredentials.connectedAt }).from(gmailCredentials).where(eq(gmailCredentials.userId, user.id));
     const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, user.id));
 
-    const gmailStatus = !credentials ? "not_connected" : run && run.runStatus === "api_call_failed" && (run.errorType === "token_revoked" || run.errorType === "auth_failure" || run.errorType === "insufficient_permissions") ? "needs_reconnect" : "connected";
+    // An auth error from before the latest (re)connect is history, not the state of the new login.
+    const gmailStatus = !credentials ? "not_connected" : run && run.runStatus === "api_call_failed" && (run.errorType === "token_revoked" || run.errorType === "auth_failure" || run.errorType === "insufficient_permissions") && !isStaleAuthError(run, credentials.connectedAt) ? "needs_reconnect" : "connected";
 
     const sessionRows = await db.select().from(sessions).where(eq(sessions.userId, user.id)).orderBy(desc(sessions.createdAt));
     const now = Date.now();

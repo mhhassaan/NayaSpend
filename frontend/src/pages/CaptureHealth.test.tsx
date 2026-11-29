@@ -480,17 +480,89 @@ describe("reading past emails", () => {
     const a = api(FRESH, { rows: [], backfill: () => new Promise<Response>((r) => { resolve = r; }) });
     await open("/capture-health?connected=1");
     expect(h1()).toHaveTextContent("reading your past emails");
-    expect(screen.getByText("Gmail connected")).toBeVisible();
+    expect(screen.queryByText("Gmail connected")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pause reading" })).toBeVisible();
     expect(pill()).toHaveTextContent("Reading past emails");
     expect(a.count("POST", "/api/capture/backfill")).toBe(1);
+    // The first page is still in flight: no "0 read" that looks stuck, an indeterminate bar instead.
     const band = screen.getByLabelText("Capture at a glance");
-    expect(within(band).getByText("0 read")).toBeVisible();
+    expect(within(band).queryByText("0 read")).not.toBeInTheDocument();
+    const progress = screen.getByRole("status", { name: "Past emails progress" });
+    expect(progress).toHaveTextContent("Reading your first emails…");
+    expect(progress).not.toHaveTextContent("0 read");
+    expect(within(progress).getByRole("progressbar")).toBeVisible();
     await act(async () => { resolve(page(null, 4)); });
     await waitFor(() => expect(showSuccess).toHaveBeenCalledWith(expect.stringContaining("Backfill complete: 4 messages processed")));
     expect(a.count("POST", "/api/capture/backfill")).toBe(1);
-    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText("Gmail connected")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Past emails progress" })).toHaveTextContent("4 read");
     expect(h1()).not.toHaveTextContent("isn't connected");
+  });
+
+  test("after the first page comes back the card shows real numbers, not the waiting copy", async () => {
+    let resolveFirst!: (r: Response) => void;
+    let n = 0;
+    api(FRESH, { rows: [], backfill: () => (++n === 1 ? new Promise<Response>((r) => { resolveFirst = r; }) : new Promise<Response>(() => {})) });
+    await open("/capture-health?connected=1");
+    expect(screen.getByRole("status", { name: "Past emails progress" })).toHaveTextContent("Reading your first emails…");
+    await act(async () => { resolveFirst(page("p2", 10)); });
+    await waitFor(() => expect(screen.getByRole("status", { name: "Past emails progress" })).toHaveTextContent("10 read"));
+    expect(screen.getByRole("status", { name: "Past emails progress" })).not.toHaveTextContent("Reading your first emails");
+  });
+});
+
+describe("right after reconnecting Gmail", () => {
+  // What the server says once Gmail is reconnected but nothing has checked it yet: the old sign-in error is nulled and awaitingFirstCheck is true.
+  const RECONNECTED = { runStatus: "api_call_failed", lastAttemptedRun: "2026-11-27T08:00:00", lastSuccessfulRun: "2026-11-27T08:00:00", errorType: null, errorDetail: null, connectedAt: "2026-11-28T09:59:30", awaitingFirstCheck: true };
+  const pending = () => new Promise<Response>(() => {});
+
+  test("says checking, with no sign-in-again wording, no Reconnect button and no second banner", async () => {
+    api(RECONNECTED, { rows: OK_ROWS, backfill: pending });
+    await open("/capture-health?connected=1");
+    expect(h1()).toHaveTextContent("Gmail is reconnected. Checking your inbox now");
+    expect(pill()).toHaveTextContent("Checking…");
+    expect(screen.queryByRole("button", { name: /Reconnect Gmail/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/sign in again/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Gmail connected")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reading your inbox for NayaPay emails now/)).not.toBeInTheDocument();
+    const band = screen.getByLabelText("Capture at a glance");
+    expect(within(band).getByText("Next check")).toBeVisible();
+    expect(within(band).getByText("Now")).toBeVisible();
+    expect(screen.getByLabelText(/Connected · checking/)).toBeVisible();
+  });
+
+  test("an older server that still sends the sign-in error is read as checking when we just came back from Google", async () => {
+    api(failed("token_revoked"), { account: "needs_reconnect", rows: OK_ROWS, backfill: pending });
+    await open("/capture-health?connected=1");
+    expect(h1()).toHaveTextContent("Checking your inbox now");
+    expect(screen.queryByRole("button", { name: /Reconnect Gmail/ })).not.toBeInTheDocument();
+  });
+
+  test("a sign-in error that is newer than the reconnect is shown, even straight after connecting", async () => {
+    api({ ...failed("token_revoked"), connectedAt: "2026-11-28T09:59:30", awaitingFirstCheck: false }, { account: "needs_reconnect", rows: OK_ROWS, backfill: pending });
+    await open("/capture-health?connected=1");
+    expect(h1()).toHaveTextContent("sign in again");
+  });
+
+  test("re-reads the server every 5 seconds and moves on to Working once a check lands", async () => {
+    let reads = 0;
+    const landed = { runStatus: "success", lastAttemptedRun: "2026-11-28T10:00:07", lastSuccessfulRun: "2026-11-28T10:00:07", errorType: null, errorDetail: null, connectedAt: "2026-11-28T09:59:30", awaitingFirstCheck: false };
+    const a = api(RECONNECTED, { rows: OK_ROWS, health: () => jsonResponse(++reads < 3 ? RECONNECTED : landed) });
+    await open();
+    expect(h1()).toHaveTextContent("Checking your inbox now");
+    expect(a.count("GET", "/api/capture/health")).toBe(1);
+    // Real timers on purpose: the interval is 5 s, so the second read lands about 5 s in and the third about 10 s in.
+    await waitFor(() => expect(a.count("GET", "/api/capture/health")).toBe(2), { timeout: 8000 });
+    expect(h1()).toHaveTextContent("Checking your inbox now");
+    await waitFor(() => expect(a.count("GET", "/api/account")).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    await waitFor(() => expect(h1()).toHaveTextContent("working"), { timeout: 9000 });
+    expect(pill()).toHaveTextContent("Working");
+    const after = a.count("GET", "/api/capture/health");
+    expect(after).toBe(3);
+  }, 25000);
+
+  test("gives up after 3 minutes and shows the real state", async () => {
+    api({ ...RECONNECTED, connectedAt: "2026-11-28T09:56:00" }, { rows: OK_ROWS });
+    await open();
+    expect(h1()).not.toHaveTextContent("Checking your inbox now");
   });
 });

@@ -1,4 +1,5 @@
 import type { GmailStatus } from "../../api/account";
+import type { PipeState } from "../PipeLink";
 import type { Bill } from "../../types/transaction";
 import { agoTxt, isoLocal, ms, type CaptureHealthData, type StateKey, situationOf } from "../capture/model";
 import { dshort, weekday } from "../transactions/model";
@@ -70,17 +71,21 @@ export type CaptureRow = {
   full: boolean;
   /** Never connected: the row invites a connection instead of reporting one. */
   connect: boolean;
+  /** The NayaPay > Gmail connector in the capture card. */
+  pipe: { state: PipeState; run: boolean };
 };
 
 export function captureRow(health: CaptureHealthData, accountStatus: GmailStatus | undefined, now: number): CaptureRow {
   const sit = situationOf(health, { accountStatus, justConnected: false, bf: "idle", now });
   const last = sit.attempt ?? sit.success ?? ms(health.lastSuccessfulRun);
   const ago = last == null ? null : agoTxt(last, now);
-  const base = { key: sit.key, reconnect: false, attention: false, full: false, connect: false };
+  const pipeState: PipeState = sit.key === "never" ? "off" : sit.key === "revoked" ? "bad" : sit.key === "misconfigured" || sit.key === "temporary" ? "warn" : sit.key === "stale" ? "off" : "ok";
+  const base = { key: sit.key, reconnect: false, attention: false, full: false, connect: false, pipe: { state: pipeState, run: sit.key === "connecting" && !!sit.checking } };
   switch (sit.key) {
     case "healthy":
       return { ...base, tone: "ok", title: "Capture working", line: ago ?? "", detail: ago ? `Last check ${ago}` : "Checking your inbox every hour." };
     case "connecting":
+      if (sit.checking) return { ...base, tone: "quiet", title: "Checking Gmail", line: "right now", detail: "Gmail is reconnected. Checking your inbox now." };
       return { ...base, tone: "quiet", title: "Capture starting", line: "first check soon", detail: "Gmail is connected. The first check runs within the hour." };
     case "never":
       return { ...base, tone: "quiet", title: "Connect Gmail", line: "to capture purchases", detail: "Connect Gmail so NayaSpend can capture purchases from your NayaPay emails.", connect: true };

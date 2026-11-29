@@ -189,6 +189,28 @@ describe("capture problem emails", () => {
     expect(owner.vars.LAST_SUCCESSFUL_AGO).toBe("8 days ago");
   });
 
+  test("an auth error from before a reconnect is not alerted; a fresh one is", async () => {
+    await seedFailure("token_revoked", { errorDetail: "invalid_grant: expired", lastAttemptedRun: hoursAgo(30), lastSuccessfulRun: hoursAgo(200) });
+    await drizzle(env.DB).update(gmailCredentials).set({ connectedAt: hoursAgo(0.5) });
+    const sent = mockResend();
+    expect(await checkCaptureHealth(drizzle(env.DB), testEnv, userId)).toEqual({ escalated: false });
+    expect(sent).toHaveLength(0);
+
+    await drizzle(env.DB).update(captureRuns).set({ lastAttemptedRun: hoursAgo(1) });
+    await drizzle(env.DB).update(gmailCredentials).set({ connectedAt: hoursAgo(3) });
+    const alerted = await checkCaptureHealth(drizzle(env.DB), testEnv, userId);
+    expect(alerted.escalated).toBe(true);
+    expect(sent.length).toBeGreaterThan(0);
+  });
+
+  test("a stale auth error still escalates as job_did_not_run once the normal threshold has passed since connecting", async () => {
+    await seedFailure("token_revoked", { errorDetail: "invalid_grant", lastAttemptedRun: hoursAgo(30) });
+    await drizzle(env.DB).update(gmailCredentials).set({ connectedAt: hoursAgo(3) });
+    mockResend();
+    expect((await checkCaptureHealth(drizzle(env.DB), testEnv, userId)).escalated).toBe(true);
+    expect((await runState()).runStatus).toBe("job_did_not_run");
+  });
+
   test("an older stored 'Gmail token refresh failed with status 400' detail is recognised as revoked access even when errorType is unknown", async () => {
     await seedFailure("unknown", { errorDetail: "Gmail token refresh failed with status 400" });
     const sent = mockResend();

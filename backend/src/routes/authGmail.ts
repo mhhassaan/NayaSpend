@@ -19,6 +19,8 @@ type Env = {
   RESEND_API_KEY: string;
   TOKEN_ENCRYPTION_KEY: string;
   FRONTEND_BASE_URL: string;
+  // Optional so test environments without a queue binding still work.
+  CAPTURE_RETRY_QUEUE?: Queue;
 };
 
 const STATE_MAX_AGE_MS = 10 * 60 * 1000;
@@ -157,13 +159,25 @@ export const authGmailRoutes = new Hono<{ Bindings: Env; Variables: { user: Auth
   const encryptedRefreshToken = await encryptToken(refreshTokenToStore, config.tokenEncryptionKey);
   const expiresAt = new Date(Date.now() + tokenJson.expires_in * 1000).toISOString();
 
+  // Remembered so an auth error recorded before this moment is not mistaken
+  // for a problem with the fresh login (see services/captureState.ts).
+  const connectedAt = new Date().toISOString();
   if (existing) {
     await db
       .update(gmailCredentials)
-      .set({ encryptedAccessToken, encryptedRefreshToken, expiresAt })
+      .set({ encryptedAccessToken, encryptedRefreshToken, expiresAt, connectedAt })
       .where(eq(gmailCredentials.id, existing.id));
   } else {
-    await db.insert(gmailCredentials).values({ userId, encryptedAccessToken, encryptedRefreshToken, expiresAt });
+    await db.insert(gmailCredentials).values({ userId, encryptedAccessToken, encryptedRefreshToken, expiresAt, connectedAt });
+  }
+
+  // Check Gmail now rather than at the next hourly cron, so the page's "Checking your inbox now" is true
+  // and the stale pre-reconnect error is replaced within seconds. Best effort: the hourly run still covers
+  // it if the queue is unavailable.
+  try {
+    await c.env.CAPTURE_RETRY_QUEUE?.send({ attempt: 1, userId });
+  } catch (err) {
+    logError("auth.gmail.callback", err, { userId });
   }
 
   return toFrontend("/capture-health?connected=1");

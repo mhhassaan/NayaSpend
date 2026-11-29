@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { authGmailRoutes } from "../src/routes/authGmail";
 import { gmailCredentials, users } from "../src/db/schema";
 import { createSession } from "../src/services/sessionStore";
-import { decryptToken } from "../src/security";
+import { decryptToken, encryptToken } from "../src/security";
 
 // The real worker env has no Gmail/OAuth secrets bound in this test
 // environment (.dev.vars is intentionally gitignored and absent here) --
@@ -18,7 +18,10 @@ const testEnv = {
   TOKEN_ENCRYPTION_KEY: btoa("test-key-32-bytes-long-exactly!!"),
   NOTIFICATION_EMAIL: "user@example.com",
   FRONTEND_BASE_URL: "https://frontend.example.com",
+  // A recording fake: the real queue would start a background capture run that outlives the test.
+  CAPTURE_RETRY_QUEUE: { send: async (body: unknown) => { queued.push(body); } } as unknown as Queue,
 };
+const queued: unknown[] = [];
 
 let sessionCookie: string;
 let userId: number;
@@ -82,6 +85,18 @@ describe("authGmail routes", () => {
     expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?connected=1");
     const [row] = await drizzle(env.DB).select().from(gmailCredentials);
     expect(row.userId).toBe(userId);
+    expect(Math.abs(Date.now() - Date.parse(row.connectedAt!))).toBeLessThan(10_000);
+  });
+
+  test("a reconnect (update) refreshes connected_at, which an older insert left in the past", async () => {
+    const db = drizzle(env.DB);
+    const old = "2026-01-01T00:00:00.000Z";
+    await db.insert(gmailCredentials).values({ userId, encryptedAccessToken: "x", encryptedRefreshToken: await encryptToken("old-refresh", testEnv.TOKEN_ENCRYPTION_KEY), expiresAt: old, connectedAt: old });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ access_token: "a2", expires_in: 3600 }), { status: 200 })));
+    const { state, cookie } = await freshFlow();
+    await callback(`code=good-code&state=${encodeURIComponent(state)}`, cookie);
+    const [row] = await db.select().from(gmailCredentials);
+    expect(Date.parse(row.connectedAt!)).toBeGreaterThan(Date.parse(old));
   });
 
   test("GET /connect redirects to Google's OAuth consent screen with gmail.readonly scope", async () => {
@@ -163,11 +178,14 @@ describe("authGmail routes", () => {
       vi.fn(async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 }), { status: 200 }))
     );
     const { state, cookie } = await freshFlow();
+    queued.length = 0;
 
     const res = await callback(`code=fake-code&state=${encodeURIComponent(state)}`, cookie);
 
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?connected=1");
+    // The first check runs now, not at the next hourly cron.
+    expect(queued).toEqual([{ attempt: 1, userId: expect.any(Number) }]);
   });
 
   test("GET /callback with an expired (>10 minutes old) state redirects with an error", async () => {

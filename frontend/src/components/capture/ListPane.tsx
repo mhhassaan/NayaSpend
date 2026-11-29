@@ -36,8 +36,21 @@ const GAP = (
 );
 
 function Progress({ backfill, onResume }: { backfill: Backfill; onResume: () => void }) {
-  const { status, totals, error } = backfill;
+  const { status, totals, error, pages } = backfill;
   if (status === "idle") return null;
+  // The first page takes a while and its numbers only arrive with it: say so instead of showing "0 read · 0 added".
+  if ((status === "running" || status === "pausing") && pages === 0 && totals.processed === 0) {
+    return (
+      <div className="cp-bfp run" role="status" aria-label="Past emails progress">
+        <div className="cp-bfp-t">
+          <b><i className="cp-live2" aria-hidden="true" />{status === "pausing" ? "Pausing after this page…" : "Reading your first emails…"}</b>
+          {status === "running" && <button type="button" className="cp-btn sm" onClick={backfill.pause}>Pause</button>}
+        </div>
+        <div className="cp-bfp-bar" role="progressbar" aria-label="Reading your first emails" aria-busy="true"><i /></div>
+        <p>The first few emails take a few seconds. The counts show up as soon as they're read.</p>
+      </div>
+    );
+  }
   const cls = status === "done" ? "done" : status === "running" || status === "pausing" ? "run" : "pause";
   const head = status === "done" ? "Finished reading past emails" : status === "running" ? "Reading your past emails" : status === "pausing" ? "Pausing after this page…" : status === "paused" ? "Paused" : "Reading stopped";
   return (

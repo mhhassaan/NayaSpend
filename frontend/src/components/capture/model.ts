@@ -13,6 +13,10 @@ export type CaptureHealthData = {
   lastSuccessfulRun: string | null;
   errorType: GmailErrorType | null;
   errorDetail?: string | null;
+  /** When Gmail was last (re)connected; null for logins from before the server remembered it. */
+  connectedAt?: string | null;
+  /** The server's verdict: nothing has checked Gmail since it was (re)connected, so any old error is history. */
+  awaitingFirstCheck?: boolean;
 };
 export type BackfillTotals = { processed: number; committed: number; quarantined: number; fetchFailed: number };
 export type BfStatus = "idle" | "running" | "pausing" | "paused" | "done" | "error";
@@ -56,10 +60,32 @@ export type Situation = {
   success: number | null;
   /** connecting only: the first read of past emails is actually running. */
   reading: boolean;
+  /** connecting only: Gmail was just (re)connected and nothing has checked it yet, so no old error applies. */
+  checking?: boolean;
 };
 
 const REVOKED = new Set<string>(["auth_failure", "token_revoked", "insufficient_permissions"]);
 const OWNER = new Set<string>(["client_misconfigured", "api_not_enabled"]);
+
+/** How often the page and the sidebar re-read while waiting for the first check, and when they give up and show the real state. */
+export const CONNECTING_POLL_MS = 5000;
+export const CONNECTING_MAX_MS = 3 * 60_000;
+
+/**
+ * True while Gmail was just (re)connected and nothing has checked it since. The server decides
+ * (awaitingFirstCheck); only an older server that doesn't say falls back to "just came back from Google
+ * and the stored error is a sign-in error". After CONNECTING_MAX_MS the real state is shown instead.
+ */
+export function isAwaitingFirstCheck(health: CaptureHealthData, justConnected: boolean, now: number): boolean {
+  const at = ms(health.connectedAt);
+  if (at != null && now - at >= CONNECTING_MAX_MS) return false;
+  return health.awaitingFirstCheck ?? (justConnected && REVOKED.has(health.errorType ?? ""));
+}
+
+/** The react-query refetchInterval for ["capture-health"] and ["account"]: poll while waiting for the first check. */
+export function connectingPoll(health: CaptureHealthData | undefined, now = Date.now()): number | false {
+  return health && isAwaitingFirstCheck(health, false, now) ? CONNECTING_POLL_MS : false;
+}
 
 export function situationOf(health: CaptureHealthData, ctx: { accountStatus: GmailStatus | undefined; justConnected: boolean; bf: BfStatus; now: number }): Situation {
   const attempt = ms(health.lastAttemptedRun), success = ms(health.lastSuccessfulRun);
@@ -67,6 +93,9 @@ export function situationOf(health: CaptureHealthData, ctx: { accountStatus: Gma
   const firstSync = health.runStatus === "job_did_not_run" && !attempt && !success;
   const bfActive = ["running", "pausing", "paused", "error"].includes(ctx.bf);
   const connectedNow = ctx.justConnected || ctx.accountStatus === "connected";
+
+  // Reconnected, first check still to come: whatever error is stored belongs to the old login.
+  if (isAwaitingFirstCheck(health, ctx.justConnected, ctx.now)) return { ...base, errorType: null, key: "connecting", reading: ctx.bf === "running" || ctx.bf === "pausing", checking: true };
 
   if (ctx.accountStatus === "needs_reconnect" && !ctx.justConnected) return { ...base, key: "revoked", errorType: health.errorType ?? "token_revoked", reading: false };
   if (firstSync && (connectedNow || bfActive)) {
@@ -130,6 +159,8 @@ export type Display = {
   gapTone: "bad" | "amber";
   /** Past emails can't be read until the person (or the owner) fixes the connection. */
   readBlocked: string | null;
+  /** Just reconnected and the first check is running: the band says "Next check: Now" instead of past-email totals. */
+  checking?: boolean;
 };
 
 const SAFE = "Your purchases so far are safe.";
@@ -157,6 +188,27 @@ export function displayFor(sit: Situation, ctx: { now: number; waiting: number; 
         readBlocked: "Connect Gmail first, then older emails can be read.",
       };
     case "connecting": {
+      if (sit.checking) {
+        return {
+          ...common, problem: false, tone: "accent", emoji: "📬", cutoff: null, checking: true,
+          pre: "Gmail is reconnected. ", fx: "Checking your inbox now", post: ".",
+          pill: { tone: "accent", text: "Checking…", more: "", live: true },
+          primary: sit.reading ? { label: "Pause reading", act: "pause" } : { label: "Refresh status", act: "refresh" },
+          pop: {
+            title: "Gmail is reconnected",
+            cause: "We're checking your inbox for NayaPay emails right now. This takes a moment, and this page updates by itself.",
+            works: `${SAFE} Nothing else is needed from you.`,
+          },
+          lead: {
+            art: "gmail-capture", kicker: "Reconnected", tone: "accent",
+            title: "Checking your inbox now",
+            cause: "Gmail accepted the new sign-in. We're reading your NayaPay emails again, and this page updates by itself.",
+            works: null,
+          },
+          pipe: { l1: "ok", l2: "ok", run: true, sub: "Connected · checking" },
+          next: { v: "Now", s: "Checking your inbox", tone: "" },
+        };
+      }
       const paused = bf === "paused", stopped = bf === "error", pausing = bf === "pausing", idle = !sit.reading && !paused && !stopped;
       const pillText = pausing ? "Pausing…" : sit.reading ? "Reading past emails" : paused ? "Reading paused" : stopped ? "Reading stopped" : "Connected";
       return {
@@ -257,6 +309,7 @@ export function displayFor(sit: Situation, ctx: { now: number; waiting: number; 
 export function refreshLine(health: CaptureHealthData, now: number): { ok: boolean; text: string } {
   const at = ms(health.lastAttemptedRun);
   const sit = situationOf(health, { accountStatus: undefined, justConnected: false, bf: "idle", now });
+  if (sit.key === "connecting" && sit.checking) return { ok: true, text: "Gmail is reconnected · checking your inbox now" };
   const when = at != null ? `Last check was ${agoTxt(at, now)}` : "No check has run yet";
   if (sit.key === "healthy" && health.runStatus === "success") return { ok: true, text: `${when} · fine` };
   if (sit.key === "never") return { ok: true, text: "Gmail isn't connected yet" };

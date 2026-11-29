@@ -1,4 +1,8 @@
+import { useEffect, useState } from "react";
+import { GmailLogo } from "../GmailLogo";
+import { PipeLink } from "../PipeLink";
 import { landingArt } from "../landing/art";
+import { Logo } from "../Logo";
 import { dshort, plural, rsWhole } from "../transactions/model";
 import { heldFacts, weekFacts, type BackfillTotals, type BfStatus, type Display, type Email } from "./model";
 
@@ -10,12 +14,14 @@ type Props = {
   emails: Email[];
   loading: boolean;
   now: number;
-  bf: { status: BfStatus; totals: BackfillTotals };
+  bf: { status: BfStatus; totals: BackfillTotals; pages?: number };
   mail: string | null;
   onPipe: () => void;
 };
 
 export function Band({ display: d, stateKey, emails, loading, now, bf, mail, onPipe }: Props) {
+  const [enter, setEnter] = useState(true);
+  useEffect(() => { const t = window.setTimeout(() => setEnter(false), 700); return () => window.clearTimeout(t); }, []);
   const week = weekFacts(emails, now);
   const held = heldFacts(emails);
   const never = stateKey === "never";
@@ -35,9 +41,12 @@ export function Band({ display: d, stateKey, emails, loading, now, bf, mail, onP
   else b = held.count ? { v: plural(held.count, "email", "emails"), s: held.known ? `${rsWhole(held.known)} held out` : "Not counted yet", tone: "amber" } : { v: "None", s: "Everything is counted", tone: "good" };
 
   let c: Fact = d.next;
-  if (stateKey === "connecting") {
+  const pastTotals = stateKey === "connecting" && !d.checking;
+  if (pastTotals) {
     c = bf.status === "idle"
       ? { v: "At the top of the hour", s: "First check pending", tone: "" }
+      : bf.status === "running" && bf.pages === 0 && bf.totals.processed === 0
+      ? { v: "Reading…", s: "The first emails are on their way", tone: "" }
       : { v: `${bf.totals.processed.toLocaleString("en")} read`, s: `${bf.totals.committed} added so far`, tone: "" };
   }
 
@@ -54,14 +63,16 @@ export function Band({ display: d, stateKey, emails, loading, now, bf, mail, onP
       <div className="cp-facts">
         {fact("This week", a)}
         {fact("Waiting for a look", b)}
-        {fact(stateKey === "connecting" ? "Past emails" : "Next check", c, stateKey === "connecting" ? "polite" : undefined)}
+        {fact(pastTotals ? "Past emails" : "Next check", c, stateKey === "connecting" ? "polite" : undefined)}
       </div>
       <button type="button" className="cp-pipe" aria-label={`Connection: NayaPay to Gmail to NayaSpend. ${sub}. Show how it works.`} title="How the connection works" onClick={onPipe}>
-        <span className={`cp-pn${l1 === "off" ? " off" : ""}`}><img src={landingArt("np-icon")} alt="" draggable={false} /></span>
-        <i className={`cp-lk ${l1}`} aria-hidden="true" />
-        <span className={`cp-pn${l1 === "off" ? " off" : l2 === "warn" ? " warn" : ""}`}><img src={landingArt("ic-inbox")} alt="" draggable={false} /></span>
-        <i className={`cp-lk ${l2}${run ? " run" : ""}`} aria-hidden="true" />
-        <span className="cp-pn mk" aria-hidden="true">N</span>
+        <span className={`cp-pp${enter ? " enter" : ""}`}>
+          <span className={`cp-pn${l1 === "off" ? " off" : ""}`}><img src={landingArt("np-icon")} alt="" draggable={false} /></span>
+          <PipeLink state={l1} />
+          <span className={`cp-pn gm${l1 === "off" ? " off" : l2 === "warn" ? " warn" : l2 === "bad" ? " bad" : ""}`}><GmailLogo /></span>
+          <PipeLink state={l2} run={run} />
+          <span className={`cp-pn ns${l1 === "off" ? " off" : ""}`}><Logo variant="mark" /></span>
+        </span>
         <span className="cp-pm">{mail && <b>{mail}</b>}<small>{sub}</small></span>
       </button>
     </div>

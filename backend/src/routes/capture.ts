@@ -4,7 +4,8 @@ import { eq } from "drizzle-orm";
 import { requireAuth, type AuthUser } from "../middleware/auth";
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
-import { captureRuns } from "../db/schema";
+import { captureRuns, gmailCredentials } from "../db/schema";
+import { isAwaitingFirstCheck, isStaleAuthError } from "../services/captureState";
 import { getGmailClient } from "../services/gmailCredentialStore";
 import { runBackfill } from "../adapters/gmailAdapter";
 import type { ConfigEnv } from "../config";
@@ -20,7 +21,11 @@ export const captureRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
   .use(requireAuth)
   .get("/health", async (c) => {
     const db = drizzle(c.env.DB);
-    const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, c.get("user").id));
+    const userId = c.get("user").id;
+    const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, userId));
+    const [credentials] = await db.select({ connectedAt: gmailCredentials.connectedAt }).from(gmailCredentials).where(eq(gmailCredentials.userId, userId));
+    const connectedAt = credentials?.connectedAt ?? null;
+    const awaitingFirstCheck = isAwaitingFirstCheck(run, connectedAt);
 
     if (!run) {
       // A brand-new, never-run installation is a normal state the frontend's
@@ -31,12 +36,18 @@ export const captureRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
         lastSuccessfulRun: null,
         errorType: null,
         errorDetail: null,
+        connectedAt,
+        awaitingFirstCheck,
       });
     }
 
-    return c.json(run);
+    // An auth error from before the latest reconnect describes the old login,
+    // so it is not reported as the current problem.
+    const stale = isStaleAuthError(run, connectedAt);
+    return c.json({ ...run, ...(stale ? { errorType: null, errorDetail: null } : {}), connectedAt, awaitingFirstCheck });
   })
   .post("/backfill", async (c) => {
+    const requestStartedAt = Date.now();
     const db = drizzle(c.env.DB);
     const userId = c.get("user").id;
     let client;
@@ -55,5 +66,7 @@ export const captureRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
 
     const result = await runBackfill(db, client, c.get("user").id, suggestionContext(c));
     const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, userId));
-    return c.json({ ...result, ...(run?.runStatus === "api_call_failed" ? { failure: { code: run.errorType ?? "unknown", message: "Gmail capture could not finish. Check Capture health for the next step." } } : {}) });
+    // Only a failure recorded by this very call counts; an older one is not this call's news.
+    const failedNow = run?.runStatus === "api_call_failed" && !!run.lastAttemptedRun && Date.parse(run.lastAttemptedRun) >= requestStartedAt;
+    return c.json({ ...result, ...(failedNow && run ? { failure: { code: run.errorType ?? "unknown", message: "Gmail capture could not finish. Check Capture health for the next step." } } : {}) });
   });

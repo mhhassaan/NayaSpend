@@ -49,6 +49,14 @@ describe("account routes", () => {
       expect(body.sessions[0].handle).toBe(await sessionHandle(token));
     });
 
+    test("an auth error from before connected_at is history (connected); a newer one needs_reconnect", async () => {
+      await db().insert(gmailCredentials).values({ userId, encryptedAccessToken: "a", encryptedRefreshToken: "r", expiresAt: "2099-01-01T00:00:00.000Z", connectedAt: "2026-11-02T00:00:00.000Z" });
+      await db().insert(captureRuns).values({ userId, runStatus: "api_call_failed", errorType: "token_revoked", errorDetail: "invalid_grant", lastAttemptedRun: "2026-11-01T00:00:00.000Z" });
+      expect(((await (await call("/", cookie)).json()) as Account).gmail).toMatchObject({ status: "connected", errorType: null, errorDetail: null });
+      await db().update(captureRuns).set({ lastAttemptedRun: "2026-11-03T00:00:00.000Z" });
+      expect(((await (await call("/", cookie)).json()) as Account).gmail).toMatchObject({ status: "needs_reconnect", errorType: "token_revoked" });
+    });
+
     test("reports connected, and needs_reconnect with the saved reason", async () => {
       await db().insert(gmailCredentials).values({ userId, encryptedAccessToken: "a", encryptedRefreshToken: "r", expiresAt: "2099-01-01T00:00:00.000Z" });
       expect(((await (await call("/", cookie)).json()) as Account).gmail.status).toBe("connected");

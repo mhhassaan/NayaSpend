@@ -63,9 +63,10 @@ html[data-app][data-mode="dark"] {
 .gc-more, .gc-d { display: none; }
 .gc-flow { display: flex; align-items: center; gap: 8px; }
 .gc-flow img { width: 30px; height: 30px; border-radius: 9px; flex: none; object-fit: cover; }
-.gc-flow .pipe { flex: 1; height: 0; border-top: 2px dotted color-mix(in oklab, var(--color-success) 55%, transparent); position: relative; }
-.gc[data-tone="warn"] .gc-flow .pipe { border-top-color: color-mix(in oklab, var(--color-danger) 55%, transparent); }
-.gc[data-tone="warn"] .gc-flow .pipe::after { content: ""; position: absolute; left: 50%; top: -6px; width: 10px; height: 10px; margin-left: -5px; border-radius: 9999px; background: var(--color-danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-danger) 18%, var(--color-bg-surface)); }
+.gc-flow .gm { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--color-bg-page); border: 1px solid var(--color-border); }
+.gc-flow .gm svg { width: 18px; height: auto; display: block; }
+.gc-flow { --pl-ok: var(--color-success); --pl-off: var(--color-deep-grey); --pl-bad: var(--color-danger); --pl-amber: #a86a0b; --pl-surface: var(--color-bg-surface); --pl-ease: cubic-bezier(0.23, 1, 0.32, 1); }
+html[data-mode="dark"] .gc-flow { --pl-amber: #f2bd5c; }
 .gc-tt { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .gc-tt .gc-nm { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .sd { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; flex: none; }

@@ -16,6 +16,8 @@ export function useBackfill(onFinished: () => void) {
   const [status, setStatus] = useState<BfStatus>("idle");
   const [totals, setTotals] = useState<BackfillTotals>(ZERO);
   const [error, setError] = useState<string | null>(null);
+  // Pages that have come back in this read. Zero while the first (slowest to feel) page is still in flight.
+  const [pages, setPages] = useState(0);
   const run = useRef({ active: false, stop: false, totals: ZERO, seen: new Set<string>() });
   const alive = useRef(true);
   const done = useRef(onFinished);
@@ -30,7 +32,7 @@ export function useBackfill(onFinished: () => void) {
     if (r.active) return;
     r.active = true;
     r.stop = false;
-    if (fresh) { r.totals = ZERO; r.seen = new Set(); }
+    if (fresh) { r.totals = ZERO; r.seen = new Set(); set(setPages, 0); }
     set(setTotals, r.totals);
     set(setError, null);
     set(setStatus, "running");
@@ -53,6 +55,7 @@ export function useBackfill(onFinished: () => void) {
           fetchFailed: r.totals.fetchFailed + chunk.fetchFailed,
         };
         set(setTotals, r.totals);
+        setPages((n) => (alive.current ? n + 1 : n));
         if (chunk.committed || chunk.quarantined) void qc.invalidateQueries({ queryKey: ["transactions"] });
         if (chunk.nextPageToken === null) {
           set(setStatus, "done");
@@ -78,7 +81,7 @@ export function useBackfill(onFinished: () => void) {
     set(setStatus, "pausing");
   }, [set]);
 
-  return { status, totals, error, start, pause, running: status === "running" || status === "pausing" };
+  return { status, totals, pages, error, start, pause, running: status === "running" || status === "pausing" };
 }
 
 export type Backfill = ReturnType<typeof useBackfill>;

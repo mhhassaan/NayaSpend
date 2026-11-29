@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { QueryClientContext, useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountApi } from "../../api/account";
 import { groupPairs } from "../../utils/dedupPairs";
 import { fetchBills, fetchCaptureHealth, fetchPendingCount, fetchTransactions } from "./queries";
+import { connectingPoll } from "../capture/model";
+import type { CaptureHealthData } from "../capture/model";
 import { captureRow, nextBill, today, type CaptureRow, type NextBill } from "./model";
 
 export type NavStatus = { pending: number; pairs: number; bill: NextBill | null; capture: CaptureRow | null };
@@ -16,8 +18,10 @@ function Live({ children }: { children: ReactNode }) {
   const pendingQ = useQuery({ queryKey: ["transactions", "pending-count"], queryFn: fetchPendingCount });
   const txQ = useQuery({ queryKey: ["transactions"], queryFn: fetchTransactions });
   const billsQ = useQuery({ queryKey: ["bills"], queryFn: fetchBills });
-  const healthQ = useQuery({ queryKey: ["capture-health"], queryFn: fetchCaptureHealth });
-  const accountQ = useQuery({ queryKey: ["account"], queryFn: accountApi.get });
+  // Right after (re)connecting Gmail the row says "checking"; re-read every few seconds until the first check lands.
+  const qc = useQueryClient();
+  const healthQ = useQuery({ queryKey: ["capture-health"], queryFn: fetchCaptureHealth, refetchInterval: (query) => connectingPoll(query.state.data) });
+  const accountQ = useQuery({ queryKey: ["account"], queryFn: accountApi.get, refetchInterval: () => connectingPoll(qc.getQueryData<CaptureHealthData>(["capture-health"])) });
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
