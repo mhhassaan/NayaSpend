@@ -13,6 +13,12 @@ export type ConfigEnv = {
   TOKEN_ENCRYPTION_KEY: string;
   NOTIFICATION_EMAIL: string;
   FRONTEND_BASE_URL: string;
+  /** Resend sender, e.g. "NayaSpend <alerts@nayaspend.app>". Defaults to the shared resend.dev sender. */
+  EMAIL_FROM?: string;
+  /** Public web app origin used for email links. Defaults to https://nayaspend.app. */
+  APP_URL?: string;
+  /** "live" or "dev"; shown in owner emails. */
+  ENV_NAME?: string;
 };
 
 export type AppConfig = {

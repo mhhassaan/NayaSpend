@@ -361,16 +361,17 @@ test("[Review Focus] the watchdog cron checks every connected user independently
     { userId, runStatus: "api_call_failed", errorType: "auth_failure" },
     { userId: other.userId, runStatus: "api_call_failed", errorType: "rate_limit" },
   ]);
-  const delivered: string[] = [];
+  const delivered: { subject: string; variables: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     const body = JSON.parse(init?.body as string);
-    if (body.text.includes("reconnect")) throw new Error("user A delivery failed");
-    delivered.push(body.text);
+    // Every email about user A fails to send (their own and the owner's).
+    if (body.subject.includes("access expired") || body.subject.includes(`user ${userId}`)) throw new Error("user A delivery failed");
+    delivered.push({ subject: body.subject, variables: body.template.variables });
     return new Response("{}");
   }));
   await runCron("30 * * * *");
-  expect(delivered).toHaveLength(1);
-  expect(delivered[0]).toContain("rate-limiting");
+  const owner = delivered.find(email => email.subject.includes(`user ${other.userId}`));
+  expect(owner?.variables).toMatchObject({ ERROR_TYPE: "rate_limit", USER_ID: other.userId });
 });
 
 test("[Review Focus] the budget/bill cron evaluates every user with budgets or bills, and one user's evaluation failure does not block another user's", async () => {

@@ -1,8 +1,10 @@
 import { isNotificationEnabled } from "./notificationPreferences";
 import { and, eq, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { budgets, transactions } from "../db/schema";
-import { sendNotification } from "./notificationEngine";
+import { budgets, transactions, users } from "../db/schema";
+import { sendTemplate } from "./notificationEngine";
+import { daysLeftInMonth, rupees } from "../emails/format";
+import { appUrl } from "../emails/context";
 import type { ConfigEnv } from "../config";
 
 // Shared by budgetAlertTrigger and trendsService (Plan-Level Rulings): a
@@ -48,6 +50,10 @@ export async function evaluateBudgets(
   const alerted: string[] = [];
 
   const allBudgets = await db.select().from(budgets).where(eq(budgets.userId, userId));
+  if (allBudgets.length === 0) return { alerted };
+  // Budget alerts go to the account's own address, not the owner's.
+  const [person] = await db.select({ email: users.email, displayName: users.displayName }).from(users).where(eq(users.id, userId));
+  if (!person) return { alerted };
 
   for (const budget of allBudgets) {
     const spentRows = await db
@@ -70,9 +76,20 @@ export async function evaluateBudgets(
     const sameMonth = monthStart === budget.lastAlertedPeriodStart;
     if (sameMonth && alreadyAlertedAtOrAbove(threshold, budget.lastAlertedThreshold)) continue;
 
-    await sendNotification(env, {
+    const left = budget.limitAmount - spent;
+    await sendTemplate(env, {
+      to: person.email,
+      template: "budget-alert",
       subject: `Budget alert: ${budget.category} at ${threshold}% of limit`,
-      body: `You've spent ${spent} cents of your ${budget.limitAmount}-cent monthly budget for ${budget.category} (${threshold}% reached).`,
+      variables: {
+        DISPLAY_NAME: person.displayName.trim().split(/\s+/)[0] || "there",
+        CATEGORY: budget.category,
+        THRESHOLD: Number(threshold),
+        SUMMARY: `${rupees(spent)} of ${rupees(budget.limitAmount)}`,
+        REMAINING_TEXT: left >= 0 ? `${rupees(left)} left.` : `That is ${rupees(-left)} over your limit.`,
+        DAYS_LEFT: daysLeftInMonth(Date.now()),
+        APP_URL: appUrl(env),
+      },
     });
 
     await db

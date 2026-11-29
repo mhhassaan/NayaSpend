@@ -40,7 +40,22 @@ openssl rand -base64 32 | npx wrangler secret put TOKEN_ENCRYPTION_KEY
 ```
 Do not reuse the local `.dev.vars` DeepSeek key if it was ever pasted into chat: create a fresh one at platform.deepseek.com and use that.
 
-Non-secret config (`FRONTEND_BASE_URL`, `GMAIL_REDIRECT_URI`, `DEEPSEEK_MODEL`) is already in `backend/wrangler.toml` `[vars]`.
+Non-secret config (`FRONTEND_BASE_URL`, `GMAIL_REDIRECT_URI`, `DEEPSEEK_MODEL`, and the email settings `EMAIL_FROM`, `APP_URL`, `ENV_NAME`) is already in `backend/wrangler.toml` `[vars]` (and `[env.dev.vars]` for dev).
+
+### Email templates (Resend)
+Alert emails (capture problems, recoveries, budget alerts, bill reminders) are Resend templates whose sources live in `backend/src/emails/templates/` (`<alias>.html`, `<alias>.txt`) with the manifest in `backend/src/emails/templates.ts`. If Resend rejects a template, the Worker sends the same alert as plain text, so nothing is lost, but the styled version only appears once the templates are published.
+
+Publish (or update) them once per Resend account, and again whenever a template changes. `RESEND_API_KEY` is read from your shell environment and is never printed or stored:
+```bash
+cd backend
+npm run email:templates -- --dry-run     # prints what would be sent, calls nothing
+RESEND_API_KEY=<your key> npm run email:templates   # creates/updates and publishes each template
+```
+Use an API key that has full access (templates need more than send-only access). On PowerShell: `$env:RESEND_API_KEY = "<your key>"; npm run email:templates`.
+
+**Who gets what.** Each user gets their own budget alerts, bill reminders and the capture problems they can fix at their account address (`users.email`), subject to their notification settings. The owner (`NOTIFICATION_EMAIL`) gets every capture problem with the technical detail. A problem is announced when it changes and then at most once every 24 hours; a recovery is announced once.
+
+**Sender.** `EMAIL_FROM` is `NayaSpend <alerts@nayaspend.app>` in `backend/wrangler.toml` (both `[vars]` and `[env.dev.vars]`); the `nayaspend.app` domain is verified in Resend -> Domains. If `EMAIL_FROM` is unset the code falls back to Resend's shared `NayaSpend <alerts@resend.dev>` sender. Changing the sender needs no template changes.
 
 ## 4. Deploy the API
 ```bash
@@ -104,6 +119,6 @@ Dev config lives in `backend/wrangler.toml` under `[env.dev]` (deploy by hand wi
 **Migrations are the one thing that does not roll back.** They apply to the production database on every deploy of `main`, so a migration always reaches the dev database first (on a `dev` deploy) and gets checked there before the release merge.
 
 ## Known follow-ups
-- Notification emails use Resend's shared sender `alerts@resend.dev`, which only delivers to the Resend account owner's address. Fine for one user; for others, verify `nayaspend.app` in Resend and change `FROM_ADDRESS` in `backend/src/services/notificationEngine.ts`.
+- Notification emails are sent from `alerts@nayaspend.app` (domain verified in Resend); `EMAIL_FROM` in `backend/wrangler.toml` sets it (see Email templates above).
 - No `og:image` yet: add a 1200x630 image and `<meta property="og:image">` for link previews.
 - Rotate any key that was pasted into chat or logs.

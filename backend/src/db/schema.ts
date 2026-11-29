@@ -94,6 +94,10 @@ export const captureRuns = sqliteTable("capture_runs", {
   // to silently restart from page one on the next call.
   backfillCompletedAt: text("backfill_completed_at"),
   pollingHistoryId: text("polling_history_id"),
+  // Watchdog alert memory (migration 0010): "runStatus:errorType" of the last problem
+  // emailed and when, so a broken connection is not re-announced every hour.
+  lastAlertKey: text("last_alert_key"),
+  lastAlertedAt: text("last_alerted_at"),
 });
 
 export const gmailCredentials = sqliteTable("gmail_credentials", {

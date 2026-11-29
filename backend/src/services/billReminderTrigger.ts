@@ -1,8 +1,10 @@
 import { isNotificationEnabled } from "./notificationPreferences";
 import { eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { bills } from "../db/schema";
-import { sendNotification } from "./notificationEngine";
+import { bills, users } from "../db/schema";
+import { sendTemplate } from "./notificationEngine";
+import { dueText, rupees } from "../emails/format";
+import { appUrl } from "../emails/context";
 import type { ConfigEnv } from "../config";
 
 const LOOKAHEAD_DAYS = 3;
@@ -23,6 +25,10 @@ export async function evaluateBills(
   const reminded: string[] = [];
 
   const allBills = await db.select().from(bills).where(eq(bills.userId, userId));
+  if (allBills.length === 0) return { reminded };
+  // Reminders go to the account's own address, not the owner's.
+  const [person] = await db.select({ email: users.email, displayName: users.displayName }).from(users).where(eq(users.id, userId));
+  if (!person) return { reminded };
 
   for (const bill of allBills) {
     const dueMs = Date.parse(bill.nextDueDate);
@@ -31,9 +37,17 @@ export async function evaluateBills(
     if (daysUntilDue < 0 || daysUntilDue > LOOKAHEAD_DAYS) continue;
     if (bill.lastReminderSentForDueDate === bill.nextDueDate) continue;
 
-    await sendNotification(env, {
-      subject: `Bill reminder: ${bill.vendor} due ${bill.nextDueDate}`,
-      body: `${bill.vendor} is due on ${bill.nextDueDate} for approximately ${bill.expectedAmount} cents.`,
+    await sendTemplate(env, {
+      to: person.email,
+      template: "bill-reminder",
+      subject: `Bill reminder: ${bill.vendor} due ${dueText(bill.nextDueDate, Date.now())}`,
+      variables: {
+        DISPLAY_NAME: person.displayName.trim().split(/\s+/)[0] || "there",
+        VENDOR: bill.vendor,
+        AMOUNT: rupees(bill.expectedAmount),
+        DUE_TEXT: dueText(bill.nextDueDate, Date.now()),
+        APP_URL: appUrl(env),
+      },
     });
 
     await db

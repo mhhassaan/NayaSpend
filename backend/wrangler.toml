@@ -10,6 +10,10 @@ routes = [{ pattern = "api.nayaspend.app", custom_domain = true }]
 # NOTIFICATION_EMAIL, DEEPSEEK_API_KEY (optional). See docs/DEPLOY.md.
 [vars]
 FRONTEND_BASE_URL = "https://nayaspend.app"
+# Email: sender (nayaspend.app is verified in Resend), link origin and the label shown in owner emails.
+EMAIL_FROM = "NayaSpend <alerts@nayaspend.app>"
+APP_URL = "https://nayaspend.app"
+ENV_NAME = "live"
 GMAIL_REDIRECT_URI = "https://api.nayaspend.app/auth/gmail/callback"
 DEEPSEEK_MODEL = "deepseek-flash"
 
@@ -58,6 +62,9 @@ routes = [{ pattern = "api-dev.nayaspend.app", custom_domain = true }]
 
 [env.dev.vars]
 FRONTEND_BASE_URL = "https://dev.nayaspend.app"
+EMAIL_FROM = "NayaSpend <alerts@nayaspend.app>"
+APP_URL = "https://dev.nayaspend.app"
+ENV_NAME = "dev"
 GMAIL_REDIRECT_URI = "https://api-dev.nayaspend.app/auth/gmail/callback"
 DEEPSEEK_MODEL = "deepseek-flash"
 

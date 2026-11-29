@@ -7,7 +7,8 @@
     "build": "tsc --noEmit",
     "test": "vitest run",
     "test:sqlite": "vitest run --config vitest.sqlite.config.ts",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "email:templates": "node scripts/sync-email-templates.mjs"
   },
   "dependencies": {
     "drizzle-orm": "^0.36.0",

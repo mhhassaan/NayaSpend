@@ -1,0 +1,9 @@
+Gmail capture is working again
+
+Hi {{{DISPLAY_NAME}}},
+
+Good news: NayaSpend can read your Gmail again and new purchases are being captured. Nothing you did before is lost, and anything that arrived while capture was paused will be picked up.
+
+Open Capture Health: {{{APP_URL}}}/capture-health
+
+Manage email settings: {{{APP_URL}}}/account
