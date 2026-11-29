@@ -15,6 +15,7 @@ import {
   daysBefore, displayFor, emailsOf, matchEmail, maskEmail, refreshLine, situationOf, txLink, WINDOW_DAYS,
   type Act, type CaptureHealthData, type Display,
 } from "../components/capture/model";
+import { fetchCaptureHealth, fetchTransactions } from "../components/nav/queries";
 import { useBackfill, type Backfill } from "../components/capture/useBackfill";
 import type { Greeting as GreetingText } from "../components/dashboard/greetingText";
 import { sentence } from "../components/transactions/model";
@@ -62,20 +63,12 @@ export function CaptureHealth() {
   const accountQuery = useQuery({ queryKey: ["account"], queryFn: accountApi.get });
   const healthQuery = useQuery({
     queryKey: ["capture-health"],
-    queryFn: async () => {
-      const res = await apiClient.capture.health.$get();
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return (await res.json()) as CaptureHealthData;
-    },
+    queryFn: fetchCaptureHealth,
   });
   // Captured emails are the purchases whose source is gmail_email; held-back ones need a look. Same list Transactions reads.
   const transactionsQuery = useQuery({
     queryKey: ["transactions"],
-    queryFn: async () => {
-      const res = await apiClient.transactions.$get({ query: {} });
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return (await res.json()) as Transaction[];
-    },
+    queryFn: fetchTransactions,
   });
 
   const backfill = useBackfill(() => { void healthQuery.refetch(); void transactionsQuery.refetch(); });

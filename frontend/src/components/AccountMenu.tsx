@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import { useDisplay, type ModePref, type SidebarPref } from "../lib/display";
 import { initialOf, useSessionUser } from "../lib/session";
@@ -21,14 +22,23 @@ export function AccountMenu({ onSignOut }: { onSignOut: () => void }) {
   const display = useDisplay();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const location = useLocation();
   const name = user?.displayName ?? "Your account";
+  const email = user?.email ?? "Signed in";
 
   useEffect(() => { setOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!open) return;
-    const onPointer = (e: MouseEvent) => { if (!wrapRef.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onPointer = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (wrapRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setOpen(false); triggerRef.current?.focus(); }
+    };
     document.addEventListener("mousedown", onPointer);
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("mousedown", onPointer); document.removeEventListener("keydown", onKey); };
@@ -36,11 +46,12 @@ export function AccountMenu({ onSignOut }: { onSignOut: () => void }) {
 
   return (
     <div className="acct-wrap" ref={wrapRef} data-menu-open={open}>
-      <button type="button" className="acct-button" aria-haspopup="menu" aria-expanded={open} aria-label="Account menu" title="Account menu" onClick={() => setOpen((v) => !v)}>
+      <button ref={triggerRef} type="button" className="acct-button" aria-haspopup="menu" aria-expanded={open} aria-label="Account menu" title={user ? `${name} (${email})` : "Account menu"} onClick={() => setOpen((v) => !v)}>
         <span className="avatar" aria-hidden="true">{initialOf(user?.displayName)}</span>
-        <span className="acct-text"><b>{name}</b><small>{user?.email ?? "Signed in"}</small></span>
+        <span className="acct-text"><b>{name}</b><small>{email}</small></span>
       </button>
-      <div className="acct-menu" role="menu" aria-label="Account" data-open={open}>
+      {createPortal(
+      <div className="acct-menu" ref={menuRef} role="menu" aria-label="Account" data-open={open}>
         <div className="who">
           <span className="avatar" aria-hidden="true">{initialOf(user?.displayName)}</span>
           <div><b>{name}</b><small>{user?.email ?? ""}</small></div>
@@ -55,7 +66,9 @@ export function AccountMenu({ onSignOut }: { onSignOut: () => void }) {
           </div>
         </div>
         <button type="button" role="menuitem" className="menu-item" tabIndex={open ? 0 : -1} onClick={onSignOut}><SignOutIcon />Sign out</button>
-      </div>
+      </div>,
+      document.body,
+      )}
     </div>
   );
 }

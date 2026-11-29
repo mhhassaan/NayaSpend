@@ -7,6 +7,7 @@ import { apiClient } from "../api/client";
 import { showError, showSuccess } from "../components";
 import { Art, BusyBlock, DraftDrawer, EmptyBlock, ErrorBlock } from "../components/draft";
 import type { Budget, Transaction } from "../types/transaction";
+import { fetchTransactions } from "../components/nav/queries";
 import { formatCents, parseRupeesToCents } from "../utils/money";
 import { maskAccountNumbers } from "../utils/mask";
 import { categoryArt, shiftMonth } from "../components/dashboard/model";
@@ -270,11 +271,7 @@ export function Budgets() {
   // Same list the Transactions page reads; only used for the purchases inside a plan.
   const transactionsQuery = useQuery({
     queryKey: ["transactions"],
-    queryFn: async () => {
-      const res = await apiClient.transactions.$get({ query: {} });
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return (await res.json()) as Transaction[];
-    },
+    queryFn: fetchTransactions,
   });
 
   useEffect(() => {

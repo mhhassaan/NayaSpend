@@ -6,6 +6,7 @@ import { apiClient } from "../api/client";
 import { showError, showSuccess } from "../components";
 import { BusyBlock, DraftDrawer, EmptyBlock, ErrorBlock, Art } from "../components/draft";
 import type { Bill } from "../types/transaction";
+import { fetchBills } from "../components/nav/queries";
 import { formatCents, parseRupeesToCents } from "../utils/money";
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -248,11 +249,7 @@ export function Bills() {
 
   const billsQuery = useQuery({
     queryKey: ["bills"],
-    queryFn: async () => {
-      const res = await apiClient.bills.$get();
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return (await res.json()) as Bill[];
-    },
+    queryFn: fetchBills,
   });
 
   useEffect(() => {

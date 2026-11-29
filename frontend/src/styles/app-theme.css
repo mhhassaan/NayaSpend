@@ -97,68 +97,135 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
 /* ---------- sidebar: pinned or auto-retract rail ---------- */
 .app-sidebar-slot { display: none; }
 @media (min-width: 768px) {
-  .app-sidebar-slot { display: block; position: sticky; top: 0; height: 100vh; flex-shrink: 0; width: 240px; z-index: 30; }
+  .app-sidebar-slot { display: block; position: sticky; top: 0; height: 100vh; flex-shrink: 0; width: 232px; z-index: 30; }
 }
 .app-sidebar {
   position: absolute; inset: 0 auto 0 0; width: 100%;
   display: flex; flex-direction: column; gap: 4px; overflow: hidden;
-  padding: 18px 12px 12px;
+  padding: 14px 12px 10px;
   background: var(--color-nav-bg); border-right: 1px solid var(--color-nav-line);
 }
-.app-sidebar .brand-link { display: flex; align-items: center; min-height: 44px; margin: 0 0 14px 16px; border-radius: 12px; }
-.app-sidebar .nav-link {
-  display: flex; align-items: center; gap: 13px; min-height: 46px; padding: 10px 14px 10px 16px;
-  border-radius: 14px; color: var(--color-nav-ink); font: 500 15px/1.2 var(--font-body); white-space: nowrap; text-align: left; width: 100%;
-  transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+.app-sidebar .side-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; margin: 0 0 6px; }
+.app-sidebar .brand-link { display: flex; align-items: center; min-height: 44px; min-width: 0; margin: 0 0 0 10px; border-radius: 12px; }
+.app-sidebar .side-toggle { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; color: var(--color-nav-ink); transition: transform 130ms var(--ease-out), background-color 160ms var(--ease-out); }
+.app-sidebar .side-toggle:active { transform: scale(0.95); }
+@media (max-width: 899px), (hover: none) { .app-sidebar .side-toggle { display: none; } }
+.app-sidebar .side-add {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0; height: 42px; padding: 0 0 0 16px; margin-bottom: 4px;
+  border-radius: 14px; background: var(--color-electric-orange); color: var(--color-on-accent); font: 600 14.5px/1 var(--font-body);
+  transition: transform 130ms var(--ease-out), filter 160ms var(--ease-out);
 }
-.app-sidebar .nav-link svg { flex-shrink: 0; }
+.app-sidebar .side-add:active { transform: scale(0.97); }
+.app-sidebar .nav-link {
+  display: flex; align-items: center; gap: 12px; position: relative; height: 44px; padding: 0 12px;
+  border-radius: 14px; color: var(--color-nav-ink); font: 500 14.5px/1.2 var(--font-body); white-space: nowrap; text-align: left; width: 100%;
+  transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 130ms var(--ease-out);
+}
+.app-sidebar .nav-link:active { transform: scale(0.97); }
+.app-sidebar .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .app-sidebar .nav-link[aria-current="page"] { background: var(--color-nav-active-bg); color: var(--color-nav-active-ink); font-weight: 600; }
 @media (hover: hover) and (pointer: fine) {
-  .app-sidebar .nav-link:not([aria-current="page"]):hover { background: var(--color-nav-hover); }
+  .app-sidebar .nav-link:not([aria-current="page"]):hover, .app-sidebar .side-toggle:hover { background: var(--color-nav-hover); }
+  .app-sidebar .side-add:hover { filter: brightness(1.05); }
 }
+.app-sidebar .nav-head { position: relative; height: 26px; margin: 8px 0 2px; padding: 0 14px; display: flex; align-items: flex-end; font: 600 12px/1 var(--font-body); color: var(--color-nav-ink); letter-spacing: 0.01em; }
+.app-sidebar .nav-head-text { opacity: 0.75; white-space: nowrap; }
+.app-sidebar .nav-group:first-child .nav-head { margin-top: 2px; }
 .app-sidebar .acct-wrap { margin-top: auto; display: grid; gap: 4px; position: relative; }
 .app-sidebar .acct-button {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 8px 8px 14px;
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 8px 8px 10px;
   border-radius: 14px; text-align: left; color: var(--color-nav-ink);
 }
 @media (hover: hover) and (pointer: fine) { .app-sidebar .acct-button:hover { background: var(--color-nav-hover); } }
 .acct-text { display: grid; line-height: 1.25; min-width: 0; white-space: nowrap; }
-.acct-text b { font: 600 14px/1.25 var(--font-body); color: var(--color-text-primary); }
-.acct-text small { font-size: 12px; color: var(--color-nav-ink); }
+.acct-text b { font: 600 14px/1.25 var(--font-body); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; }
+.acct-text small { font-size: 12px; color: var(--color-nav-ink); overflow: hidden; text-overflow: ellipsis; }
+/* The nav is the flexible part: brand, Add, the foot and the account always show, the list scrolls if the window is short. */
+.app-sidebar nav { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.app-sidebar nav::-webkit-scrollbar { display: none; }
+.app-sidebar .acct-wrap-outer { flex-shrink: 0; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--color-nav-line); }
+/* The aside clips its own overflow, so focus rings are drawn inside the element. */
+.app-sidebar :is(.nav-link, .acct-button, .brand-link, .side-toggle, .side-add, .gc-link, .gc-go):focus-visible { outline: 2px solid var(--color-nav-active-ink, currentColor); outline-offset: -2px; }
+.app-sidebar .side-add:focus-visible { outline-color: var(--color-on-accent); }
+@media (max-height: 640px) {
+  .app-sidebar { padding-top: 10px; }
+  .app-sidebar .brand-link { min-height: 40px; }
+  .app-sidebar .nav-link { height: 38px; }
+  .app-sidebar .acct-button { min-height: 46px; }
+}
+.app-sidebar[data-fit~="tight"] .side-top { margin-bottom: 2px; }
+.app-sidebar[data-fit~="tight"] .brand-link { min-height: 36px; }
+.app-sidebar[data-fit~="tight"] .side-add { height: 36px; margin-bottom: 2px; }
+.app-sidebar[data-fit~="tight"] .nav-link { height: 34px; }
+.app-sidebar[data-fit~="tight"] .nav-head { height: 20px; margin-top: 4px; }
+.app-sidebar[data-fit~="tight"] .acct-wrap-outer { gap: 4px; padding-top: 6px; }
+.app-sidebar[data-fit~="tight"] .acct-button { min-height: 42px; }
 .avatar {
   width: 32px; height: 32px; border-radius: 9999px; display: inline-grid; place-items: center; flex-shrink: 0;
   background: var(--color-vivid-violet); color: #2c1a3d; font: 600 14px/1 var(--font-display);
 }
 .avatar-lg { width: 72px; height: 72px; font-size: 28px; }
 
-/* Rail: the full 240px sidebar sits still and is revealed, not resized. Only its visible edge moves
+/* Rail: the full 232px sidebar sits still and is revealed, not resized. Only its visible edge moves
    (clip-path on the panel, a transform on the edge line + shadow), so nothing reflows and the page
-   edge appears to slide back over it. Hover intent: opens at once, closes after 160ms. */
+   edge appears to slide back over it. Open on hover or keyboard focus (not mouse focus), at once. Close:
+   labels fade out first (140ms delay, 90ms), then the clip and edge retract from 200ms. The account menu
+   is portaled to <body>, so the panel stays open through the wrapper's data-menu-open. Rows (links, Add,
+   account) clip themselves to a 52px square while closed, so their highlight keeps a gutter in the rail. */
 @media (min-width: 900px) and (hover: hover) and (pointer: fine) {
   html[data-sidebar="rail"] .app-sidebar-slot { width: 76px; }
   html[data-sidebar="rail"] .app-sidebar {
-    width: 240px; border-right-color: transparent;
-    clip-path: inset(0 164px 0 0);
-    transition: clip-path 300ms var(--ease-drawer) 160ms;
+    --cut: calc(100% - 52px);
+    width: 232px; border-right-color: transparent;
+    clip-path: inset(0 156px 0 0);
+    transition: clip-path 280ms var(--ease-drawer) 200ms;
   }
   html[data-sidebar="rail"] .app-sidebar-slot::after {
-    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 240px; z-index: 1; pointer-events: none;
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 232px; z-index: 1; pointer-events: none;
     border-right: 1px solid var(--color-nav-line);
     box-shadow: 24px 0 60px -34px rgba(56, 29, 42, 0);
-    transform: translateX(-164px);
-    transition: transform 300ms var(--ease-drawer) 160ms, box-shadow 300ms var(--ease-out) 160ms;
+    transform: translateX(-156px);
+    transition: transform 280ms var(--ease-drawer) 200ms, box-shadow 280ms var(--ease-out) 200ms;
   }
-  html[data-sidebar="rail"] .app-sidebar:is(:hover, :focus-within, :has([data-menu-open="true"])) {
+  html[data-sidebar="rail"] .app-sidebar:hover,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible),
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) {
     clip-path: inset(0 0 0 0); transition-delay: 0ms;
   }
-  /* The account menu is drawn outside the panel (fixed, left 250px); widen the clip to the right while it's open. */
-  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) { clip-path: inset(0 -420px 0 0); }
-  /* Labels sit under the closed edge; hide them so no half-letters peek out of the rail. */
-  html[data-sidebar="rail"] .app-sidebar :is(.nav-label, .brand-label, .acct-text) { opacity: 0; transition: opacity 120ms var(--ease-out) 160ms; }
-  html[data-sidebar="rail"] .app-sidebar:is(:hover, :focus-within, :has([data-menu-open="true"])) :is(.nav-label, .brand-label, .acct-text) {
-    opacity: 1; transition: opacity 160ms var(--ease-out) 60ms;
+  html[data-sidebar="rail"] .app-sidebar :is(.nav-link, .side-add, .acct-button) {
+    clip-path: inset(0 var(--cut) 0 0 round 14px);
+    transition-property: clip-path, background-color, color, transform, filter; transition-duration: 280ms, 160ms, 160ms, 130ms, 160ms;
+    transition-timing-function: var(--ease-drawer), var(--ease-out), var(--ease-out), var(--ease-out), var(--ease-out);
+    transition-delay: 200ms, 0ms, 0ms, 0ms, 0ms;
   }
-  html[data-sidebar="rail"] .app-sidebar-slot:has(.app-sidebar:is(:hover, :focus-within, :has([data-menu-open="true"])))::after {
+  html[data-sidebar="rail"] .app-sidebar:hover { --cut: 0px; }
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) { --cut: 0px; }
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) { --cut: 0px; }
+  html[data-sidebar="rail"] .app-sidebar:hover :is(.nav-link, .side-add, .acct-button),
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) :is(.nav-link, .side-add, .acct-button),
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) :is(.nav-link, .side-add, .acct-button) { transition-delay: 0ms, 0ms, 0ms, 0ms, 0ms; }
+  /* Labels sit under the closed edge; fade them out before the clip arrives so no half-letters are cut. */
+  html[data-sidebar="rail"] .app-sidebar :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx) { opacity: 0; transition: opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx),
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx),
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx) {
+    opacity: 1; transition: opacity 160ms var(--ease-out) 50ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-head-text,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-head-text,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-head-text { opacity: 0.75; }
+  /* Rail extras: a hairline in place of each heading, and corner badges / dots in place of inline counts. */
+  html[data-sidebar="rail"] .app-sidebar .nav-head::after { content: ""; position: absolute; left: 20px; width: 36px; bottom: 6px; height: 1px; background: var(--color-nav-line); transition: opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-head::after,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-head::after,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-head::after { opacity: 0; transition: opacity 90ms var(--ease-out); }
+  html[data-sidebar="rail"] .app-sidebar .nav-corner { display: grid; transition: opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-corner,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-corner,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-corner { opacity: 0; transition: opacity 70ms var(--ease-out); }
+  html[data-sidebar="rail"] .app-sidebar-slot:hover::after,
+  html[data-sidebar="rail"] .app-sidebar-slot:has(:focus-visible)::after,
+  html[data-sidebar="rail"] .app-sidebar-slot:has([data-menu-open="true"])::after {
     transform: translateX(0); box-shadow: 24px 0 60px -34px rgba(56, 29, 42, 0.45); transition-delay: 0ms;
   }
 }
@@ -168,7 +235,7 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
 
 /* ---------- account menu ---------- */
 .acct-menu {
-  position: fixed; left: 250px; bottom: 14px; width: 300px; max-height: calc(100dvh - 28px); overflow: auto; z-index: 70;
+  position: fixed; left: 242px; bottom: 14px; width: 300px; max-height: calc(100dvh - 28px); overflow: auto; z-index: 70;
   background: var(--color-bg-surface); color: var(--color-text-primary);
   border: 1px solid var(--color-border); border-radius: 20px; padding: 14px;
   box-shadow: 0 20px 60px -20px rgba(56, 29, 42, 0.45), var(--shadow-sm);

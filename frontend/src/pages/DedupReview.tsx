@@ -7,6 +7,8 @@ import { Art, BusyBlock, DraftDrawer, EmptyBlock, ErrorBlock } from "../componen
 import type { Transaction } from "../types/transaction";
 import { formatCents } from "../utils/money";
 import { maskAccountNumbers } from "../utils/mask";
+import { groupPairs, type Pair } from "../utils/dedupPairs";
+import { fetchTransactions } from "../components/nav/queries";
 
 function displayVendor(transaction: Transaction): string {
   return transaction.source === "statement_import" ? maskAccountNumbers(transaction.vendorRaw) : transaction.vendorRaw;
@@ -19,22 +21,6 @@ const SOURCE_LABEL: Record<Transaction["source"], string> = {
 };
 
 type DedupAction = "kept" | "discarded" | "confirmed_distinct";
-type Pair = [Transaction, Transaction];
-
-function groupPairs(transactions: Transaction[]): Pair[] {
-  const byGroup = new Map<string, Transaction[]>();
-  for (const t of transactions) {
-    if (t.dedupResolution !== "pending" || !t.dedupGroupId) continue;
-    const list = byGroup.get(t.dedupGroupId) ?? [];
-    list.push(t);
-    byGroup.set(t.dedupGroupId, list);
-  }
-  const pairs: Pair[] = [];
-  for (const list of byGroup.values()) {
-    if (list.length === 2) pairs.push([list[0], list[1]]);
-  }
-  return pairs;
-}
 
 type HistoryRow = { key: string; merchant: string; label: string; detail: string };
 
@@ -88,11 +74,7 @@ export function DedupReview() {
 
   const query = useQuery({
     queryKey: ["transactions"],
-    queryFn: async () => {
-      const res = await apiClient.transactions.$get({ query: {} });
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return (await res.json()) as Transaction[];
-    },
+    queryFn: fetchTransactions,
   });
 
   async function resolveDedupPair(id: number, action: DedupAction) {

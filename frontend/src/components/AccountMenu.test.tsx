@@ -49,6 +49,33 @@ describe("signed-in shell: display and account menu", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
+  test("the menu is portaled to <body>, closes on outside click, and Escape returns focus to the trigger", async () => {
+    renderShell();
+    const trigger = screen.getByRole("button", { name: "Account menu" });
+    const menu = document.querySelector(".acct-menu") as HTMLElement;
+    expect(menu.parentElement).toBe(document.body);
+    expect(trigger.closest(".app-sidebar")?.contains(menu)).toBe(false);
+    await userEvent.click(trigger);
+    expect(menu).toHaveAttribute("data-open", "true");
+    expect(trigger.closest(".acct-wrap")).toHaveAttribute("data-menu-open", "true");
+    // clicks inside the portaled menu do not close it
+    await userEvent.click(within(menu).getByText("Appearance"));
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(screen.getByText("page"));
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(trigger);
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+  });
+
+  test("long names stay on one line: title carries the full name and email", () => {
+    act(() => setSessionUser({ id: 1, email: "a.very.long.address@subdomain.example.com", displayName: "Muhammad Abdullah Al-Rashid Ibn Long" }));
+    renderShell();
+    const button = screen.getByRole("button", { name: "Account menu" });
+    expect(button).toHaveAttribute("title", "Muhammad Abdullah Al-Rashid Ibn Long (a.very.long.address@subdomain.example.com)");
+  });
+
   test("Light / Dark / Auto switches apply immediately and are remembered", async () => {
     renderShell();
     await userEvent.click(screen.getByRole("button", { name: "Account menu" }));

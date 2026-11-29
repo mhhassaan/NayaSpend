@@ -8,6 +8,7 @@ import type { Greeting as GreetingText } from "../components/dashboard/greetingT
 import { MonthRuler } from "../components/dashboard/MonthRuler";
 import { currentMonth, monthName } from "../components/dashboard/model";
 import { useSessionUser } from "../lib/session";
+import { fetchTransactions } from "../components/nav/queries";
 import { FirstRun } from "../components/transactions/FirstRun";
 import { HeaderMenu } from "../components/transactions/HeaderMenu";
 import { ListPane } from "../components/transactions/ListPane";
@@ -68,11 +69,7 @@ export function Transactions() {
   const hour = new Date().getHours();
   const query = useQuery({
     queryKey: ["transactions"],
-    queryFn: async () => {
-      const res = await apiClient.transactions.$get({ query: {} });
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return (await res.json()) as Transaction[];
-    },
+    queryFn: fetchTransactions,
   });
   const budgetsQuery = useQuery({
     queryKey: ["budgets"],

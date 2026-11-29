@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
 import { Link } from "react-router-dom";
 import { useSessionUser } from "../lib/session";
+import { fetchPendingCount } from "../components/nav/queries";
 import { useReducedDashboardMotion } from "../components/dashboard/useReducedDashboardMotion";
 import { ShareRecapModal } from "../components/ShareRecapModal";
 import { DetailTabs, EverydayFeed } from "../components/dashboard/DetailTabs";
@@ -70,10 +71,7 @@ export function Dashboard() {
   // Purchases awaiting review are held out of the dashboard's committed list, so count them separately.
   const pendingQuery = useQuery({
     queryKey: ["transactions", "pending-count"],
-    queryFn: async () => {
-      const res = await apiClient.transactions.$get({ query: { reviewStatus: "pending_review" } });
-      return res.ok ? ((await res.json()) as unknown[]).length : 0;
-    },
+    queryFn: fetchPendingCount,
     retry: false,
   });
 

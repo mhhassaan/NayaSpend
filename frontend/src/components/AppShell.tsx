@@ -1,37 +1,102 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { API_BASE } from "../api/base";
 import { ApiError, errorText } from "../api/errors";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { PageTransition } from "./PageTransition";
 import { Logo } from "./Logo";
 import { AccountMenu } from "./AccountMenu";
 import { showError } from "./ToastProvider";
 import { applyDisplay, clearDisplay, useDisplay } from "../lib/display";
-import {
-  BillsIcon,
-  BudgetsIcon,
-  CaptureHealthIcon,
-  DashboardIcon,
-  DedupIcon,
-  MoreIcon,
-  SignOutIcon,
-  SubscriptionsIcon,
-  TransactionsIcon,
-  UserIcon,
-} from "./icons";
+import { PanelIcon, PlusIcon } from "./icons";
+import { MobileNav } from "./nav/MobileNav";
+import { BillCard, CaptureCard, NavRow } from "./nav/NavParts";
+import { billSoon, NAV_GROUPS } from "./nav/model";
+import { NavStatusProvider, useNavStatus } from "./nav/useNavStatus";
+import { initialOf, useSessionUser } from "../lib/session";
 
-const NAV_ITEMS = [
-  { to: "/", label: "Dashboard", icon: DashboardIcon },
-  { to: "/transactions", label: "Transactions", icon: TransactionsIcon },
-  { to: "/dedup-review", label: "Dedup Review", icon: DedupIcon },
-  { to: "/budgets", label: "Budgets", icon: BudgetsIcon },
-  { to: "/bills", label: "Bills", icon: BillsIcon },
-  { to: "/subscriptions", label: "Subscriptions", icon: SubscriptionsIcon },
-  { to: "/capture-health", label: "Capture Health", icon: CaptureHealthIcon },
-] as const;
+const RAIL_QUERY = "(min-width: 900px) and (hover: hover) and (pointer: fine)";
+/** True while the sidebar is actually the auto-retracting rail (the preference only applies on wide, hover-capable screens). */
+function useRailActive(pref: string) {
+  const [wide, setWide] = useState(() => typeof window.matchMedia === "function" && !!window.matchMedia(RAIL_QUERY)?.matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const q = window.matchMedia(RAIL_QUERY);
+    if (!q) return;
+    const on = () => setWide(q.matches);
+    on();
+    q.addEventListener?.("change", on);
+    return () => q.removeEventListener?.("change", on);
+  }, []);
+  return pref === "rail" && wide;
+}
 
-const MOBILE_MORE = ["/dedup-review", "/capture-health"];
+/** Short windows: cards fall back to their one-line rows first, then rows tighten, then the nav scrolls. */
+function useSidebarFit(aside: React.RefObject<HTMLElement>, deps: unknown[]) {
+  useLayoutEffect(() => {
+    const side = aside.current;
+    const nav = side?.querySelector("nav");
+    if (!side || !nav || typeof ResizeObserver === "undefined") return;
+    const over = () => nav.scrollHeight > nav.clientHeight + 1;
+    const fit = () => {
+      side.dataset.fit = "";
+      if (!over()) return;
+      side.dataset.fit = "slim";
+      if (over()) side.dataset.fit = "slim tight";
+    };
+    fit();
+    let raf = 0;
+    const ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fit); });
+    ro.observe(side);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
+function Sidebar({ onSignOut, signOutError }: { onSignOut: () => void; signOutError: string | null }) {
+  const s = useNavStatus();
+  const display = useDisplay();
+  const asideRef = useRef<HTMLElement>(null);
+  const rail = useRailActive(display.sidebar);
+  const billDot = billSoon(s.bill);
+  const pinned = display.sidebar === "pinned";
+  useSidebarFit(asideRef, [s.bill?.vendor, s.capture?.key, s.capture?.title, rail, signOutError]);
+  return (
+    <aside className="app-sidebar" aria-label="Sidebar" ref={asideRef}>
+      <div className="side-top">
+        <NavLink to="/" className="brand-link" aria-label="NayaSpend home">
+          <Logo variant="mark" className="h-8 w-8 shrink-0" />
+          <span className="brand-label ml-2.5 font-display text-[20px] font-bold tracking-[-0.028em] text-blackberry">NayaSpend</span>
+        </NavLink>
+        <button type="button" className="side-toggle" aria-label={pinned ? "Collapse sidebar" : "Keep sidebar open"} title={pinned ? "Collapse sidebar" : "Keep sidebar open"} onClick={() => display.setSidebar(pinned ? "rail" : "pinned")}>
+          <PanelIcon />
+        </button>
+      </div>
+      <Link to="/log-transaction" className="side-add" aria-label="Add transaction" title="Add transaction">
+        <PlusIcon width={20} height={20} strokeWidth={2.4} />
+        <span className="nav-label">Add</span>
+      </Link>
+      <nav aria-label="Application" className="side-nav">
+        {NAV_GROUPS.map((g) => (
+          <div key={g.id} role="group" aria-labelledby={`nav-h-${g.id}`} className="nav-group">
+            <p className="nav-head" id={`nav-h-${g.id}`}><span className="nav-head-text">{g.heading}</span></p>
+            {g.items.map((item) => <NavRow key={item.id} item={item} s={s} billDot={billDot} variant="side" />)}
+          </div>
+        ))}
+      </nav>
+      <div className="side-foot acct-wrap-outer">
+        {(s.bill || s.capture) && (
+          <div className="side-cards">
+            {s.bill && <BillCard bill={s.bill} />}
+            {s.capture && <CaptureCard row={s.capture} slim={rail} />}
+          </div>
+        )}
+        {signOutError && <p role="alert" className="px-3 text-sm text-danger">{signOutError}</p>}
+        <AccountMenu onSignOut={onSignOut} />
+      </div>
+    </aside>
+  );
+}
 
 // Shared layout: a desktop sidebar (auto-retracting icon rail by default, or
 // pinned open -- see lib/display.ts and styles/app-theme.css), a mobile app
@@ -70,87 +135,30 @@ export function AppShell({ children }: { children: ReactNode }) {
     navigate("/login");
   }
 
+  const user = useSessionUser();
   return (
+    <NavStatusProvider>
     <div className="flex min-h-screen flex-col md:flex-row">
       <div className="app-sidebar-slot md:sticky md:top-0 md:h-screen">
-        <aside className="app-sidebar" aria-label="Sidebar">
-          <NavLink to="/" className="brand-link" aria-label="NayaSpend home">
-            <Logo variant="mark" className="h-8 w-8 shrink-0" />
-            <span className="brand-label ml-2.5 font-display text-[20px] font-bold tracking-[-0.028em] text-blackberry">NayaSpend</span>
-          </NavLink>
-          <nav aria-label="Application" className="grid gap-1">
-            {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} end={to === "/"} className="nav-link" title={label}>
-                <Icon />
-                <span className="nav-label">{label}</span>
-              </NavLink>
-            ))}
-          </nav>
-          <div className="acct-wrap-outer mt-auto grid gap-1">
-            {signOutError && <p role="alert" className="px-3 text-sm text-danger">{signOutError}</p>}
-            <AccountMenu onSignOut={signOut} />
-            <button type="button" className="nav-link" title="Sign out" onClick={signOut}>
-              <SignOutIcon />
-              <span className="nav-label">Sign out</span>
-            </button>
-          </div>
-        </aside>
+        <Sidebar onSignOut={signOut} signOutError={signOutError} />
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-border bg-bg-surface px-4 py-3 md:hidden">
+        <header className="mtop md:hidden">
           <Logo variant="lockup" className="text-[18px]" />
-          <button type="button" onClick={signOut} className="min-h-11 px-2 font-body text-[13px] font-medium text-text-secondary">
-            Sign out
-          </button>
+          <span className="mtop-r">
+            <Link to="/log-transaction" className="mtop-btn" aria-label="Add transaction"><PlusIcon width={22} height={22} strokeWidth={2.2} /></Link>
+            <Link to="/account" className="mtop-btn" aria-label="Account"><span className="avatar" aria-hidden="true">{initialOf(user?.displayName)}</span></Link>
+          </span>
         </header>
 
         <main className="flex-1 p-4 pb-24 md:pb-4">
           <PageTransition key={location.pathname}>{children}</PageTransition>
         </main>
 
-        <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 items-center border-t border-border bg-bg-surface py-2 pb-[calc(8px+env(safe-area-inset-bottom,0px))] md:hidden">
-          {NAV_ITEMS.filter((item) => !MOBILE_MORE.includes(item.to)).map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              aria-label={label}
-              end={to === "/"}
-              className={({ isActive }) => `flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 text-[12px] ${isActive ? "text-accent" : "text-text-secondary"}`}
-            >
-              <Icon />
-              {label === "Dashboard" ? "Home" : label === "Transactions" ? "Activity" : label === "Subscriptions" ? "Subs" : label}
-            </NavLink>
-          ))}
-          <details className="relative">
-            <summary className="flex min-h-11 cursor-pointer list-none flex-col items-center justify-center gap-1 text-[12px] text-text-secondary">
-              <MoreIcon />
-              More
-            </summary>
-            <div className="absolute bottom-full right-0 mb-3 w-52 rounded-xl border border-border bg-bg-surface p-2 shadow-[var(--shadow-md)]">
-              {NAV_ITEMS.filter((item) => MOBILE_MORE.includes(item.to)).map(({ to, label, icon: Icon }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-[15px] text-text-primary"
-                  onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}
-                >
-                  <Icon />
-                  {label}
-                </NavLink>
-              ))}
-              <NavLink
-                to="/account"
-                className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-[15px] text-text-primary"
-                onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}
-              >
-                <UserIcon />
-                Account
-              </NavLink>
-            </div>
-          </details>
-        </nav>
+        <MobileNav onSignOut={signOut} />
       </div>
     </div>
+    </NavStatusProvider>
   );
 }

@@ -184,4 +184,9 @@ export function TagIcon(props: SVGProps<SVGSVGElement>) {
 }
 export function LockIcon(props: SVGProps<SVGSVGElement>) {
   return <svg {...iconProps(props)}><rect x="5" y="11" width="14" height="10" rx="3" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>;
+}export function PanelIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M9 3v18" /></svg>;
+}
+export function CloseIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><path d="M6 6l12 12M18 6L6 18" /></svg>;
 }
