@@ -96,6 +96,19 @@ export function useTransactionActions() {
     await commit(t.id);
   }, committed(t.id, { amount: cents })), [decide]);
 
+  /** A review card with edits: one PATCH (signed amount, category, name as typed), then commit. If only the commit fails the edits are saved and the message says so. */
+  const saveReview = useCallback((t: Transaction, fields: { amount?: number; category?: string; vendorRaw?: string }) => decide(t, async () => {
+    const edited = Object.keys(fields).length > 0;
+    const args = { param: { id: String(t.id) }, json: fields };
+    if (edited) await ok(await apiClient.transactions[":id"].$patch(args));
+    try {
+      await commit(t.id);
+    } catch (err) {
+      if (!edited) throw err;
+      throw new ApiError("commit_failed", "Your changes were saved, but we couldn't count it yet.", 400, "Try Save and next again.");
+    }
+  }, committed(t.id, fields)), [decide]);
+
   const dismissSuggestion = useCallback((t: Transaction) => decide(t, async () => {
     await ok(await apiClient.transactions[":id"].suggestion.$delete({ param: { id: String(t.id) } }));
   }, (rows) => rows.map((x) => (x.id === t.id ? { ...x, suggestion: null, suggestionStatus: "dismissed" as const } : x))), [decide]);
@@ -115,7 +128,7 @@ export function useTransactionActions() {
   }, (rows) => rows.filter((x) => x.id !== t.id)), [decide]);
 
   const clearError = useCallback(() => setError(null), []);
-  return { busy, error, saved, clearError, setCategory, confirm, confirmIn, saveAmount, dismissSuggestion, resolveDuplicate, reject };
+  return { busy, error, saved, clearError, setCategory, confirm, confirmIn, saveAmount, saveReview, dismissSuggestion, resolveDuplicate, reject };
 }
 
 export type TransactionActions = ReturnType<typeof useTransactionActions>;

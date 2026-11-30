@@ -66,14 +66,6 @@ function installApi(initial: Transaction[], options: ApiOptions = {}) {
     if (method === "PATCH") { Object.assign(row, call.body); return jsonResponse(row); }
     if (method === "DELETE" && part === "suggestion") { row.suggestion = null; row.suggestionStatus = "dismissed"; return jsonResponse({ suggestion: null }); }
     if (part === "resolve-review") { if (call.body?.action === "reject") { db.splice(db.indexOf(row), 1); return jsonResponse({ resolved: "reject", matched: false }); } row.reviewStatus = "committed"; return jsonResponse({ resolved: "commit", matched: false }); }
-    if (part === "resolve-dedup") {
-      const action = call.body?.action;
-      for (const other of db.filter((t) => t.dedupGroupId && t.dedupGroupId === row.dedupGroupId)) {
-        if (action === "kept") { if (other.id === row.id) other.dedupResolution = "kept"; else db.splice(db.indexOf(other), 1); }
-        else other.dedupResolution = "confirmed_distinct";
-      }
-      return jsonResponse({ resolved: action });
-    }
     throw new Error(`installApi: unhandled ${method} ${url}`);
   });
   vi.stubGlobal("fetch", fetchSpy);
@@ -89,23 +81,29 @@ const search = () => new URLSearchParams(screen.getByTestId("where").textContent
 function renderPage(path = "/transactions") {
   return renderWithProviders(<><Transactions /><Where /></>, { initialEntries: [path] });
 }
-const list = () => screen.getByRole("listbox", { name: "Purchases" });
-const row = (name: string | RegExp) => within(list()).getAllByText(name)[0];
+const ledger = () => screen.getByRole("region", { name: "Purchases" });
+const row = (name: string | RegExp) => within(ledger()).getAllByText(name)[0].closest("button") as HTMLElement;
 const detail = (name: string) => screen.getByRole("region", { name: `Purchase details: ${name}` });
+const sheetEl = () => document.querySelector(".tx-sheet") as HTMLElement;
+const dock = () => document.querySelector(".tx-dock") as HTMLElement;
+const reviewDialog = () => screen.getByRole("dialog", { name: "Review" });
 async function ready(path?: string) {
   renderPage(path);
-  await screen.findByRole("listbox", { name: "Purchases" });
+  await screen.findByRole("region", { name: "Purchases" });
 }
+const phoneWidth = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: /767px/.test(q), media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false }));
+const openSection = (panel: HTMLElement, name: RegExp) => userEvent.click(within(panel).getByRole("button", { name }));
+const strip = () => screen.getByRole("button", { name: /need you|needs you/ });
 
 describe("Transactions", () => {
   /* ---------- loading, error, first run ---------- */
-  test("shows a skeleton shaped like the page while loading, then the list", async () => {
+  test("shows a skeleton shaped like the page while loading, then the ledger", async () => {
     installApi(BASE);
     renderPage();
     const skeleton = screen.getByTestId("transactions-skeleton");
     expect(skeleton).toHaveAttribute("role", "status");
     expect(screen.getByRole("link", { name: "+ Add transaction" })).toBeInTheDocument(); // the header is already there
-    expect(await screen.findByRole("listbox", { name: "Purchases" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Purchases" })).toBeInTheDocument();
     expect(screen.queryByTestId("transactions-skeleton")).not.toBeInTheDocument();
   });
 
@@ -118,7 +116,7 @@ describe("Transactions", () => {
     expect(screen.getByRole("link", { name: "+ Add transaction" })).toBeInTheDocument();
     fail = false;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("listbox", { name: "Purchases" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Purchases" })).toBeInTheDocument();
   });
 
   test("first run: the welcome on the left and the three ways purchases arrive on the right, with no ruler", async () => {
@@ -140,71 +138,172 @@ describe("Transactions", () => {
     expect(screen.getByRole("menuitem", { name: "Dedup review" })).toHaveAttribute("href", "/dedup-review");
   });
 
-  /* ---------- the list ---------- */
-  test("groups purchases by day with day totals, held rows out of the totals, and money in marked", async () => {
+  /* ---------- the first screen: nothing open ---------- */
+  test("nothing is selected or open on load, even with purchases that need you", async () => {
+    installApi(BASE);
+    await ready();
+    expect(search().get("id")).toBeNull();
+    expect(dock()).toHaveAttribute("data-panel", "false");
+    expect(screen.queryByRole("region", { name: /Purchase details/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Review" })).not.toBeInTheDocument();
+    expect(within(ledger()).queryByRole("button", { current: true })).not.toBeInTheDocument();
+  });
+
+  test("the strip says how many need you; with none it says everything is counted", async () => {
+    installApi(BASE);
+    const first = renderPage();
+    await screen.findByRole("region", { name: "Purchases" });
+    expect(strip()).toHaveTextContent("1 needs you");
+    expect(strip()).toHaveTextContent("Daraz");
+    expect(screen.getByText("🧾")).toBeInTheDocument();
+    first.unmount();
+    installApi(NO_REVIEW);
+    renderPage();
+    await screen.findByRole("region", { name: "Purchases" });
+    expect(screen.getByText(/Everything in November is counted/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /need you|needs you/ })).not.toBeInTheDocument();
+    expect(screen.getByText("🌿")).toBeInTheDocument();
+  });
+
+  /* ---------- the ledger ---------- */
+  test("groups purchases by day with quiet day totals; money out is signed and red, money in is signed and green", async () => {
     installApi(BASE);
     await ready();
     const yesterday = screen.getByRole("group", { name: "Yesterday" });
-    expect(within(yesterday).getByText("Rs. 5,450")).toBeInTheDocument();
-    expect(within(yesterday).getByText("Starbucks")).toBeInTheDocument();
+    expect(within(yesterday).getByText("−Rs. 5,450")).toHaveClass("out"); // the day total
+    const starbucks = within(yesterday).getByText("−Rs. 1,250");
+    expect(starbucks).toHaveClass("tx-amt", "out");
     const thursday = screen.getByRole("group", { name: "Thu 26 Nov" });
     expect(within(thursday).getByText("Daraz")).toBeInTheDocument();
-    expect(within(thursday).getByText("Needs review")).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Wed 25 Nov" })).getByText("+Rs. 90,000")).toBeInTheDocument();
-    expect(screen.getByText(/6 of 6 purchases · Rs\. 12,350/)).toBeInTheDocument();
-    expect(within(list()).getByText(/6 purchases · Rs. 12,350/).closest('.tx-foot')).toHaveTextContent("That's all for November");
+    expect(within(thursday).getByText("Needs review")).toBeInTheDocument(); // read out by screen readers; sighted users see the one orange dot
+    expect(thursday.querySelector(".tx-dot")).toBeInTheDocument();
+    expect(thursday.querySelector(".tx-dtot")).toBeNull(); // held rows are out of the day total
+    const wed = screen.getByRole("group", { name: "Wed 25 Nov" });
+    const salary = within(wed).getByText("+Rs. 90,000");
+    expect(salary).toHaveClass("tx-amt", "in");
+    expect(within(wed).getAllByText("−Rs. 6,000")).toHaveLength(2); // the transfer, and the day total
+    const foot = within(ledger()).getByText(/6 purchases/).closest(".tx-foot");
+    expect(foot).toHaveTextContent("That's all for November");
+    expect(foot).toHaveTextContent("−Rs. 12,350");
   });
 
-  test("statement names stay masked in the list, the detail, search results and the category top three", async () => {
+  test("a purchase with no amount stays neutral", async () => {
+    installApi([...NO_REVIEW, tx({ id: 8, amount: 0, date: "2026-11-24", vendorRaw: "Mystery", vendorNormalized: "mystery" })]);
+    await ready();
+    expect(within(ledger()).getByText("No amount")).toHaveClass("nil");
+    expect(within(ledger()).getByText("No amount")).not.toHaveClass("out");
+  });
+
+  test("statement names stay masked in the ledger, the panel and search results", async () => {
     installApi(BASE);
     await ready("/transactions?month=2026-11&id=4");
-    expect(within(list()).getByText("Transfer to ••••3456 Ali")).toBeInTheDocument();
-    expect(detail("Transfer to ••••3456 Ali")).toBeInTheDocument();
-    expect(within(detail("Transfer to ••••3456 Ali")).getAllByText("Transfer to ••••3456 Ali").length).toBeGreaterThan(1); // heading + top three
+    expect(within(ledger()).getByText("Transfer to ••••3456 Ali")).toBeInTheDocument();
+    expect(within(detail("Transfer to ••••3456 Ali")).getByRole("heading", { name: "Transfer to ••••3456 Ali" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("combobox", { name: "Search purchases" }), "1234");
     expect(screen.queryByText(/1234567890123456/)).not.toBeInTheDocument();
   });
 
-  test("selecting a row opens its detail and puts the month and id in the URL", async () => {
+  test("arrow keys walk the rows from the search box", async () => {
+    installApi(BASE);
+    await ready();
+    screen.getByRole("combobox", { name: "Search purchases" }).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(row("Carrefour")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(row("Starbucks")).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    expect(screen.getByRole("combobox", { name: "Search purchases" })).toHaveFocus();
+  });
+
+  /* ---------- the docked panel ---------- */
+  test("clicking a row docks the purchase beside the ledger and puts the month and id in the URL", async () => {
     installApi(BASE);
     await ready();
     await userEvent.click(row("Starbucks"));
     const panel = detail("Starbucks");
+    expect(dock()).toHaveAttribute("data-panel", "true");
     expect(within(panel).getByRole("heading", { name: "Starbucks" })).toBeInTheDocument();
     expect(within(panel).getByText("Friday, 27 Nov 2026")).toBeInTheDocument();
-    expect(within(panel).getByText(/From a NayaPay email on 27 Nov/)).toBeInTheDocument();
+    expect(within(panel).getByText("From a NayaPay email")).toBeInTheDocument();
     expect(search().get("id")).toBe("1");
     expect(search().get("month")).toBe("2026-11");
+    expect(row("Starbucks")).toHaveAttribute("aria-current", "true");
+    expect(within(ledger()).getByText("Carrefour")).toBeInTheDocument(); // the ledger stays
   });
 
-  test("on load the first purchase that needs a look is selected; ?id and ?month restore a place", async () => {
+  test("the headline amount carries the direction: red with a minus out, green with a plus in", async () => {
     installApi(BASE);
     await ready();
-    expect(detail("Daraz")).toBeInTheDocument();
-    expect(search().get("id")).toBe("3");
+    await userEvent.click(row("Starbucks"));
+    const out = detail("Starbucks").querySelector(".tx-fig") as HTMLElement;
+    expect(out).toHaveClass("out");
+    expect(out).toHaveTextContent("−Rs.1,250");
+    await userEvent.click(row("Salary"));
+    const inn = detail("Salary").querySelector(".tx-fig") as HTMLElement;
+    expect(inn).toHaveClass("in");
+    expect(inn).toHaveTextContent("+Rs.90,000");
   });
 
-  test("a link with ?month and ?id opens that purchase, and an unknown id falls back to the overview", async () => {
+  test("clicking another row swaps the panel without closing it", async () => {
+    installApi(BASE);
+    await ready();
+    await userEvent.click(row("Starbucks"));
+    await userEvent.click(row("Carrefour"));
+    expect(dock()).toHaveAttribute("data-panel", "true");
+    expect(within(detail("Carrefour")).getByRole("heading", { name: "Carrefour" })).toBeInTheDocument();
+    expect(search().get("id")).toBe("2");
+    expect(screen.queryByRole("region", { name: "Purchase details: Starbucks" })).not.toBeInTheDocument();
+    expect(row("Starbucks")).not.toHaveAttribute("aria-current");
+  });
+
+  test("the close button and Escape close the panel, and focus goes back to the row", async () => {
+    installApi(BASE);
+    await ready();
+    await userEvent.click(row("Starbucks"));
+    await userEvent.click(within(detail("Starbucks")).getByRole("button", { name: "Close details" }));
+    expect(dock()).toHaveAttribute("data-panel", "false");
+    expect(search().get("id")).toBeNull();
+    await waitFor(() => expect(row("Starbucks")).toHaveFocus());
+    await userEvent.click(row("Carrefour"));
+    expect(dock()).toHaveAttribute("data-panel", "true");
+    await userEvent.keyboard("{Escape}");
+    expect(dock()).toHaveAttribute("data-panel", "false");
+    expect(search().get("id")).toBeNull();
+  });
+
+  test("a link with ?month and ?id opens that purchase", async () => {
     installApi(BASE);
     await ready("/transactions?month=2026-11&id=1");
     expect(detail("Starbucks")).toBeInTheDocument();
+    expect(dock()).toHaveAttribute("data-panel", "true");
   });
 
-  test("an id that does not exist is dropped from the URL and the month overview shows", async () => {
+  test("an id that does not exist, or belongs to another month, is dropped from the URL and nothing opens", async () => {
     installApi(NO_REVIEW);
     await ready("/transactions?month=2026-11&id=999");
-    expect(await screen.findByText("November so far")).toBeInTheDocument();
     await waitFor(() => expect(search().get("id")).toBeNull());
+    expect(dock()).toHaveAttribute("data-panel", "false");
   });
 
-  /* ---------- the detail: context ---------- */
-  test("the context blocks show this merchant's history and the category plan", async () => {
+  test("evidence from the NayaPay email shows its subject and excerpt", async () => {
+    installApi([tx({ provenance: JSON.stringify({ subject: "You paid Starbucks", bodyExcerpt: "Rs. 1,250 sent to Starbucks. Reference NP1234." }) }), OCTOBER]);
+    await ready("/transactions?month=2026-11&id=1");
+    const ev = within(detail("Starbucks")).getByRole("region", { name: "From your NayaPay email" });
+    expect(within(ev).getByText("You paid Starbucks")).toBeInTheDocument();
+    expect(within(ev).getByText(/Reference NP1234/)).toBeInTheDocument();
+  });
+
+  /* ---------- the panel: history and fit are collapsed until asked for ---------- */
+  test("merchant history and the category plan are collapsed, and open on request", async () => {
     installApi(BASE, { budgets: PLANS });
     await ready("/transactions?month=2026-11&id=1");
     const panel = detail("Starbucks");
+    expect(within(panel).queryByRole("region", { name: "At this merchant" })).not.toBeInTheDocument();
+    await openSection(panel, /More from this merchant/);
     const merchant = within(panel).getByRole("region", { name: "At this merchant" });
     expect(within(merchant).getByText("this is #2")).toBeInTheDocument();
     expect(within(merchant).getByText("Rs. 2,150")).toBeInTheDocument();
+    await openSection(panel, /How it fits in Food & Dining/);
     const category = await within(panel).findByRole("region", { name: "In Food & Dining this month" });
     expect(await within(category).findByText("left")).toBeInTheDocument();
     expect(within(category).getByText(/of Rs\. 10,000/)).toBeInTheDocument();
@@ -214,6 +313,7 @@ describe("Transactions", () => {
   test("a category without a plan points to Budgets; a failed plans request offers Retry", async () => {
     installApi(BASE, { budgets: [] });
     await ready("/transactions?month=2026-11&id=2");
+    await openSection(detail("Carrefour"), /How it fits in Groceries/);
     const link = await screen.findByRole("link", { name: /Set one in Budgets/ });
     expect(link).toHaveAttribute("href", "/budgets");
     expect(screen.getByText(/No plan for Groceries/)).toBeInTheDocument();
@@ -222,6 +322,7 @@ describe("Transactions", () => {
   test("when plans cannot load the category block says so and Retry asks again", async () => {
     const api = installApi(BASE, { budgets: "fail" });
     await ready("/transactions?month=2026-11&id=2");
+    await openSection(detail("Carrefour"), /How it fits in Groceries/);
     expect(await screen.findByText(/Plans unavailable/)).toBeInTheDocument();
     const before = api.fetchSpy.mock.calls.filter(([u]) => String(u).includes("/api/budgets")).length;
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -232,118 +333,243 @@ describe("Transactions", () => {
     installApi([DARAZ, SALARY]);
     await ready("/transactions?month=2026-11&id=3");
     const panel = detail("Daraz");
+    await openSection(panel, /More from this merchant/);
     expect(within(panel).getByText("First visit on record.")).toBeInTheDocument();
     expect(within(panel).getByText("No other purchases here yet.")).toBeInTheDocument();
+    await openSection(panel, /How it fits in Uncategorized/);
     expect(within(panel).getByText("Nothing counted yet.")).toBeInTheDocument();
   });
 
-  test("a similar purchase in the context block jumps to that purchase", async () => {
+  test("a similar purchase in the history jumps to that purchase", async () => {
     installApi(BASE);
     await ready("/transactions?month=2026-11&id=1");
+    await openSection(detail("Starbucks"), /More from this merchant/);
     const merchant = within(detail("Starbucks")).getByRole("region", { name: "At this merchant" });
     await userEvent.click(within(merchant).getByRole("button", { name: /10 Nov/ }));
     expect(detail("Starbucks")).toBeInTheDocument();
     expect(search().get("id")).toBe("6");
   });
 
-  /* ---------- category chips ---------- */
-  test("a category chip saves at once with the PATCH body, and stays", async () => {
+  /* ---------- the compact category picker ---------- */
+  test("the category picker offers three recent categories, saves at once with the PATCH body, and says Saved", async () => {
     const api = installApi(BASE);
     await ready("/transactions?month=2026-11&id=1");
-    const chips = within(within(detail("Starbucks")).getByRole("group", { name: "Category" }));
-    expect(chips.getByRole("button", { name: "Food & Dining" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(chips.getByRole("button", { name: "Groceries" }));
-    expect(chips.getByRole("button", { name: "Groceries" })).toHaveAttribute("aria-pressed", "true");
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    const picker = within(within(panel).getByRole("group", { name: "Category choices" }));
+    expect(picker.getAllByRole("button", { pressed: false }).map((b) => b.textContent)).toEqual(["Groceries", "Transfers"]); // recent, minus the one it already has
+    expect(picker.getByRole("button", { name: "Food & Dining" })).toHaveAttribute("aria-pressed", "true");
+    expect(picker.queryByRole("button", { name: "Utilities" })).not.toBeInTheDocument(); // never every chip
+    await userEvent.click(picker.getByRole("button", { name: "Groceries" }));
     await waitFor(() => expect(api.writes("PATCH", "/1/category")).toHaveLength(1));
     expect(api.writes("PATCH", "/1/category")[0].body).toEqual({ category: "Groceries" });
+    expect(within(detail("Starbucks")).getByRole("button", { name: "Category: Groceries. Change" })).toBeInTheDocument();
     expect(await within(detail("Starbucks")).findByText("Saved")).toBeInTheDocument();
-    expect(chips.getByRole("button", { name: "Groceries" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(panel).queryByRole("group", { name: "Category choices" })).not.toBeInTheDocument();
   });
 
-  test("a category chip rolls back when saving fails, and says so", async () => {
+  test("the category picker rolls back when saving fails, and says so", async () => {
     installApi(BASE, { write: () => jsonResponse({ error: { code: "bad", message: "Could not save that" } }, 400) });
     await ready("/transactions?month=2026-11&id=1");
-    const chips = within(within(detail("Starbucks")).getByRole("group", { name: "Category" }));
-    await userEvent.click(chips.getByRole("button", { name: "Health" }));
-    expect(await within(detail("Starbucks")).findByRole("alert")).toHaveTextContent(/Could not save that.*undone/);
-    expect(chips.getByRole("button", { name: "Food & Dining" })).toHaveAttribute("aria-pressed", "true");
-    expect(chips.getByRole("button", { name: "Health" })).toHaveAttribute("aria-pressed", "false");
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    await userEvent.click(within(panel).getByRole("button", { name: /^All categories/ }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Health" }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(/Could not save that.*undone/);
+    expect(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" })).toBeInTheDocument();
     expect(showError).toHaveBeenCalledWith(expect.stringContaining("Could not save that"));
   });
 
-  test("custom categories in the data appear as chips next to the canonical ones", async () => {
+  test("search finds a category, and custom categories in the data are there under Show all", async () => {
     installApi([...BASE, tx({ id: 20, vendorRaw: "Gym", vendorNormalized: "gym", category: "Fitness", date: "2026-11-03" })]);
     await ready("/transactions?month=2026-11&id=1");
-    const chips = within(within(detail("Starbucks")).getByRole("group", { name: "Category" }));
-    expect(chips.getByRole("button", { name: "Fitness" })).toBeInTheDocument();
-    expect(chips.getByRole("button", { name: "Utilities" })).toBeInTheDocument();
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    await userEvent.type(within(panel).getByRole("searchbox", { name: "Search categories" }), "fit");
+    expect(within(panel).getByRole("button", { name: "Fitness" })).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Groceries" })).not.toBeInTheDocument();
+    await userEvent.clear(within(panel).getByRole("searchbox", { name: "Search categories" }));
+    await userEvent.click(within(panel).getByRole("button", { name: /^All categories/ }));
+    expect(within(panel).getByRole("button", { name: "Utilities" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Fitness" })).toBeInTheDocument();
   });
 
-  /* ---------- the review card ---------- */
-  test("Confirm commits the purchase, recounts the header and folds the card away", async () => {
-    const api = installApi(BASE);
-    await ready();
-    expect(screen.getByRole("button", { name: /1 to review/ })).toBeInTheDocument();
-    expect(screen.getByText("🧾")).toBeInTheDocument();
-    await userEvent.click(within(detail("Daraz")).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(api.writes("POST", "/3/resolve-review")).toHaveLength(1));
-    expect(api.writes("POST", "/3/resolve-review")[0].body).toEqual({ action: "commit" });
-    expect(await screen.findByText(/All counted/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /to review/ })).not.toBeInTheDocument();
-    expect(screen.getByText("🌿")).toBeInTheDocument();
-    await waitFor(() => expect(within(detail("Daraz")).queryByRole("article")).not.toBeInTheDocument());
+  test("Escape closes the picker first, not the panel", async () => {
+    installApi(BASE);
+    await ready("/transactions?month=2026-11&id=1");
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    await userEvent.keyboard("{Escape}");
+    expect(within(panel).queryByRole("group", { name: "Category choices" })).not.toBeInTheDocument();
+    expect(dock()).toHaveAttribute("data-panel", "true");
   });
 
-  test("Not my purchase asks once, then rejects the capture and it leaves the list", async () => {
+  test("Not my purchase in the panel asks once, then rejects the capture and it leaves the ledger", async () => {
     const api = installApi(BASE);
-    await ready();
-    await userEvent.click(within(detail("Daraz")).getByRole("button", { name: "Not my purchase" }));
+    await ready("/transactions?month=2026-11&id=3");
+    const panel = detail("Daraz");
+    await userEvent.click(within(panel).getByRole("button", { name: "Not my purchase" }));
     expect(api.writes("POST", "/3/resolve-review")).toHaveLength(0);
-    await userEvent.click(within(detail("Daraz")).getByRole("button", { name: "Keep it" }));
-    expect(within(detail("Daraz")).getByRole("button", { name: "Not my purchase" })).toBeInTheDocument();
-    await userEvent.click(within(detail("Daraz")).getByRole("button", { name: "Not my purchase" }));
-    await userEvent.click(within(detail("Daraz")).getByRole("button", { name: "Yes, remove it" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Keep it" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Not my purchase" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Yes, remove it" }));
     await waitFor(() => expect(api.writes("POST", "/3/resolve-review")).toHaveLength(1));
     expect(api.writes("POST", "/3/resolve-review")[0].body).toEqual({ action: "reject" });
-    expect((await screen.findAllByText(/All counted/)).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: /Daraz/ })).not.toBeInTheDocument();
-  });
-  test("Change category picks a category and confirms in one step", async () => {
-    const api = installApi(BASE);
-    await ready();
-    await userEvent.click(within(detail("Daraz")).getByRole("button", { name: "Change category" }));
-    const pop = screen.getByRole("dialog", { name: "Choose a category" });
-    await userEvent.click(within(pop).getByRole("button", { name: "Health" }));
-    await waitFor(() => expect(api.writes("POST", "/3/resolve-review")).toHaveLength(1));
-    expect(api.writes("PATCH", "/3/category")[0].body).toEqual({ category: "Health" });
+    await waitFor(() => expect(within(ledger()).queryByText("Daraz")).not.toBeInTheDocument());
+    await waitFor(() => expect(search().get("id")).toBeNull());
   });
 
-  test("Escape closes the category popover and returns focus to its button", async () => {
+  test("a purchase that needs you offers Review it, which opens review on that card", async () => {
+    installApi([...BASE, tx({ id: 9, amount: -50000, date: "2026-11-23", vendorRaw: "Dawaai", vendorNormalized: "dawaai", reviewStatus: "pending_review" })]);
+    await ready("/transactions?month=2026-11&id=9");
+    await userEvent.click(within(detail("Dawaai")).getByRole("button", { name: "Review it" }));
+    const card = within(reviewDialog()).getByRole("article", { name: "Needs you" });
+    expect(within(card).getByText("Dawaai")).toBeInTheDocument();
+    expect(within(reviewDialog()).getByText("1 of 2")).toBeInTheDocument();
+  });
+
+  /* ---------- review: full screen, one card at a time ---------- */
+  test("the strip opens review full screen; the page behind cannot be reached; Esc returns to the strip", async () => {
     installApi(BASE);
     await ready();
-    const trigger = within(detail("Daraz")).getByRole("button", { name: "Change category" });
-    await userEvent.click(trigger);
-    expect(screen.getByRole("dialog", { name: "Choose a category" })).toBeInTheDocument();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog).getByText("1 of 1")).toBeInTheDocument();
+    expect(document.querySelector(".tx-bg")).toHaveAttribute("inert");
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Choose a category" })).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review" })).not.toBeInTheDocument());
+    expect(document.querySelector(".tx-bg")).not.toHaveAttribute("inert");
+    await waitFor(() => expect(strip()).toHaveFocus());
   });
 
-  test("a failed Confirm explains itself inside the card, toasts, and the card stays", async () => {
+  test("Done for now closes review without deciding anything", async () => {
+    const api = installApi(BASE);
+    await ready();
+    await userEvent.click(strip());
+    await userEvent.click(within(reviewDialog()).getByRole("button", { name: "Done for now" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review" })).not.toBeInTheDocument());
+    expect(api.calls).toHaveLength(0);
+    expect(strip()).toHaveTextContent("1 needs you");
+  });
+
+  test("a card to confirm: shows the signed amount, Yes, count it posts commit, then All caught up and Done", async () => {
+    const api = installApi(BASE);
+    await ready();
+    await userEvent.click(strip());
+    const card = within(reviewDialog()).getByRole("article", { name: "Needs you" });
+    expect(within(card).getByText("Is this one yours?")).toBeInTheDocument();
+    expect(within(card).getByText("−Rs. 899")).toHaveClass("out");
+    await userEvent.click(within(card).getByRole("button", { name: "Yes, count it" }));
+    await waitFor(() => expect(api.writes("POST", "/3/resolve-review")).toHaveLength(1));
+    expect(api.writes("POST", "/3/resolve-review")[0].body).toEqual({ action: "commit" });
+    expect(await within(reviewDialog()).findByText("All caught up")).toBeInTheDocument();
+    await userEvent.click(within(reviewDialog()).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review" })).not.toBeInTheDocument());
+    expect(await screen.findByText(/Everything in November is counted/)).toBeInTheDocument();
+  });
+
+  test("Enter says yes, and N asks before removing, then Not mine rejects the capture", async () => {
+    const api = installApi([...BASE, tx({ id: 9, amount: -50000, date: "2026-11-23", vendorRaw: "Dawaai", vendorNormalized: "dawaai", reviewStatus: "pending_review" })]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Yes, count it" })).toHaveFocus());
+    await userEvent.keyboard("n");
+    expect(api.writes("POST", "resolve-review")).toHaveLength(0);
+    expect(within(dialog).getByText(/Remove this purchase\?/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Not mine" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Yes, remove it" }));
+    await waitFor(() => expect(api.writes("POST", "/3/resolve-review")).toHaveLength(1));
+    expect(api.writes("POST", "/3/resolve-review")[0].body).toEqual({ action: "reject" });
+    expect(await within(dialog).findByText("Dawaai")).toBeInTheDocument(); // on to the next card
+    expect(within(dialog).getByText("2 of 2")).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Yes, count it" })).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(api.writes("POST", "/9/resolve-review")).toHaveLength(1));
+    expect(api.writes("POST", "/9/resolve-review")[0].body).toEqual({ action: "commit" });
+  });
+
+  test("Later keeps a card for later; Look at them now brings it back", async () => {
+    installApi([...BASE, tx({ id: 9, amount: -50000, date: "2026-11-23", vendorRaw: "Dawaai", vendorNormalized: "dawaai", reviewStatus: "pending_review" })]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Later" }));
+    expect(await within(dialog).findByText("2 of 2")).toBeInTheDocument();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(await within(dialog).findByText("2 purchases left for later")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Look at them now" }));
+    expect(await within(dialog).findByRole("article", { name: "Needs you" })).toBeInTheDocument();
+  });
+
+  test("the email is shown in full: the whole subject and excerpt, no hint bar at the bottom, one progress count", async () => {
+    const subject = "You spent Rs. 500 at Dawaai on 28 Nov 2026";
+    const excerpt = `${"Thank you for using NayaPay. ".repeat(14)}Rs. 500 was spent at Dawaai on 28 Nov 2026.\nReference: ${"A".repeat(60)}`;
+    expect(excerpt.length).toBeGreaterThan(400);
+    installApi([...BASE, tx({ id: 9, amount: -50000, date: "2026-11-28", vendorRaw: "Dawaai", vendorNormalized: "dawaai", reviewStatus: "pending_review", provenance: JSON.stringify({ subject, bodyExcerpt: excerpt }) })]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    const mail = within(dialog).getByRole("region", { name: "The email" });
+    expect(mail).toHaveTextContent(subject);
+    expect(mail.querySelector(".tx-rev-q")?.textContent).toBe(excerpt);
+    expect(mail.querySelectorAll("mark.tx-hit").length).toBeGreaterThanOrEqual(2);
+    expect(dialog.querySelector(".tx-keys")).toBeNull();
+    expect(within(dialog).getByText("1 of 2").tagName).toBe("B");
+  });
+
+  test("Previous and Next move between cards and disable at the ends; the progress bar fills as cards are decided", async () => {
+    const many = Array.from({ length: 10 }, (_, i) => tx({ id: 20 + i, amount: -10000 - i, date: `2026-11-${String(20 - i).padStart(2, "0")}`, vendorRaw: `Shop${i}`, vendorNormalized: `shop${i}`, reviewStatus: "pending_review" }));
+    const api = installApi([...NO_REVIEW, ...many]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(within(dialog).getByText("1 of 10")).toBeInTheDocument();
+    const bar = within(dialog).getByRole("progressbar", { name: "Review progress" });
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+    expect(bar.querySelector("i")).toHaveStyle({ width: "0%" });
+    const prev = within(dialog).getByRole("button", { name: "Previous purchase" });
+    const next = within(dialog).getByRole("button", { name: "Next purchase" });
+    expect(prev).toBeDisabled();
+    await userEvent.click(next);
+    expect(within(dialog).getByText("2 of 10")).toBeInTheDocument();
+    expect(prev).toBeEnabled();
+    await userEvent.click(prev);
+    expect(within(dialog).getByText("1 of 10")).toBeInTheDocument();
+    expect(prev).toBeDisabled();
+    for (let i = 0; i < 9; i++) await userEvent.click(next);
+    expect(within(dialog).getByText("10 of 10")).toBeInTheDocument();
+    expect(next).toBeDisabled();
+    expect(api.writes("POST", "resolve-review")).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Yes, count it" }));
+    await waitFor(() => expect(api.writes("POST", "resolve-review")).toHaveLength(1));
+    await waitFor(() => expect(within(dialog).getByRole("progressbar", { name: "Review progress" })).toHaveAttribute("aria-valuenow", "1"));
+    expect(within(dialog).getByRole("progressbar", { name: "Review progress" }).querySelector("i")).toHaveStyle({ width: "10%" });
+  });
+
+  test("a failed Yes explains itself inside the card, toasts, and the card stays", async () => {
     installApi(BASE, { write: () => jsonResponse({ error: { code: "bad", message: "Could not confirm" } }, 400) });
     await ready();
-    await userEvent.click(within(detail("Daraz")).getByRole("button", { name: "Confirm" }));
-    expect(await within(detail("Daraz")).findByRole("alert")).toHaveTextContent(/Could not confirm/);
+    await userEvent.click(strip());
+    await userEvent.click(within(reviewDialog()).getByRole("button", { name: "Yes, count it" }));
+    expect(await within(reviewDialog()).findByRole("alert")).toHaveTextContent(/Could not confirm/);
     expect(showError).toHaveBeenCalled();
-    expect(within(detail("Daraz")).getByRole("button", { name: "Confirm" })).toBeEnabled();
+    expect(within(reviewDialog()).getByRole("button", { name: "Yes, count it" })).toBeEnabled();
+    expect(within(reviewDialog()).getByText("1 of 1")).toBeInTheDocument();
   });
 
-  test("a missing amount: Save stays off until the amount is valid, then saves it negative and commits", async () => {
-    const api = installApi([...BASE, tx({ id: 8, amount: 0, date: "2026-11-24", vendorRaw: "(unrecognized)", vendorNormalized: "unrecognized", category: "Uncategorized", reviewStatus: "pending_review" })]);
-    await ready("/transactions?month=2026-11&id=8");
-    const panel = detail("(unrecognized)");
-    const save = within(panel).getByRole("button", { name: "Save" });
-    const input = within(panel).getByRole("textbox", { name: "Amount in rupees" });
+  const missing = () => tx({ id: 8, amount: 0, date: "2026-11-24", vendorRaw: "(unrecognized)", vendorNormalized: "unrecognized", category: "Uncategorized", reviewStatus: "pending_review" });
+
+  test("a missing amount: Save and next stays off until the amount is valid, then saves it negative and commits", async () => {
+    const api = installApi([...NO_REVIEW, missing()]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(within(dialog).getByText("How much was it?")).toBeInTheDocument();
+    const save = within(dialog).getByRole("button", { name: "Save and next" });
+    const input = within(dialog).getByRole("textbox", { name: "Amount in rupees" });
     expect(save).toBeDisabled();
     await userEvent.type(input, "abc");
     expect(save).toBeDisabled();
@@ -357,26 +583,168 @@ describe("Transactions", () => {
     await waitFor(() => expect(api.writes("POST", "/8/resolve-review")).toHaveLength(1));
     expect(api.writes("PATCH", "/transactions/8")[0].body).toEqual({ amount: -125050 });
     expect(api.calls.map((c) => `${c.method} ${c.url.split("/api")[1]}`).filter((c) => c.includes("/8"))).toEqual(["PATCH /transactions/8", "POST /transactions/8/resolve-review"]);
+    expect(await within(dialog).findByText("All caught up")).toBeInTheDocument();
   });
 
-  test("a suggested category: Use sets it and confirms; Not this time dismisses the suggestion", async () => {
-    const suggested = tx({ id: 9, amount: -50000, date: "2026-11-23", vendorRaw: "Dawaai", vendorNormalized: "dawaai", category: "Uncategorized", reviewStatus: "pending_review", suggestion: { category: "Health", suggestedAt: "2026-11-23T00:00:00Z", model: "m" }, suggestionStatus: "pending" });
-    const api = installApi([...BASE, suggested]);
-    await ready("/transactions?month=2026-11&id=9");
-    expect(within(detail("Dawaai")).getByText(/This looks like Health/)).toBeInTheDocument();
-    await userEvent.click(within(detail("Dawaai")).getByRole("button", { name: "Use Health" }));
+  /* ---------- review: the complete card ---------- */
+  const SENDER = "NayaPay <service@nayapay.com>";
+  const mail = (id: number, subject: string, bodyExcerpt: string, over: Partial<Transaction> = {}) =>
+    tx({ id, amount: 0, date: "2026-11-28", vendorRaw: SENDER, vendorNormalized: "nayapay", category: "Uncategorized", reviewStatus: "pending_review", provenance: JSON.stringify({ subject, bodyExcerpt }), ...over });
+  const gotMail = (over: Partial<Transaction> = {}) => mail(12, "You got Rs. 5,700 from Ariba Faryad", "NayaPay Email\n\n\nYou got Rs. 5,700\n\n-->\n\nfrom Ariba Faryad on 28 Nov 2026\n\n", over);
+  const spentMail = (over: Partial<Transaction> = {}) => mail(13, "You spent Rs. 900 at Dawaai", "You spent Rs. 900 at Dawaai.", over);
+  const radio = (dialog: HTMLElement, name: string) => within(dialog).getByRole("radio", { name });
+
+  test("money direction is guessed from the email: in for 'You got…', out for 'You spent…', with the reason shown", async () => {
+    installApi([...NO_REVIEW, gotMail(), spentMail({ date: "2026-11-27" })]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(radio(dialog, "Money in")).toHaveAttribute("aria-checked", "true");
+    expect(within(dialog).getByText(/We guessed money in from “You got…”/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("textbox", { name: "Who or where" })).toHaveValue("Ariba Faryad");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Next purchase" }));
+    expect(radio(dialog, "Money out")).toHaveAttribute("aria-checked", "true");
+    expect(within(dialog).getByText(/We guessed money out from “You spent…”/)).toBeInTheDocument();
+  });
+
+  test("the header names NayaPay, not the raw sender, and previews the amount in its direction", async () => {
+    installApi([...NO_REVIEW, gotMail()]);
+    await ready();
+    await userEvent.click(strip());
+    const card = within(reviewDialog()).getByRole("article", { name: "Needs you" });
+    expect(card.querySelector(".tx-rv-id b")).toHaveTextContent(/^NayaPay$/);
+    expect(card).not.toHaveTextContent("service@nayapay.com");
+    expect(card.querySelector(".tx-rv-amt")).toHaveTextContent("No amount");
+    await userEvent.type(within(card).getByRole("textbox", { name: "Amount in rupees" }), "5700");
+    expect(card.querySelector(".tx-rv-amt")).toHaveTextContent("+Rs. 5,700");
+    expect(card.querySelector(".tx-rv-amt")).toHaveClass("in");
+  });
+
+  test("the suggested amount follows the chosen direction", async () => {
+    installApi([...NO_REVIEW, gotMail({ suggestion: { amount: 570000, suggestedAt: "2026-11-28T00:00:00Z", model: "m" }, suggestionStatus: "pending" })]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(within(dialog).getByRole("textbox", { name: "Amount in rupees" })).toHaveValue("5700");
+    expect(within(dialog).getByText(/Suggested: \+Rs\. 5,700/)).toBeInTheDocument();
+    await userEvent.click(radio(dialog, "Money out"));
+    expect(within(dialog).getByText(/Suggested: −Rs\. 5,700/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Suggested: \+Rs/)).not.toBeInTheDocument();
+  });
+
+  test("toggling direction flips the sign sent in the PATCH", async () => {
+    const api = installApi([...NO_REVIEW, gotMail()]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Amount in rupees" }), "5700");
+    await userEvent.click(radio(dialog, "Money out"));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and next" }));
+    await waitFor(() => expect(api.writes("POST", "/12/resolve-review")).toHaveLength(1));
+    expect((api.writes("PATCH", "/transactions/12")[0].body as { amount: number }).amount).toBe(-570000);
+  });
+
+  test("category, signed amount and an edited name go in one PATCH, then commit", async () => {
+    const api = installApi([...NO_REVIEW, gotMail()]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(within(dialog).getByRole("button", { name: "Transfers" })).toHaveAttribute("aria-pressed", "true"); // money in: a sensible default
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Amount in rupees" }), "5700");
+    await userEvent.clear(within(dialog).getByRole("textbox", { name: "Who or where" }));
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Who or where" }), "Ariba F");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Groceries" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and next" }));
+    await waitFor(() => expect(api.writes("POST", "/12/resolve-review")).toHaveLength(1));
+    expect(api.writes("PATCH", "/transactions/12")).toHaveLength(1);
+    expect(api.writes("PATCH", "/transactions/12")[0].body).toEqual({ amount: 570000, category: "Groceries", vendorRaw: "Ariba F" });
+    expect(api.calls.map((c) => `${c.method} ${c.url.split("/api")[1]}`).filter((c) => c.includes("/12"))).toEqual(["PATCH /transactions/12", "POST /transactions/12/resolve-review"]);
+  });
+
+  test("the guessed name is saved as the vendor when it replaces the sender address", async () => {
+    const api = installApi([...NO_REVIEW, gotMail()]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Amount in rupees" }), "5700");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and next" }));
+    await waitFor(() => expect(api.writes("POST", "/12/resolve-review")).toHaveLength(1));
+    expect(api.writes("PATCH", "/transactions/12")[0].body).toEqual({ amount: 570000, category: "Transfers", vendorRaw: "Ariba Faryad" });
+  });
+
+  test("if the PATCH works and the commit fails, the card stays and says the changes were saved", async () => {
+    const api = installApi([...NO_REVIEW, gotMail()], { write: (c) => (c.url.includes("/12/resolve-review") ? jsonResponse({ error: { code: "bad", message: "Commit refused" } }, 400) : undefined) });
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Amount in rupees" }), "5700");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save and next" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/changes were saved, but we couldn't count it yet/);
+    expect(api.writes("PATCH", "/transactions/12")).toHaveLength(1);
+    expect(within(dialog).getByRole("article", { name: "Needs you" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save and next" })).toBeEnabled();
+  });
+
+  test("a confirm item with nothing changed just commits, with no PATCH", async () => {
+    const api = installApi([...NO_REVIEW, spentMail({ amount: -90000, vendorRaw: "Dawaai", category: "Health" })]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(within(dialog).getByRole("textbox", { name: "Amount in rupees" })).toHaveValue("900");
+    expect(radio(dialog, "Money out")).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Yes, count it" }));
+    await waitFor(() => expect(api.writes("POST", "/13/resolve-review")).toHaveLength(1));
+    expect(api.writes("PATCH", "/transactions/13")).toHaveLength(0);
+  });
+
+  test("email text is tidied for reading: blank-line runs collapsed, the arrow and NayaPay Email banner gone, every word kept", async () => {
+    installApi([...NO_REVIEW, gotMail()]);
+    await ready();
+    await userEvent.click(strip());
+    const body = within(reviewDialog()).getByRole("region", { name: "The email" }).querySelector(".tx-rev-q") as HTMLElement;
+    expect(body.textContent).toBe("You got Rs. 5,700\nfrom Ariba Faryad on 28 Nov 2026");
+    expect(body.textContent).not.toContain("-->");
+    expect(body.textContent).not.toContain("NayaPay Email");
+  });
+
+  test("the card keeps one fixed size between items of different email length", async () => {
+    installApi([...NO_REVIEW, gotMail({ provenance: JSON.stringify({ subject: "You got Rs. 5,700 from Ariba Faryad", bodyExcerpt: "Line of text.\n".repeat(80) }) }), spentMail({ date: "2026-11-27" })]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    const sizing = () => {
+      const card = dialog.querySelector(".tx-rv") as HTMLElement;
+      return { cls: card.className.replace(/\s*out-[rl]/, ""), style: card.getAttribute("style"), stage: dialog.querySelectorAll(".tx-rstage").length, scroll: !!card.querySelector(".tx-rv-scroll") };
+    };
+    const first = sizing();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Next purchase" }));
+    expect(within(dialog).getByText("2 of 2")).toBeInTheDocument();
+    expect(sizing()).toEqual(first);
+    expect(first).toEqual({ cls: "tx-rv", style: null, stage: 1, scroll: true });
+  });
+
+  const suggested = () => tx({ id: 9, amount: -50000, date: "2026-11-23", vendorRaw: "Dawaai", vendorNormalized: "dawaai", category: "Uncategorized", reviewStatus: "pending_review", suggestion: { category: "Health", suggestedAt: "2026-11-23T00:00:00Z", model: "m" }, suggestionStatus: "pending" });
+
+  test("a suggested category: Use sets it and confirms", async () => {
+    const api = installApi([...NO_REVIEW, suggested()]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    expect(within(dialog).getByText("Put it in Health?")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use Health" }));
     await waitFor(() => expect(api.writes("POST", "/9/resolve-review")).toHaveLength(1));
     expect(api.writes("PATCH", "/9/category")[0].body).toEqual({ category: "Health" });
   });
 
-  test("Not this time removes the suggestion and leaves the plain Confirm", async () => {
-    const suggested = tx({ id: 9, amount: -50000, date: "2026-11-23", vendorRaw: "Dawaai", vendorNormalized: "dawaai", category: "Uncategorized", reviewStatus: "pending_review", suggestion: { category: "Health", suggestedAt: "2026-11-23T00:00:00Z", model: "m" }, suggestionStatus: "pending" });
-    const api = installApi([...BASE, suggested]);
-    await ready("/transactions?month=2026-11&id=9");
-    await userEvent.click(within(detail("Dawaai")).getByRole("button", { name: "Not this time" }));
-    await waitFor(() => expect(api.writes("DELETE", "/9/suggestion")).toHaveLength(1));
-    expect(await within(detail("Dawaai")).findByRole("button", { name: "Confirm" })).toBeInTheDocument();
-    expect(within(detail("Dawaai")).queryByRole("button", { name: "Use Health" })).not.toBeInTheDocument();
+  test("Pick another opens the compact picker, and choosing one sets it and confirms", async () => {
+    const api = installApi([...NO_REVIEW, suggested()]);
+    await ready();
+    await userEvent.click(strip());
+    const dialog = reviewDialog();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Pick another" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Groceries" }));
+    await waitFor(() => expect(api.writes("POST", "/9/resolve-review")).toHaveLength(1));
+    expect(api.writes("PATCH", "/9/category")[0].body).toEqual({ category: "Groceries" });
   });
 
   const pair = () => [
@@ -384,42 +752,36 @@ describe("Transactions", () => {
     tx({ id: 11, amount: -250000, date: "2026-11-22", vendorRaw: "AYLANTO LHR", vendorNormalized: "aylanto lhr", category: "Food & Dining", source: "statement_import", dedupGroupId: "g1", dedupResolution: "pending" }),
   ];
 
-  test("a possible duplicate shows both entries in one card; Same purchase keeps this one", async () => {
-    const api = installApi([...BASE, ...pair()]);
-    await ready("/transactions?month=2026-11&id=10");
-    const card = within(detail("Cafe Aylanto")).getByRole("article", { name: "Possible duplicate" });
-    expect(within(card).getByText(/From a NayaPay email · this one/)).toBeInTheDocument();
+  test("a possible duplicate is one card for the pair, and its action opens Dedup Review", async () => {
+    const api = installApi([...NO_REVIEW, ...pair()]);
+    await ready();
+    expect(strip()).toHaveTextContent("1 needs you"); // one item per pair, not two
+    await userEvent.click(strip());
+    const card = within(reviewDialog()).getByRole("article", { name: "Possible duplicate" });
+    expect(within(card).getByText("These look the same. Keep one?")).toBeInTheDocument();
+    expect(within(card).getByText("From a NayaPay email")).toBeInTheDocument();
     expect(within(card).getByText("From your statement")).toBeInTheDocument();
-    await userEvent.click(within(card).getByRole("button", { name: "Same purchase" }));
-    await waitFor(() => expect(api.writes("POST", "/10/resolve-dedup")).toHaveLength(1));
-    expect(api.writes("POST", "/10/resolve-dedup")[0].body).toEqual({ action: "kept" });
-    await waitFor(() => expect(within(list()).queryByText("AYLANTO LHR")).not.toBeInTheDocument());
-  });
-
-  test("Keep both marks the pair as two separate purchases", async () => {
-    const api = installApi([...BASE, ...pair()]);
-    await ready("/transactions?month=2026-11&id=10");
-    await userEvent.click(within(detail("Cafe Aylanto")).getByRole("button", { name: "Keep both" }));
-    await waitFor(() => expect(api.writes("POST", "/10/resolve-dedup")).toHaveLength(1));
-    expect(api.writes("POST", "/10/resolve-dedup")[0].body).toEqual({ action: "confirmed_distinct" });
-    expect(within(list()).getByText("AYLANTO LHR")).toBeInTheDocument();
+    expect(within(card).getAllByText("−Rs. 2,500")).toHaveLength(2);
+    expect(within(card).getByRole("link", { name: "Open Dedup Review" })).toHaveAttribute("href", "/dedup-review");
+    expect(within(card).queryByRole("button", { name: "Not mine" })).not.toBeInTheDocument();
+    expect(api.calls).toHaveLength(0);
   });
 
   /* ---------- search ---------- */
-  test("search tokens filter the list, the count line describes the result, Backspace removes the last token", async () => {
+  test("search tokens filter the ledger, the footer describes the result, Backspace removes the last token", async () => {
     installApi(BASE);
     await ready();
     const box = screen.getByRole("combobox", { name: "Search purchases" });
     await userEvent.type(box, "gro");
     await userEvent.click(screen.getByRole("option", { name: "Category: Groceries" }));
     expect(screen.getByText("Category: Groceries")).toBeInTheDocument();
-    expect(screen.getByText("1 of 6 purchases · Rs. 4,200")).toBeInTheDocument();
-    expect(within(list()).queryByText("Starbucks")).not.toBeInTheDocument();
-    expect(within(list()).getByText("Carrefour")).toBeInTheDocument();
+    expect(screen.getByText("1 of 6 purchases")).toBeInTheDocument();
+    expect(within(ledger()).queryByText("Starbucks")).not.toBeInTheDocument();
+    expect(within(ledger()).getByText("Carrefour")).toBeInTheDocument();
     expect(screen.getByText(/That's every match in November/)).toBeInTheDocument();
     await userEvent.keyboard("{Backspace}");
     expect(screen.queryByText("Category: Groceries")).not.toBeInTheDocument();
-    expect(screen.getByText(/6 of 6 purchases/)).toBeInTheDocument();
+    expect(screen.getByText(/That's all for November/)).toBeInTheDocument();
   });
 
   test("typing a merchant filters as you type, and \"/\" focuses the search", async () => {
@@ -428,11 +790,11 @@ describe("Transactions", () => {
     await userEvent.keyboard("/");
     expect(screen.getByRole("combobox", { name: "Search purchases" })).toHaveFocus();
     await userEvent.keyboard("star");
-    expect(within(list()).queryByText("Carrefour")).not.toBeInTheDocument();
-    expect(screen.getByText(/2 of 6 purchases/)).toBeInTheDocument();
+    expect(within(ledger()).queryByText("Carrefour")).not.toBeInTheDocument();
+    expect(screen.getByText("2 of 6 purchases")).toBeInTheDocument();
   });
 
-  test("a search that matches nothing explains with the month's own numbers and Clear search restores the list", async () => {
+  test("a search that matches nothing explains with the month's own numbers and Clear search restores the ledger", async () => {
     installApi(BASE);
     await ready();
     await userEvent.type(screen.getByRole("combobox", { name: "Search purchases" }), "50000");
@@ -441,7 +803,7 @@ describe("Transactions", () => {
     expect(screen.getByText("The biggest was Transfer to ••••3456 Ali, Rs. 6,000.")).toBeInTheDocument();
     expect(screen.getByText("0 of 6 purchases")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(within(list()).getAllByText("Starbucks").length).toBeGreaterThan(0);
+    expect(within(ledger()).getAllByText("Starbucks").length).toBeGreaterThan(0);
   });
 
   test("a free-text search with no match says what was searched for", async () => {
@@ -449,43 +811,48 @@ describe("Transactions", () => {
     await ready();
     await userEvent.type(screen.getByRole("combobox", { name: "Search purchases" }), "zzz");
     expect(screen.getByText("Nothing matches “zzz” in November.")).toBeInTheDocument();
-    expect(screen.getByText("November so far")).toBeInTheDocument(); // the detail pane shows the month instead of a blank
   });
 
-  test("the review pill filters to what needs a look, and an emptied filter says so", async () => {
+  test("the To review filter narrows to what needs you, and an emptied filter says so", async () => {
     installApi(NO_REVIEW);
     await ready();
-    expect(screen.getAllByText(/All counted/).length).toBeGreaterThan(0);
     await userEvent.type(screen.getByRole("combobox", { name: "Search purchases" }), "review");
     await userEvent.click(screen.getByRole("option", { name: "To review" }));
     expect(screen.getByText("Nothing left to review in November.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Show all purchases" }));
-    expect(within(list()).getAllByText("Starbucks").length).toBeGreaterThan(0);
+    expect(within(ledger()).getAllByText("Starbucks").length).toBeGreaterThan(0);
   });
 
-  test("the review pill toggles the To review token", async () => {
+  test("Escape clears the search when nothing is open", async () => {
     installApi(BASE);
     await ready();
-    const pill = screen.getByRole("button", { name: /1 to review/ });
-    await userEvent.click(pill);
-    expect(screen.getByText("To review")).toBeInTheDocument();
-    expect(pill).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText(/1 of 6 purchases/)).toBeInTheDocument();
-    await userEvent.click(pill);
-    expect(pill).toHaveAttribute("aria-pressed", "false");
+    await userEvent.type(screen.getByRole("combobox", { name: "Search purchases" }), "star");
+    row("Starbucks").focus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("combobox", { name: "Search purchases" })).toHaveValue("");
+    expect(screen.getByText(/That's all for November/)).toBeInTheDocument();
   });
 
   /* ---------- months ---------- */
-  test("the ruler changes the month, the sentence and the list, and keeps it in the URL", async () => {
+  test("the ruler changes the month, the sentence and the ledger, and keeps it in the URL", async () => {
     installApi(NO_REVIEW);
     await ready();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You made 5 purchases in November.");
     await userEvent.click(screen.getByRole("option", { name: /October 2026/ }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You made 1 purchase in October.");
-    expect(within(list()).getByText("Imtiaz")).toBeInTheDocument();
+    expect(within(ledger()).getByText("Imtiaz")).toBeInTheDocument();
     expect(search().get("month")).toBe("2026-10");
     expect(search().get("id")).toBeNull();
-    expect(screen.getByText("October so far")).toBeInTheDocument();
+  });
+
+  test("changing the month closes an open purchase", async () => {
+    installApi(NO_REVIEW);
+    await ready();
+    await userEvent.click(row("Starbucks"));
+    expect(dock()).toHaveAttribute("data-panel", "true");
+    await userEvent.click(screen.getByRole("option", { name: /October 2026/ }));
+    expect(dock()).toHaveAttribute("data-panel", "false");
+    expect(search().get("id")).toBeNull();
   });
 
   test("the month footer offers the month before, and the first month says it is the first", async () => {
@@ -496,71 +863,68 @@ describe("Transactions", () => {
     expect(screen.getByText("That is the first month on record.")).toBeInTheDocument();
   });
 
-  test("a month inside the ruler with nothing in it says so on both sides and offers the nearest month", async () => {
+  test("a month inside the ruler with nothing in it says so and offers the nearest month", async () => {
     installApi([STARBUCKS, tx({ id: 30, date: "2026-08-12", vendorRaw: "Old", vendorNormalized: "old" })]);
     renderPage("/transactions?month=2026-10");
-    await screen.findAllByText("Nothing recorded in October 2026.");
-    expect(screen.getAllByText("Nothing recorded in October 2026.").length).toBe(1);
-    expect(screen.getByText("Nothing recorded yet.")).toBeInTheDocument(); // the detail pane: next steps instead of zeros
+    expect(await screen.findByText("Nothing recorded in October 2026.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("No purchases are recorded for October.");
-    const add = screen.getAllByRole("link", { name: "Add a purchase from October" });
-    for (const link of add) expect(link).toHaveAttribute("href", "/log-transaction");
+    expect(screen.getByRole("link", { name: "Add a purchase from October" })).toHaveAttribute("href", "/log-transaction");
     expect(screen.getByText("No purchases this month")).toBeInTheDocument();
-    await userEvent.click(screen.getAllByRole("button", { name: /Go to November/ })[0]);
+    await userEvent.click(screen.getByRole("button", { name: /Go to November/ }));
     expect(search().get("month")).toBe("2026-11");
-    expect(within(list()).getAllByText("Starbucks").length).toBeGreaterThan(0);
+    expect(within(ledger()).getAllByText("Starbucks").length).toBeGreaterThan(0);
   });
 
-  /* ---------- the overview and keyboard ---------- */
-  test("with nothing selected the detail pane is the month overview, and its categories filter the list", async () => {
+  /* ---------- phone: a purchase is a bottom sheet ---------- */
+  test("on a phone a row opens a bottom sheet; Escape closes it and focus returns to the row", async () => {
+    phoneWidth();
     installApi(NO_REVIEW);
     await ready();
-    expect(screen.getByText("November so far")).toBeInTheDocument();
-    expect(screen.getByText("All counted ✓", { selector: "b" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /Transfers/ }));
-    expect(screen.getByText("Category: Transfers")).toBeInTheDocument();
-    expect(screen.getByText(/2 of 5 purchases/)).toBeInTheDocument();
-  });
-
-  test("j and k move the selection through the list, and the URL follows", async () => {
-    installApi(BASE);
-    await ready();
-    expect(search().get("id")).toBe("3");
-    list().focus();
-    await userEvent.keyboard("j");
-    expect(search().get("id")).toBe("5");
-    await userEvent.keyboard("k");
-    await userEvent.keyboard("k");
+    expect(screen.queryByRole("region", { name: /Purchase details/ })).not.toBeInTheDocument(); // no docked panel on a phone
+    expect(sheetEl()).toHaveAttribute("data-open", "false");
+    await userEvent.click(row("Starbucks"));
+    const sheet = await screen.findByRole("dialog", { name: "Purchase details: Starbucks" });
+    expect(sheet).toHaveAttribute("data-open", "true");
+    expect(within(sheet).getByRole("heading", { name: "Starbucks" })).toBeInTheDocument();
+    expect(sheet.querySelector(".tx-fig")).toHaveClass("out");
+    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Close details" })).toHaveFocus());
     expect(search().get("id")).toBe("1");
-    await userEvent.keyboard("{ArrowDown}");
-    expect(search().get("id")).toBe("3");
-    expect(detail("Daraz")).toBeInTheDocument();
-  });
-
-  test("Escape clears the search tokens", async () => {
-    installApi(BASE);
-    await ready();
-    await userEvent.type(screen.getByRole("combobox", { name: "Search purchases" }), "star");
-    list().focus();
     await userEvent.keyboard("{Escape}");
-    expect(screen.getByRole("combobox", { name: "Search purchases" })).toHaveValue("");
-    expect(screen.getByText(/6 of 6 purchases/)).toBeInTheDocument();
+    await waitFor(() => expect(sheetEl()).toHaveAttribute("data-open", "false"));
+    await waitFor(() => expect(row("Starbucks")).toHaveFocus());
+    expect(search().get("id")).toBeNull();
   });
 
-  /* ---------- small screens: the detail is a sheet ---------- */
-  test("below 1000px a row opens the detail in a dialog sheet; Escape closes it and focus returns to the row", async () => {
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false }));
+  test("the sheet's handle moves between half and full with the arrow keys, and Down from half dismisses it", async () => {
+    phoneWidth();
     installApi(NO_REVIEW);
     await ready();
-    const sheet = screen.getByRole("dialog", { name: "November overview" });
-    expect(sheet).toHaveAttribute("data-open", "false");
-    const starbucks = row("Starbucks").closest("[role=option]") as HTMLElement;
-    await userEvent.click(starbucks);
-    await waitFor(() => expect(screen.getByRole("dialog", { name: "Purchase details: Starbucks" })).toHaveAttribute("data-open", "true"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Close details" })).toHaveFocus());
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("dialog", { name: "Purchase details: Starbucks" })).toHaveAttribute("data-open", "false"));
-    await waitFor(() => expect(list()).toHaveFocus()); // the list keeps focus, with the row as its active descendant
-    expect(list()).toHaveAttribute("aria-activedescendant", "tx-r1");
+    await userEvent.click(row("Starbucks"));
+    const sheet = await screen.findByRole("dialog", { name: "Purchase details: Starbucks" });
+    await waitFor(() => expect(sheet).toHaveAttribute("data-det", "half"));
+    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Close details" })).toHaveFocus()); // the sheet takes focus when it opens
+    const grab = within(sheet).getByRole("button", { name: /Resize/ });
+    grab.focus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(sheet).toHaveAttribute("data-det", "full");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(sheet).toHaveAttribute("data-det", "half");
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(search().get("id")).toBeNull());
+    await waitFor(() => expect(sheetEl()).toHaveAttribute("data-open", "false"));
+  });
+
+  test("on a phone, tapping another row swaps the sheet's purchase without closing it", async () => {
+    phoneWidth();
+    installApi(NO_REVIEW);
+    await ready("/transactions?month=2026-11&id=1");
+    const sheet = await screen.findByRole("dialog", { name: "Purchase details: Starbucks" });
+    expect(sheet).toHaveAttribute("data-open", "true");
+    sheet.setAttribute("data-keep", "yes"); // the same element stays
+    // The ledger is inert behind a sheet, so the swap here comes from the history list inside it.
+    await userEvent.click(within(sheet).getByRole("button", { name: /More from this merchant/ }));
+    await userEvent.click(within(sheet).getByRole("button", { name: /10 Nov/ }));
+    expect(search().get("id")).toBe("6");
+    expect(screen.getByRole("dialog", { name: "Purchase details: Starbucks" })).toHaveAttribute("data-keep", "yes");
   });
 });

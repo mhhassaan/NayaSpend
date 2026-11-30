@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, errorText } from "../api/errors";
@@ -9,54 +9,43 @@ import { MonthRuler } from "../components/dashboard/MonthRuler";
 import { currentMonth, monthName } from "../components/dashboard/model";
 import { useSessionUser } from "../lib/session";
 import { fetchTransactions } from "../components/nav/queries";
+import { DetailSheet } from "../components/transactions/DetailSheet";
 import { FirstRun } from "../components/transactions/FirstRun";
 import { HeaderMenu } from "../components/transactions/HeaderMenu";
 import { ListPane } from "../components/transactions/ListPane";
-import { MonthOverview, PurchaseDetail, type BudgetsState } from "../components/transactions/DetailPane";
+import { PurchaseDetail, type BudgetsState } from "../components/transactions/PurchaseDetail";
+import { ReviewMode } from "../components/transactions/ReviewMode";
 import { TransactionsSkeleton } from "../components/transactions/Skeleton";
 import { useTransactionActions } from "../components/transactions/useTransactionActions";
 import {
-  byNewest, categoryList, categoryToken, flagged, live, matchRow, monthOf, nameOf, plural, REVIEW_TOKEN, sentence, spendByMonth, validMonth, type Token,
+  byNewest, categoryList, live, matchRow, monthOf, nameOf, plural, reviewItems, reviewKeyOf, sentence, spendByMonth, validMonth, type Token,
 } from "../components/transactions/model";
 import type { Budget, Transaction } from "../types/transaction";
 import "../components/dashboard/month-dashboard.css";
 import "../components/transactions/transactions.css";
 
-// The Transactions page, built from draft T5 "Split + context" (decided 2026-11-28):
-// a month ruler over one card, the list on the left, the selected purchase (or the month) on the right.
+// The Transactions page. First screen (draft E1): a greeting, the month ruler, a slim "N need you" strip, search and
+// a plain ledger grouped by day, with nothing open. Review (F1) takes over the whole screen, one card at a time.
+// A purchase opens in a docked panel beside the ledger (F3, desktop and tablet) or a bottom sheet (F4, phone).
 
-const WIDE = "(min-width:1000px)";
-function useWide() {
-  const [wide, setWide] = useState(() => typeof matchMedia !== "function" || matchMedia(WIDE).matches);
+const PHONE = "(max-width:767px)";
+function usePhone() {
+  const [phone, setPhone] = useState(() => typeof matchMedia === "function" && matchMedia(PHONE).matches);
   useEffect(() => {
     if (typeof matchMedia !== "function") return;
-    const m = matchMedia(WIDE);
-    const on = () => setWide(m.matches);
+    const m = matchMedia(PHONE);
+    const on = () => setPhone(m.matches);
     m.addEventListener?.("change", on);
     return () => m.removeEventListener?.("change", on);
   }, []);
-  return wide;
+  return phone;
 }
 
-function Header({ greeting, gkey, review }: { greeting: GreetingText; gkey: string; review?: { count: number; on: boolean; toggle: () => void } }) {
+function Header({ greeting, gkey }: { greeting: GreetingText; gkey: string }) {
   return (
     <header className="nd-head">
       <div className="nd-head-l"><Greeting key={gkey} g={greeting} /></div>
       <div className="nd-acts">
-        {review && (review.count > 0
-          ? (
-            <button
-              type="button"
-              className="tx-pill"
-              aria-pressed={review.on}
-              aria-label={review.on ? `${review.count} to review, showing only these. Press to show everything.` : `${review.count} to review. Press to show only these.`}
-              onClick={review.toggle}
-            >
-              <i className="tx-dot" aria-hidden="true" />
-              <span>{review.count} to review</span>
-            </button>
-          )
-          : <span className="tx-allok">All counted <span aria-hidden="true">✓</span></span>)}
         <Link className="nd-btn is-primary" to="/log-transaction">+ Add transaction</Link>
         <HeaderMenu />
       </div>
@@ -115,24 +104,23 @@ export function Transactions() {
   return <Workspace all={all} rows={rows} budgets={budgets} hour={hour} displayName={user?.displayName} />;
 }
 
+type ReviewState = { open: boolean; startKey?: string; origin: DOMRect | null };
+
 function Workspace({ all, rows, budgets, hour, displayName }: { all: Transaction[]; rows: Transaction[]; budgets: BudgetsState; hour: number; displayName?: string }) {
   const now = currentMonth();
-  const wide = useWide();
+  const phone = usePhone();
   const actions = useTransactionActions();
   const [params, setParams] = useSearchParams();
   const [tokens, setTokens] = useState<Token[]>([]);
   const [q, setQ] = useState("");
-  const [sheet, setSheet] = useState(false);
+  const [review, setReview] = useState<ReviewState | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const detailRef = useRef<HTMLElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const splitRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  const how = useRef<"ptr" | "key">("key");
-  const centre = useRef(false);
+  const bgRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const reviewOpener = useRef<HTMLElement | null>(null);
 
   /* ---------- where we are: ?month and ?id ---------- */
   const first = useMemo(() => {
@@ -158,96 +146,67 @@ function Workspace({ all, rows, budgets, hour, displayName }: { all: Transaction
   /* ---------- the month's rows, and what the search leaves ---------- */
   const monthRows = useMemo(() => rows.filter((t) => monthOf(t) === month).sort(byNewest), [rows, month]);
   const filtered = useMemo(() => monthRows.filter((t) => matchRow(t, tokens, q)), [monthRows, tokens, q]);
-  const reviewN = useMemo(() => monthRows.filter(flagged).length, [monthRows]);
+  const items = useMemo(() => reviewItems(monthRows, rows), [monthRows, rows]);
   const categories = useMemo(() => categoryList(all), [all]);
   const spend = useMemo(() => spendByMonth(rows), [rows]);
-  const reviewOn = tokens.some((k) => k.id === REVIEW_TOKEN.id);
 
-  /* ---------- selection ---------- */
-  const rescue = useCallback(() => {
-    const a = document.activeElement;
-    if (a && a !== document.body && document.contains(a)) return;
-    (wide ? listRef.current : closeRef.current)?.focus({ preventScroll: true });
-  }, [wide]);
+  /* ---------- the open purchase ---------- */
+  // The shell keeps showing the last purchase while it slides away.
+  const kept = useRef<Transaction | null>(null);
+  if (selected) kept.current = selected;
+  const shown = selected ?? kept.current;
+  const detailOpen = !!selected;
+  const sheetOpen = phone && detailOpen;
+  const panelOpen = !phone && detailOpen;
 
-  const select = useCallback((id: number | null, via: "ptr" | "key" = "key") => {
-    how.current = via;
-    update({ id, month: id == null ? undefined : month });
-  }, [month, update]);
-
-  // On load: the first purchase that needs a look in this month, otherwise the month overview.
-  const booted = useRef(false);
+  // A stale or foreign id goes away.
   useEffect(() => {
-    if (booted.current) return;
-    booted.current = true;
-    if (idNum != null) return;
-    const pick = monthRows.find(flagged);
-    if (pick) { centre.current = true; update({ id: pick.id, month }); }
-    // Runs once, with the first data.
+    if (idNum != null && !selected) update({ id: null });
+  }, [idNum, selected, update]);
+
+  // A link with ?id lands on that purchase.
+  const landed = useRef(false);
+  useEffect(() => {
+    if (landed.current || !selected) return;
+    landed.current = true;
+    document.getElementById(`tx-r${selected.id}`)?.scrollIntoView?.({ block: "center" });
+    // Only on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep the place: a stale id goes away, and a purchase the search no longer shows hands over to its neighbour.
-  const lastIdx = useRef(0);
-  useEffect(() => {
-    if (idNum == null) return;
-    if (!selected) { update({ id: null }); return; }
-    const i = filtered.findIndex((t) => t.id === selected.id);
-    if (i >= 0) { lastIdx.current = i; return; }
-    const next = filtered[Math.min(lastIdx.current, filtered.length - 1)];
-    update({ id: next?.id ?? null });
-    setTimeout(rescue, 60);
-  }, [idNum, selected, filtered, update, rescue]);
-
-  useEffect(() => {
+  const openDetail = useCallback((id: number) => update({ id, month }), [month, update]);
+  const closeDetail = useCallback(() => {
     if (!selected) return;
-    const row = document.getElementById(`tx-r${selected.id}`);
-    row?.scrollIntoView?.({ block: centre.current ? "center" : "nearest" });
-    centre.current = false;
-    if (detailRef.current) detailRef.current.scrollTop = 0;
-  }, [selected?.id]);
+    const back = document.getElementById(`tx-r${selected.id}`);
+    update({ id: null });
+    window.setTimeout(() => { (back && document.contains(back) ? back : searchRef.current)?.focus({ preventScroll: true }); }, 0);
+  }, [selected, update]);
 
-  const move = useCallback((delta: number, edge?: "home" | "end") => {
-    if (!filtered.length) return;
-    const i = filtered.findIndex((t) => t.id === selected?.id);
-    const n = edge === "home" ? 0 : edge === "end" ? filtered.length - 1 : Math.max(0, Math.min(filtered.length - 1, (i < 0 ? (delta > 0 ? -1 : 0) : i) + delta));
-    select(filtered[n].id, "key");
-  }, [filtered, selected?.id, select]);
-
-  /* ---------- below 1000px the detail is a sheet ---------- */
-  const openSheet = useCallback(() => {
-    if (wide || !selected) return;
-    opener.current = document.activeElement as HTMLElement | null;
-    setSheet(true);
-  }, [wide, selected]);
-  const closeSheet = useCallback((silent = false) => {
-    setSheet((open) => {
-      if (open && !silent) {
-        const back = opener.current && document.contains(opener.current) && opener.current !== document.body ? opener.current : listRef.current;
-        setTimeout(() => back?.focus({ preventScroll: true }), 0);
-      }
-      return false;
-    });
+  /* ---------- review ---------- */
+  const openReview = useCallback((from: HTMLElement | null, startKey?: string) => {
+    if (!items.length) return;
+    reviewOpener.current = from;
+    setReview({ open: true, startKey, origin: from?.getBoundingClientRect() ?? null });
+  }, [items.length]);
+  const closeReview = useCallback(() => setReview((r) => (r ? { ...r, open: false } : r)), []);
+  const reviewGone = useCallback(() => {
+    setReview(null);
+    const o = reviewOpener.current;
+    window.setTimeout(() => { (o && document.contains(o) ? o : searchRef.current)?.focus({ preventScroll: true }); }, 0);
   }, []);
-  const sheetOpen = sheet && !wide;
-  useEffect(() => { if (wide) setSheet(false); }, [wide]);
-  useEffect(() => { setSheet(false); }, [month]);
-  useEffect(() => {
-    if (!sheetOpen) return;
-    document.body.classList.add("tx-sheet-open");
-    const id = requestAnimationFrame(() => closeRef.current?.focus({ preventScroll: true }));
-    return () => { document.body.classList.remove("tx-sheet-open"); cancelAnimationFrame(id); };
-  }, [sheetOpen]);
+
+  // The page behind a full-screen mode or a sheet cannot be reached.
+  const modal = !!review?.open || sheetOpen;
+  useEffect(() => { bgRef.current?.toggleAttribute("inert", modal); }, [modal]);
+  useEffect(() => { panelRef.current?.toggleAttribute("inert", !panelOpen); }, [panelOpen, phone]);
 
   /* ---------- search ---------- */
   const addToken = useCallback((t: Token) => setTokens((cur) => (cur.some((k) => k.id === t.id) ? cur : [...cur, t])), []);
   const removeToken = useCallback((id: string) => setTokens((cur) => cur.filter((k) => k.id !== id)), []);
   const clearAll = useCallback(() => { setTokens([]); setQ(""); }, []);
-  const toggleReview = useCallback(() => setTokens((cur) => (cur.some((k) => k.id === REVIEW_TOKEN.id) ? cur.filter((k) => k.id !== REVIEW_TOKEN.id) : [...cur, REVIEW_TOKEN])), []);
 
   function goMonth(ym: string) {
     if (ym === month) return;
-    setSheet(false);
     update({ month: ym, id: null });
   }
 
@@ -255,42 +214,19 @@ function Workspace({ all, rows, budgets, hour, displayName }: { all: Transaction
     const o = rows.find((t) => t.id === id);
     if (!o) return;
     if (monthOf(o) !== month || !matchRow(o, tokens, q)) clearAll();
-    how.current = "ptr";
-    centre.current = true;
     update({ month: monthOf(o), id: o.id });
   }
 
-  /* ---------- keyboard ---------- */
+  /* ---------- keyboard: "/" searches, Esc closes the open purchase, then clears the search ---------- */
   const keys = useRef<(e: KeyboardEvent) => void>();
   keys.current = (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || review) return;
     const tg = e.target as HTMLElement;
-    if (sheetOpen) {
-      if (e.key === "Escape") { e.preventDefault(); closeSheet(); }
-      else if (e.key === "Tab" && detailRef.current) {
-        const f = [...detailRef.current.querySelectorAll<HTMLElement>("button:not([disabled]),input:not([disabled]),a[href]")].filter((n) => !n.closest("[aria-hidden=true]"));
-        if (!f.length) return;
-        const a = f[0], z = f[f.length - 1];
-        if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
-        else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
-        else if (!detailRef.current.contains(document.activeElement)) { e.preventDefault(); a.focus(); }
-      }
-      return;
-    }
     const typing = !!tg.matches?.("input,textarea,select,[contenteditable]");
     if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return; }
-    if (e.key === "Escape" && !typing && (tokens.length || q) && !tg.closest?.(".nd-menu, .tx-pop")) { clearAll(); return; }
-    if (typing || tg.closest?.(".nd-ruler, .nd-more, .tx-tok, .tx-detail, .tx-sug")) return;
-    if (tg.closest?.("button,a") && tg !== listRef.current) return;
-    const k = e.key;
-    if (k === "ArrowDown" || k === "j") { e.preventDefault(); move(1); }
-    else if (k === "ArrowUp" || k === "k") { e.preventDefault(); move(-1); }
-    else if ((k === "Home" || k === "End") && tg === listRef.current) { e.preventDefault(); move(0, k === "Home" ? "home" : "end"); }
-    else if (k === "Enter" && tg === listRef.current) {
-      e.preventDefault();
-      if (!wide) openSheet();
-      else detailRef.current?.querySelector<HTMLElement>(".tx-rv button:not([disabled]), .tx-chip")?.focus();
-    }
+    if (e.key !== "Escape" || tg.closest?.(".nd-menu")) return;
+    if (selected) { e.preventDefault(); closeDetail(); }
+    else if (!typing && (tokens.length || q)) clearAll();
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current?.(e);
@@ -298,20 +234,7 @@ function Workspace({ all, rows, budgets, hour, displayName }: { all: Transaction
     return () => document.removeEventListener("keydown", on);
   }, []);
 
-  /* ---------- layout: the card fills the screen under the ruler (desktop), the day headings clear the search ---------- */
-  useLayoutEffect(() => {
-    const el = splitRef.current, root = rootRef.current;
-    if (!el || !root) return;
-    const fit = () => {
-      if (!wide || window.innerHeight < 640) { el.style.height = ""; return; }
-      el.style.height = `${Math.max(520, window.innerHeight - el.getBoundingClientRect().top - 16)}px`;
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
-    ro?.observe(root);
-    return () => { window.removeEventListener("resize", fit); ro?.disconnect(); };
-  }, [wide]);
+  // Day headings sit just under the search box.
   useEffect(() => {
     const head = document.getElementById("tx-lhead");
     if (!head) return;
@@ -329,76 +252,110 @@ function Workspace({ all, rows, budgets, hour, displayName }: { all: Transaction
     pre: n ? "You made " : "",
     fx: n ? plural(n, "purchase", "purchases") : "No purchases",
     post: n ? ` in ${mn}.` : ` are recorded for ${mn}.`,
-    emoji: reviewN ? "🧾" : "🌿",
+    emoji: items.length ? "🧾" : "🌿",
   });
 
-  const label = selected ? `Purchase details: ${nameOf(selected)}` : `${mn} overview`;
+  const label = shown ? `Purchase details: ${nameOf(shown)}` : "Purchase details";
+  const detail = shown && (
+    <PurchaseDetail
+      key={shown.id}
+      t={shown}
+      rows={rows}
+      categories={categories}
+      budgets={budgets}
+      actions={actions}
+      onJump={jump}
+      onReview={(t) => openReview(document.getElementById(`tx-r${t.id}`), reviewKeyOf(t))}
+    />
+  );
+
   return (
     <div className="nd tx" ref={rootRef}>
-      <Header greeting={greeting} gkey={month} review={{ count: reviewN, on: reviewOn, toggle: toggleReview }} />
+      <div className="tx-bg" ref={bgRef}>
+        <Header greeting={greeting} gkey={month} />
 
-      <div className="tx-band">
-        <MonthRuler month={month} first={first} now={now} spend={spend} onChange={goMonth} />
+        <div className="tx-band">
+          <MonthRuler month={month} first={first} now={now} spend={spend} onChange={goMonth} />
+        </div>
+
+        <div className="tx-dock" data-panel={panelOpen}>
+          <div className="tx-main">
+            {items.length ? (
+              <button
+                type="button"
+                className="tx-inbox"
+                aria-label={`${items.length} ${items.length === 1 ? "needs" : "need"} you. Review ${items.length === 1 ? "it" : "them one at a time"}.`}
+                onClick={(e) => openReview(e.currentTarget)}
+              >
+                <i className="tx-dot" aria-hidden="true" />
+                <span className="tx-itx">
+                  <b>{items.length} {items.length === 1 ? "needs" : "need"} you</b>
+                  <small>{needList(items.map((i) => nameOf(i.t)))}</small>
+                </span>
+                <span className="tx-go">Review <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></span>
+              </button>
+            ) : <p className="tx-allok"><span aria-hidden="true">✓</span> Everything in {mn} is counted.</p>}
+
+            <section className="tx-card tx-ledger">
+              <ListPane
+                month={month}
+                first={first}
+                rows={rows}
+                monthRows={monthRows}
+                filtered={filtered}
+                tokens={tokens}
+                q={q}
+                openId={selected?.id ?? null}
+                searchRef={searchRef}
+                listRef={listRef}
+                onQuery={setQ}
+                onAddToken={(t) => { setQ(""); addToken(t); }}
+                onRemoveToken={removeToken}
+                onPopToken={() => setTokens((cur) => cur.slice(0, -1))}
+                onClear={clearAll}
+                onSelect={openDetail}
+                onMonth={goMonth}
+              />
+            </section>
+          </div>
+
+          {!phone && (
+            <aside ref={panelRef} className="tx-panel" role="region" aria-label={label} aria-hidden={!panelOpen || undefined}>
+              <div className="tx-panel-in">
+                <div className="tx-ptop">
+                  <span className="tx-label">Purchase</span>
+                  <button type="button" className="tx-x" aria-label="Close details" onClick={closeDetail}>
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                  </button>
+                </div>
+                <div className="tx-pbody">{detail}</div>
+              </div>
+            </aside>
+          )}
+        </div>
       </div>
 
-      <section className="tx-card tx-split" ref={splitRef} aria-label="Transactions">
-        <ListPane
-          month={month}
-          first={first}
-          now={now}
+      {phone && <DetailSheet open={sheetOpen} label={label} swapKey={shown?.id ?? 0} onClose={closeDetail}>{detail}</DetailSheet>}
+
+      {review && (
+        <ReviewMode
+          open={review.open}
+          items={items}
           rows={rows}
-          monthRows={monthRows}
-          filtered={filtered}
-          tokens={tokens}
-          q={q}
-          selectedId={selected?.id ?? null}
-          searchRef={searchRef}
-          listRef={listRef}
-          onQuery={setQ}
-          onAddToken={(t) => { setQ(""); addToken(t); }}
-          onRemoveToken={removeToken}
-          onPopToken={() => setTokens((cur) => cur.slice(0, -1))}
-          onClear={clearAll}
-          onSelect={(id) => { select(id, "ptr"); if (!wide) { opener.current = listRef.current; setSheet(true); } }}
-          onMove={(d) => move(d)}
-          onOpenSheet={openSheet}
-          onMonth={goMonth}
+          categories={categories}
+          actions={actions}
+          startKey={review.startKey}
+          origin={review.origin}
+          onClose={closeReview}
+          onExited={reviewGone}
         />
-        <aside
-          ref={detailRef}
-          className="tx-detail"
-          role={wide ? "region" : "dialog"}
-          aria-modal={wide ? undefined : true}
-          aria-label={label}
-          data-open={sheetOpen}
-        >
-          <div className="tx-dtop">
-            <span className="tx-grab" aria-hidden="true" />
-            <span className="tx-label">{selected ? "Purchase" : "Overview"}</span>
-            <button ref={closeRef} type="button" className="tx-x" aria-label="Close details" onClick={() => closeSheet()}>
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-            </button>
-          </div>
-          <div className="tx-dwrap">
-            {selected
-              ? (
-                <PurchaseDetail
-                  key={selected.id}
-                  t={selected}
-                  rows={rows}
-                  categories={categories}
-                  budgets={budgets}
-                  actions={actions}
-                  animateIn={how.current === "ptr" && wide}
-                  onJump={jump}
-                  onRescue={rescue}
-                />
-              )
-              : <MonthOverview month={month} rows={rows} onCategory={(c) => addToken(categoryToken(c))} onReview={() => addToken(REVIEW_TOKEN)} onMonth={goMonth} />}
-          </div>
-        </aside>
-      </section>
-      <div className="tx-scrim" data-open={sheetOpen} onClick={() => closeSheet()} />
+      )}
     </div>
   );
+}
+
+const short = (s: string) => (s.length > 26 ? `${s.slice(0, 24)}…` : s);
+function needList(names: string[]) {
+  const u = [...new Set(names)].map(short);
+  return u.length > 2 ? `${u[0]}, ${u[1]} and ${u.length - 2} more` : u.join(" and ");
 }

@@ -5,7 +5,7 @@ import { Art } from "../draft";
 // the right says how purchases get here.
 export function FirstRun() {
   return (
-    <section className="tx-card tx-split tx-first" aria-label="Transactions">
+    <section className="tx-card tx-first" aria-label="Transactions">
       <div className="tx-lp">
         <div className="tx-empty tx-welcome">
           <Art name="share-month" className="tx-eart" />
@@ -18,7 +18,7 @@ export function FirstRun() {
           </div>
         </div>
       </div>
-      <aside className="tx-detail" aria-label="How purchases arrive">
+      <aside className="tx-aside" aria-label="How purchases arrive">
         <div className="tx-din">
           <h2 className="tx-dm">Three ways purchases arrive</h2>
           <p className="tx-dd">Each one ends up in this list, grouped by day.</p>

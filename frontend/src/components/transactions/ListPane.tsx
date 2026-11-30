@@ -3,36 +3,36 @@ import { Link } from "react-router-dom";
 import { categoryArt, monthName, shiftMonth } from "../dashboard/model";
 import { Art } from "../draft";
 import {
-  absMonth, byNewest, catVar, counted, dayLabel, isDup, monthYear, nameOf, needsReview, nearestMonth, plural, rs, rsWhole, signed, sumIn, sumOut, suggest, totalTail,
-  type Token,
+  absMonth, byNewest, catVar, counted, dayLabel, dayTotal, dirOf, isDup, monthYear, nameOf, needsReview, nearestMonth, plural, rs, rsWhole, signed, sumIn, sumOut, suggest,
+  MINUS, type Token,
 } from "./model";
 import type { Transaction } from "../../types/transaction";
+
+// The ledger: search on top, then every purchase in the month grouped by day. Plain on purpose: a tile, the merchant,
+// a quiet category line and the amount. One orange dot where a purchase needs you. Nothing is selected until you ask.
 
 type Props = {
   month: string;
   first: string;
-  now: string;
   rows: Transaction[]; // every purchase, all months (for "nearest month")
   monthRows: Transaction[]; // this month, newest first
   filtered: Transaction[];
   tokens: Token[];
   q: string;
-  selectedId: number | null;
+  openId: number | null; // the purchase open in the panel or sheet
   searchRef: RefObject<HTMLInputElement>;
-  listRef: RefObject<HTMLDivElement>;
+  listRef: RefObject<HTMLElement>;
   onQuery: (q: string) => void;
   onAddToken: (t: Token) => void;
   onRemoveToken: (id: string) => void;
   onPopToken: () => void;
   onClear: () => void;
   onSelect: (id: number) => void;
-  onMove: (delta: number) => void;
-  onOpenSheet: () => void;
   onMonth: (ym: string) => void;
 };
 
 export function ListPane(p: Props) {
-  const { month, monthRows, filtered, tokens, q } = p;
+  const { monthRows, filtered, tokens, q } = p;
   const [focused, setFocused] = useState(false);
   const [idx, setIdx] = useState(-1);
   const [dismissed, setDismissed] = useState(false); // Esc closed the suggestions until the next keystroke
@@ -49,29 +49,37 @@ export function ListPane(p: Props) {
     setIdx(-1);
     p.searchRef.current?.focus();
   }
+  const firstRow = () => p.listRef.current?.querySelector<HTMLElement>(".tx-r")?.focus();
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (open) setIdx((i) => (e.key === "ArrowDown" ? (i + 1) % sug.length : (i - 1 + sug.length) % sug.length));
-      else p.onMove(e.key === "ArrowDown" ? 1 : -1);
+      else if (e.key === "ArrowDown") firstRow();
     } else if (e.key === "Enter") {
       if (active >= 0) { e.preventDefault(); choose(active); }
-      else if (p.selectedId != null) { e.preventDefault(); e.currentTarget.blur(); p.onOpenSheet(); }
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       if (open) { setDismissed(true); setIdx(-1); }
       else if (q || tokens.length) p.onClear();
-      else p.listRef.current?.focus({ preventScroll: true });
+      else e.currentTarget.blur();
     } else if (e.key === "Backspace" && !e.currentTarget.value && tokens.length) {
       p.onPopToken();
     }
   }
 
-  // Count line: describes exactly what is on screen.
-  const tail = totalTail(filtered);
-  const count = !total ? "No purchases this month" : `${filtered.length} of ${plural(total, "purchase", "purchases")}${tail ? ` · ${tail}` : ""}`;
+  // Arrow keys walk the rows; Up from the first row goes back to the search box.
+  function onListKeys(e: KeyboardEvent<HTMLElement>) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const rows = [...(p.listRef.current?.querySelectorAll<HTMLElement>(".tx-r") ?? [])];
+    const i = rows.indexOf(document.activeElement as HTMLElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const n = i + (e.key === "ArrowDown" ? 1 : -1);
+    if (n < 0) p.searchRef.current?.focus();
+    else rows[Math.min(n, rows.length - 1)]?.focus();
+  }
 
   const groups = useMemo(() => {
     const out: { date: string; rows: Transaction[] }[] = [];
@@ -102,7 +110,7 @@ export function ListPane(p: Props) {
             value={q}
             autoComplete="off"
             spellCheck={false}
-            placeholder="Merchant, amount or category"
+            placeholder="Search purchases"
             aria-label="Search purchases"
             role="combobox"
             aria-expanded={open}
@@ -122,43 +130,40 @@ export function ListPane(p: Props) {
             ))}
           </div>
         )}
-        <p className="tx-count" aria-live="polite">{count}</p>
+        <p className="tx-sr" role="status">{!total ? "No purchases this month" : tokens.length || q.trim() ? `${filtered.length} of ${plural(total, "purchase", "purchases")}` : ""}</p>
       </div>
 
       {filtered.length ? (
-        <div
-          ref={p.listRef}
-          className="tx-list"
-          role="listbox"
-          aria-label="Purchases"
-          tabIndex={0}
-          aria-activedescendant={p.selectedId != null ? `tx-r${p.selectedId}` : undefined}
-        >
-          {groups.map((g) => (
-            <div key={g.date} role="group" aria-label={dayLabel(g.date)}>
-              <div className="tx-dayh" aria-hidden="true"><span>{dayLabel(g.date)}</span><span>{totalTail(g.rows)}</span></div>
-              {g.rows.map((t) => <Row key={t.id} t={t} selected={t.id === p.selectedId} onSelect={p.onSelect} />)}
-            </div>
-          ))}
+        <section ref={p.listRef} className="tx-list" aria-label="Purchases" onKeyDown={onListKeys}>
+          {groups.map((g) => {
+            const tot = dayTotal(g.rows);
+            return (
+              <div key={g.date} role="group" aria-label={dayLabel(g.date)}>
+                <h3 className="tx-dayh"><span>{dayLabel(g.date)}</span>{tot && <span className={`tx-dtot ${tot.dir}`}>{tot.text}</span>}</h3>
+                {g.rows.map((t) => <Row key={t.id} t={t} current={t.id === p.openId} onSelect={p.onSelect} />)}
+              </div>
+            );
+          })}
           <Footer {...p} total={total} />
-        </div>
+        </section>
       ) : (
-        <div ref={p.listRef} className="tx-list tx-list-empty" tabIndex={-1}>
+        <section ref={p.listRef} className="tx-list tx-list-empty" aria-label="Purchases">
           <EmptyView {...p} total={total} />
-        </div>
+        </section>
       )}
     </div>
   );
 }
 
-function Row({ t, selected, onSelect }: { t: Transaction; selected: boolean; onSelect: (id: number) => void }) {
+function Row({ t, current, onSelect }: { t: Transaction; current: boolean; onSelect: (id: number) => void }) {
   const held = !counted(t);
+  const d = dirOf(t.amount);
   return (
-    <div
+    <button
+      type="button"
       id={`tx-r${t.id}`}
       className={`tx-r${held ? " is-held" : ""}`}
-      role="option"
-      aria-selected={selected}
+      aria-current={current ? "true" : undefined}
       data-id={t.id}
       onClick={() => onSelect(t.id)}
     >
@@ -168,22 +173,26 @@ function Row({ t, selected, onSelect }: { t: Transaction; selected: boolean; onS
         <small style={{ ["--cc" as string]: catVar(t.category) }}>{t.category}</small>
       </span>
       <span className="tx-rend">
-        {needsReview(t) ? <><i className="tx-dot" title="Needs review" /><span className="tx-sr">Needs review</span></>
-          : isDup(t) ? <><i className="tx-dot is-dup" title="Possible duplicate" /><span className="tx-sr">Possible duplicate</span></> : null}
-        <span className={`tx-amt${t.amount > 0 ? " in" : t.amount === 0 ? " nil" : ""}`}>{signed(t.amount)}</span>
+        {needsReview(t) ? <><i className="tx-dot" aria-hidden="true" /><span className="tx-sr">Needs review</span></>
+          : isDup(t) ? <><i className="tx-dot" aria-hidden="true" /><span className="tx-sr">Possible duplicate</span></> : null}
+        <span className={`tx-amt ${d}`}>{signed(t.amount)}</span>
       </span>
-    </div>
+    </button>
   );
 }
 
 function Footer({ month, first, filtered, total, onMonth }: Props & { total: number }) {
   const mn = monthName(month);
   const all = filtered.length === total;
-  const tail = totalTail(filtered);
+  const out = sumOut(filtered), inn = sumIn(filtered);
   const canGo = absMonth(month) > absMonth(first);
   return (
     <div className="tx-foot">
-      <p><b>{all ? `That's all for ${mn}` : `That's every match in ${mn}`}</b> · {plural(filtered.length, "purchase", "purchases")}{tail ? ` · ${tail}` : ""}</p>
+      <p>
+        <b>{all ? `That's all for ${mn}` : `That's every match in ${mn}`}</b> · {plural(filtered.length, "purchase", "purchases")}
+        {out ? <> · <span className="tx-amt out">{MINUS}{rsWhole(out)}</span></> : null}
+        {inn ? <> · <span className="tx-amt in">+{rsWhole(inn)}</span></> : null}
+      </p>
       {canGo
         ? <button type="button" className="tx-btn sm" onClick={() => onMonth(shiftMonth(month, -1))}>Go to {monthName(shiftMonth(month, -1))} <span aria-hidden="true">›</span></button>
         : <span className="tx-none">That is the first month on record.</span>}
@@ -225,7 +234,7 @@ function EmptyView(p: Props & { total: number }) {
       const labels = tokens.map((k) => k.label).join(" + ");
       const what = term && !labels ? `“${term}”` : `${labels}${term ? ` and “${term}”` : ""}`;
       title = `Nothing matches ${what} in ${mn}.`;
-      sub = `${plural(total, "purchase", "purchases")} this month, ${rsWhole(sumOut(monthRows)) } out${sumIn(monthRows) ? ` and ${rsWhole(sumIn(monthRows))} in` : ""}. Try fewer filters, or a merchant, a category or an amount.`;
+      sub = `${plural(total, "purchase", "purchases")} this month, ${rsWhole(sumOut(monthRows))} out${sumIn(monthRows) ? ` and ${rsWhole(sumIn(monthRows))} in` : ""}. Try fewer filters, or a merchant, a category or an amount.`;
     }
     acts = clear("Clear search");
   }

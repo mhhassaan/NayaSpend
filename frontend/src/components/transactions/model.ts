@@ -41,7 +41,12 @@ const grouped = (n: number, dp: number) => n.toLocaleString("en", { minimumFract
 export const rs = (cents: number) => `Rs. ${grouped(Math.abs(cents) / 100, Math.abs(cents) % 100 ? 2 : 0)}`;
 /** Whole rupees, for sentences and totals. */
 export const rsWhole = (cents: number) => `Rs. ${Math.round(Math.abs(cents) / 100).toLocaleString("en")}`;
-export const signed = (cents: number) => (cents > 0 ? "+" : "") + (cents === 0 ? "No amount" : rs(cents));
+/** The typographic minus, so "−Rs. 1,299" never reads as a hyphen. */
+export const MINUS = "−";
+export type Dir = "in" | "out" | "nil";
+export const dirOf = (cents: number): Dir => (cents > 0 ? "in" : cents < 0 ? "out" : "nil");
+/** Money out is "−Rs. 1,299", money in "+Rs. 9,999", no amount stays "No amount". */
+export const signed = (cents: number) => (cents === 0 ? "No amount" : `${cents > 0 ? "+" : MINUS}${rs(cents)}`);
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -63,10 +68,10 @@ export const validMonth = (v: string | null): v is string => !!v && /^\d{4}-(0[1
 
 export const sumOut = (rows: Transaction[]) => rows.filter((t) => counted(t) && t.amount < 0).reduce((n, t) => n - t.amount, 0);
 export const sumIn = (rows: Transaction[]) => rows.filter((t) => counted(t) && t.amount > 0).reduce((n, t) => n + t.amount, 0);
-/** "Rs. 4,569" for money out, "+Rs. 900 in" when only money came in, nothing otherwise. */
-export function totalTail(rows: Transaction[]): string {
+/** A day's (or a list's) quiet total: money out as "−Rs. 4,569", or "+Rs. 900" when only money came in. Nothing otherwise. */
+export function dayTotal(rows: Transaction[]): { text: string; dir: "in" | "out" } | null {
   const out = sumOut(rows), inn = sumIn(rows);
-  return out ? rsWhole(out) : inn ? `+${rsWhole(inn)} in` : "";
+  return out ? { text: `${MINUS}${rsWhole(out)}`, dir: "out" } : inn ? { text: `+${rsWhole(inn)}`, dir: "in" } : null;
 }
 
 export function spendByMonth(rows: Transaction[]): Record<string, number> {
@@ -139,24 +144,41 @@ export function matchRow(t: Transaction, tokens: Token[], query: string): boolea
   return nameOf(t).toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || String(a).includes(plain) || a.toLocaleString("en").includes(q);
 }
 
-/* ---------- review cards ---------- */
+/* ---------- review: what needs you, one item per decision ---------- */
 export type ReviewType = "dup" | "amount" | "suggest" | "confirm";
 export const reviewType = (t: Transaction): ReviewType =>
   isDup(t) ? "dup" : t.amount === 0 ? "amount" : t.suggestion?.category && t.suggestionStatus === "pending" ? "suggest" : "confirm";
 export const duplicatePair = (t: Transaction, rows: Transaction[]) =>
   t.dedupGroupId ? rows.filter((x) => x.dedupGroupId === t.dedupGroupId && live(x)) : [t];
-const sourceNoun = (s: Transaction["source"]) => (s === "statement_import" ? "your statement" : s === "gmail_email" ? "a NayaPay email" : "something you typed");
-export function whyText(t: Transaction, type: ReviewType, pair: Transaction[]): string {
-  const mn = monthName(monthOf(t));
-  if (type === "dup") {
-    const other = pair.find((x) => x.id !== t.id);
-    return other
-      ? `This looks like the same purchase twice: once from ${sourceNoun(t.source)}, once from ${sourceNoun(other.source)}. If it is, we keep this one and drop the other.`
-      : "This may be a purchase we already have. If it is, we keep this one and drop the other.";
+export const sourceNoun = (s: Transaction["source"]) => (s === "statement_import" ? "your statement" : s === "gmail_email" ? "a NayaPay email" : "something you typed");
+
+export type ReviewItem = { key: string; t: Transaction; type: ReviewType; pair: Transaction[] };
+/** One item per purchase that needs a look, and one per possible-duplicate pair. `monthRows` decides what is in scope, `all` supplies the other half of a pair. */
+export function reviewItems(monthRows: Transaction[], all: Transaction[]): ReviewItem[] {
+  const out: ReviewItem[] = [];
+  const seen = new Set<string>();
+  for (const t of [...monthRows].sort(byNewest)) {
+    if (!flagged(t)) continue;
+    const type = reviewType(t);
+    const key = type === "dup" && t.dedupGroupId ? `d${t.dedupGroupId}` : `p${t.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, t, type, pair: type === "dup" ? duplicatePair(t, all) : [t] });
   }
-  if (type === "amount") return "We need the amount for this one. It stays out of your totals until you add it.";
-  if (type === "suggest") return `This looks like ${t.suggestion?.category}. Use it? It stays out of your totals until you decide.`;
-  return `We found this in ${sourceNoun(t.source)}. Confirm it to count it in ${mn}.`;
+  return out;
+}
+/** The review key a purchase belongs to (its own, or its duplicate pair's). */
+export const reviewKeyOf = (t: Transaction) => (isDup(t) && t.dedupGroupId ? `d${t.dedupGroupId}` : `p${t.id}`);
+
+/** The three categories used most recently on other purchases (never "Uncategorized"): what the compact picker offers first. */
+export function recentCategories(rows: Transaction[], exceptId?: number, n = 3): string[] {
+  const out: string[] = [];
+  for (const t of [...rows].sort(byNewest)) {
+    if (t.id === exceptId || !live(t) || t.reviewStatus !== "committed" || !t.category || t.category === "Uncategorized" || out.includes(t.category)) continue;
+    out.push(t.category);
+    if (out.length === n) break;
+  }
+  return out;
 }
 
 /* ---------- context blocks ---------- */
@@ -184,14 +206,6 @@ export function categoryContext(t: Transaction, rows: Transaction[], budgets: Bu
   const pct = !a ? null : (isCounted ? a / Math.max(sum, 1) : a / (sum + a)) * 100;
   const best = [...pool].sort((x, y) => Math.abs(y.amount) - Math.abs(x.amount) || y.id - x.id).slice(0, 3);
   return { month: ym, inn, sum, count: pool.length, plan, pct, isCounted, best };
-}
-
-export function monthOverview(rows: Transaction[], ym: string) {
-  const inMonth = rows.filter((t) => monthOf(t) === ym);
-  const byCat: Record<string, number> = {};
-  for (const t of inMonth) if (counted(t) && t.amount < 0) byCat[t.category] = (byCat[t.category] ?? 0) + -t.amount;
-  const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-  return { count: inMonth.length, spent: sumOut(inMonth), received: sumIn(inMonth), categories: top.length, top: top.slice(0, 3), review: inMonth.filter(flagged).length };
 }
 
 /** The month closest to `ym` that has any purchases, preferring the earlier one on a tie. */
