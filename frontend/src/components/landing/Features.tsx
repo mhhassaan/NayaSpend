@@ -60,6 +60,8 @@ function Tile({ tile, seen, area, delay, state, panelClass, art, badge, inner, t
 const Mark = ({ size = 22 }: { size?: number }) => <span className="kf-mk"><LogoMark size={size} /></span>;
 
 /* 1 · overspend: drag the Food plan past 80% and 100% (custom slider: 1:1 pointer drag, rubber band, spring settle, keys) */
+/* The thumb centre travels PAD..width-PAD (thumb radius 14 + 8 of rubber room), so it never leaves the slider box. */
+const PAD = 22;
 const FOOD_START = 55, FOOD_LIMIT = 20000, PER_STEP = 200, MAX = 120;
 const rubber = (over: number, d: number) => (over < 0 ? -1 : 1) * (1 - 1 / (Math.abs(over) * .55 / d + 1)) * d;
 function HeadsUp({ reduce }: { reduce: boolean }) {
@@ -73,6 +75,7 @@ function HeadsUp({ reduce }: { reduce: boolean }) {
   const paint = useCallback(() => {
     const s = m.current, f = clamp(s.pos, 0, MAX) / MAX;
     sl.current?.style.setProperty("--f", f.toFixed(4));
+    sl.current?.style.setProperty("--fs", ((PAD + f * Math.max(0, s.tw - 2 * PAD)) / s.tw).toFixed(4));
     tile.current?.style.setProperty("--sp", f.toFixed(4));
     const v = Math.round(clamp(s.pos, 0, MAX));
     if (v !== s.shown) { s.shown = v; setValue(v); }
@@ -96,8 +99,8 @@ function HeadsUp({ reduce }: { reduce: boolean }) {
   useEffect(() => {
     const el = sl.current;
     if (!el) return;
-    const measure = () => { m.current.tw = el.clientWidth || 300; el.style.setProperty("--tw", `${m.current.tw}px`); };
-    measure(); paint();
+    const measure = () => { m.current.tw = el.clientWidth || 300; el.style.setProperty("--span", `${Math.max(1, m.current.tw - 2 * PAD)}px`); paint(); };
+    measure();
     if (typeof ResizeObserver === "undefined") { window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); }
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -118,19 +121,19 @@ function HeadsUp({ reduce }: { reduce: boolean }) {
     el.setPointerCapture?.(e.pointerId);
     s.drag = true; el.classList.add("drag"); el.classList.remove("settle"); cancelAnimationFrame(s.raf); s.vel = 0;
     s.left = el.getBoundingClientRect().left;
-    const x = e.clientX - s.left, tx = clamp(s.pos, 0, MAX) / MAX * s.tw, near = Math.abs(x - tx) <= 24;
+    const span = Math.max(1, s.tw - 2 * PAD), x = e.clientX - s.left, tx = PAD + clamp(s.pos, 0, MAX) / MAX * span, near = Math.abs(x - tx) <= 24;
     s.grab = near ? x - tx : 0;
     s.samples = [{ t: e.timeStamp, p: s.pos }];
-    if (!near) spring(clamp(x / s.tw * MAX, 0, MAX), 700, 52);
+    if (!near) spring(clamp((x - PAD) / span * MAX, 0, MAX), 700, 52);
     touched();
   };
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const s = m.current;
     if (!s.drag) return;
-    const raw = (e.clientX - s.left - s.grab) / s.tw * MAX, c = clamp(raw, 0, MAX);
+    const span = Math.max(1, s.tw - 2 * PAD), raw = (e.clientX - s.left - s.grab - PAD) / span * MAX, c = clamp(raw, 0, MAX);
     cancelAnimationFrame(s.raf);
     s.pos = c;
-    e.currentTarget.style.setProperty("--rb", `${rubber((raw - c) / MAX * s.tw, 26).toFixed(1)}px`);
+    e.currentTarget.style.setProperty("--rb", `${rubber((raw - c) / MAX * span, PAD - 17).toFixed(1)}px`);
     paint(); arm();
   };
   const up = (e: PointerEvent<HTMLDivElement>) => {
@@ -167,7 +170,7 @@ function HeadsUp({ reduce }: { reduce: boolean }) {
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}>
         <span className="kf-trk"><i className="kf-fill" /></span><i className="kf-tk kf-t80" aria-hidden="true" /><i className="kf-tk kf-t100" aria-hidden="true" /><span className="kf-th" aria-hidden="true" />
       </div>
-      <div className="kf-ticks" aria-hidden="true"><span style={{ left: "66.667%" }}>80%</span><span style={{ left: "83.333%" }}>100%</span></div>
+      <div className="kf-ticks" aria-hidden="true"><span style={{ left: "calc(22px + (100% - 44px) * .66667)" }}>80%</span><span style={{ left: "calc(22px + (100% - 44px) * .83333)" }}>100%</span></div>
     </div>
     <div className="kf-mails" data-s={sent} aria-live="polite">
       <div className="kf-mail m0" aria-hidden={sent !== "0"}><span>No alert yet</span></div>
