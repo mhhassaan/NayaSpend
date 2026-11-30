@@ -19,6 +19,15 @@ export const byNewest = (a: Transaction, b: Transaction) => b.date.localeCompare
 // Statement descriptions can carry account numbers: masked everywhere this page shows a name.
 export const nameOf = (t: Transaction) => (t.source === "statement_import" ? maskAccountNumbers(t.vendorRaw) : t.vendorRaw);
 
+/**
+ * The original email in Gmail. Only the message id and the account's address go to Google; opening it needs that
+ * Google sign-in, so nobody else can read it. authuser picks the right inbox when several Google accounts are signed in.
+ */
+export function gmailLink(messageId: string, email?: string | null): string {
+  const who = email ? `?authuser=${encodeURIComponent(email)}` : "";
+  return `https://mail.google.com/mail/u/${who}#all/${encodeURIComponent(messageId)}`;
+}
+
 export const SOURCE_LABEL: Record<Transaction["source"], string> = {
   gmail_email: "NayaPay email",
   statement_import: "Statement",

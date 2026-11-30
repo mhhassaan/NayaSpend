@@ -6,8 +6,9 @@ import { maskAccountNumbers } from "../../utils/mask";
 import type { Budget, Transaction } from "../../types/transaction";
 import type { TransactionActions } from "./useTransactionActions";
 import { CategoryList } from "./CategoryList";
+import { useSessionUser } from "../../lib/session";
 import {
-  catVar, categoryContext, dirOf, dshort, flagged, MINUS, merchantContext, monthOf, nameOf, parseProvenance, plural, rs, rsWhole, signed, SOURCE_LABEL, weekday,
+  catVar, categoryContext, dirOf, dshort, flagged, gmailLink, MINUS, merchantContext, monthOf, nameOf, parseProvenance, plural, rs, rsWhole, signed, SOURCE_LABEL, weekday,
 } from "./model";
 
 export type BudgetsState = { data: Budget[] | null; loading: boolean; failed: boolean; retry: () => void };
@@ -51,7 +52,9 @@ export function PurchaseDetail({ t, rows, categories, budgets, actions, onJump, 
   const reviewError = actions.error && actions.error.id === t.id && actions.error.scope === "review" ? actions.error.message : null;
   const excerpt = prov?.bodyExcerpt ? maskAccountNumbers(prov.bodyExcerpt) : null;
   const subject = prov?.subject ? maskAccountNumbers(prov.subject) : null;
-  const evidence = t.source === "gmail_email" && (subject || excerpt);
+  const user = useSessionUser();
+  const mail = t.source === "gmail_email" && t.gmailMessageId ? gmailLink(t.gmailMessageId, user?.email) : null;
+  const evidence = t.source === "gmail_email" && (subject || excerpt || mail);
 
   function pickKeys(e: KeyboardEvent) {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setPicking(false); }
@@ -114,6 +117,12 @@ export function PurchaseDetail({ t, rows, categories, budgets, actions, onJump, 
           <h3 className="tx-sh">From your NayaPay email</h3>
           {subject && <p className="tx-ev-s">{subject}</p>}
           {excerpt && <p className="tx-ev-q">{excerpt}</p>}
+          {mail && (
+            <a className="tx-ev-a" href={mail} target="_blank" rel="noopener noreferrer" aria-label="Open this email in Gmail (opens in a new tab)">
+              Open in Gmail
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+            </a>
+          )}
         </section>
       )}
 

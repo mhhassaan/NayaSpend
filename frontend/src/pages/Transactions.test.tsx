@@ -6,6 +6,7 @@ import { Transactions } from "./Transactions";
 import { renderWithProviders, jsonResponse } from "../../test/helpers";
 import { showError } from "../components";
 import type { Budget, Transaction } from "../types/transaction";
+import { setSessionUser } from "../lib/session";
 
 vi.mock("../components", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../components")>();
@@ -216,6 +217,20 @@ describe("Transactions", () => {
   });
 
   /* ---------- the docked panel ---------- */
+  test("a captured email links to that exact email in the user's Gmail; other sources don't", async () => {
+    setSessionUser({ id: 1, email: "sara.k@gmail.com", displayName: "Sara" });
+    installApi([tx({ gmailMessageId: "18c2f0a9b7e1d234" }), TRANSFER]);
+    await ready();
+    await userEvent.click(row("Starbucks"));
+    const link = within(detail("Starbucks")).getByRole("link", { name: /open this email in gmail/i });
+    expect(link).toHaveAttribute("href", "https://mail.google.com/mail/u/?authuser=sara.k%40gmail.com#all/18c2f0a9b7e1d234");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    await userEvent.click(row(/Transfer to/));
+    expect(screen.queryByRole("link", { name: /open this email in gmail/i })).not.toBeInTheDocument();
+    setSessionUser(null);
+  });
+
   test("clicking a row docks the purchase beside the ledger and puts the month and id in the URL", async () => {
     installApi(BASE);
     await ready();

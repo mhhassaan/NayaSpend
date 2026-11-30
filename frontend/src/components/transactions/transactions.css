@@ -186,6 +186,9 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-ev { margin-top: 22px; padding: 14px 16px; border-radius: 16px; background: color-mix(in oklab, var(--accent) 5%, var(--bg)); border: 1px solid var(--line); }
 .tx .tx-ev .tx-sh { margin-bottom: 6px; }
 .tx .tx-ev-s { margin: 0; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.tx .tx-ev-a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 6px 0 -10px; padding: 0 2px; font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--ink) 30%, transparent); text-underline-offset: 3px; transition: text-decoration-color 160ms ease; }
+.tx .tx-ev-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+@media (hover: hover) and (pointer: fine) { .tx .tx-ev-a:hover { text-decoration-color: currentColor; } }
 .tx .tx-ev-q { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--border); font-size: 14px; color: var(--muted); overflow-wrap: anywhere; text-wrap: pretty; }
 
 /* history and fit: collapsed until asked for */
