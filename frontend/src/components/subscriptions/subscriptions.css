@@ -19,7 +19,9 @@ html[data-mode="dark"] .sp { --late: #ff8a63; --k-stream: #ff7d52; --k-music: #5
 .sp h1, .sp h2, .sp h3, .sp p, .sp ul { margin: 0; }
 .sp h2, .sp h3 { font-family: Poppins, sans-serif; font-weight: 500; }
 .sp img { display: block; max-width: 100%; }
-.sp button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* zero-specificity reset, so shared buttons (.nd-btn) keep their own padding and border */
+:where(.sp) button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.sp .nd-btn.is-icon { background: transparent; border-color: transparent; } /* the ••• menu keeps its bare look */
 .sp a { color: inherit; }
 .sp .sp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .sp .sp-label { font-size: 13px; color: var(--muted); letter-spacing: .005em; }
