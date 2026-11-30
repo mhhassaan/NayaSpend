@@ -1,424 +1,244 @@
-import { ApiError, errorText } from "../api/errors";
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "../api/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { errorText } from "../api/errors";
 import { showError, showSuccess } from "../components";
-import { BusyBlock, DraftDrawer, EmptyBlock, ErrorBlock, Art } from "../components/draft";
+import { fetchBills, fetchTransactions } from "../components/nav/queries";
+import { BillSheet, type SheetMode } from "../components/bills/BillSheet";
+import { CalendarCard } from "../components/bills/CalendarCard";
+import { ListCard, type ListView } from "../components/bills/ListCard";
+import { LooksPaidCard } from "../components/bills/LooksPaidCard";
+import { BillsSkeleton } from "../components/bills/Skeleton";
+import { FirstRun, LoadError } from "../components/bills/States";
+import { Tiles } from "../components/bills/Tiles";
+import { PlusIcon } from "../components/bills/parts";
+import {
+  MAX_AHEAD, addDays, buildHistory, long, monthItems, monthName, nextAfterPay, parts, shiftMonth, short, suggest, sum, todayIso, windowItems,
+  type Ctx, type Marks, type Suggestion,
+} from "../components/bills/model";
+import { useBillActions, type BillInput } from "../components/bills/useBillActions";
 import type { Bill } from "../types/transaction";
-import { fetchBills } from "../components/nav/queries";
-import { formatCents, parseRupeesToCents } from "../utils/money";
+import "../components/dashboard/month-dashboard.css";
+import "../components/bills/bills.css";
 
-const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+// The Bills page, built from draft L4 "Calm calendar": two totals on top, a small dates-only calendar beside a list that
+// starts as "the next 14 days", and one sheet for a bill's details, changes and delete (?bill=<id> or ?bill=new in the
+// URL, so Esc and the browser's Back both close it).
 
-// Check the due date before submitting by round-tripping through Date --
-// the regex alone accepts calendar-impossible values like "2026-02-31".
-function isValidIsoDate(date: string): boolean {
-  if (!ISO_DATE_PATTERN.test(date)) return false;
-  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
-}
-
-type BillFormState = { vendor: string; expectedAmount: string; expectedInterval: string; nextDueDate: string };
-
-function validateBillForm(form: BillFormState): string | null {
-  if (!form.vendor.trim()) return "Enter a vendor name.";
-  const expectedAmountCents = parseRupeesToCents(form.expectedAmount);
-  if (!Number.isFinite(expectedAmountCents) || expectedAmountCents <= 0) {
-    return "Enter an expected amount greater than zero.";
-  }
-  if (!isValidIsoDate(form.nextDueDate)) {
-    return "Enter a valid due date in YYYY-MM-DD format.";
-  }
-  if (!form.expectedInterval.trim()) return "Enter how often this bill repeats (e.g. monthly).";
-  return null;
-}
-
-const iso = (y: number, m: number, d: number) => `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-const monthLong = (y: number, m: number) => new Date(Date.UTC(y, m, 1)).toLocaleDateString("en", { month: "long", timeZone: "UTC" });
-const monthShort = (y: number, m: number) => new Date(Date.UTC(y, m, 1)).toLocaleDateString("en", { month: "short", timeZone: "UTC" });
-const shortDate = (isoDate: string) => new Date(`${isoDate}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000);
-const addDays = (isoDate: string, n: number) => new Date(Date.parse(`${isoDate}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-
-// How many months a free-text interval repeats after. Null means we cannot
-// project it, so only the saved due date is placed on the calendar.
-function monthStep(interval: string): number | null {
-  const s = interval.toLowerCase();
-  if (/year|annual/.test(s)) return 12;
-  if (/quarter/.test(s)) return 3;
-  if (/month/.test(s)) return 1;
-  return null;
-}
-
-type Occurrence = { day: number; projected: boolean };
-
-function occurrencesIn(bill: Bill, y: number, m: number): Occurrence[] {
-  const [by, bm, bd] = bill.nextDueDate.split("-").map(Number);
-  const start = by * 12 + (bm - 1);
-  const here = y * 12 + m;
-  if (here === start) return [{ day: bd, projected: false }];
-  if (here < start) return [];
-  if (/week/i.test(bill.expectedInterval)) {
-    const first = Date.UTC(by, bm - 1, bd);
-    const out: Occurrence[] = [];
-    for (let d = 1; d <= daysInMonth(y, m); d++) {
-      const diff = Math.round((Date.UTC(y, m, d) - first) / 86400000);
-      if (diff > 0 && diff % 7 === 0) out.push({ day: d, projected: true });
-    }
-    return out;
-  }
-  const step = monthStep(bill.expectedInterval);
-  if (step && (here - start) % step === 0) return [{ day: Math.min(bd, daysInMonth(y, m)), projected: true }];
-  return [];
-}
-
-type Due = { bill: Bill; date: string; projected: boolean };
-
-function dueIn(bills: Bill[], y: number, m: number): Due[] {
-  return bills.flatMap((b) => occurrencesIn(b, y, m).map((o) => ({ bill: b, date: iso(y, m, o.day), projected: o.projected })));
-}
-
-function BillForm({ initial, submitLabel, onSubmit, onDone, error, children }: {
-  initial: BillFormState;
-  submitLabel: string;
-  onSubmit: (form: BillFormState) => void;
-  onDone: () => void;
-  error: string | null;
-  children?: React.ReactNode;
-}) {
-  const [form, setForm] = useState<BillFormState>(initial);
-  const [clientError, setClientError] = useState<string | null>(null);
-  return (
-    <form
-      className="form-grid"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        const problem = validateBillForm(form);
-        if (problem) {
-          setClientError(problem);
-          return;
-        }
-        setClientError(null);
-        onSubmit(form);
-      }}
-    >
-      <label>
-        Vendor
-        <input aria-label="Vendor" placeholder="e.g. Netflix" value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} />
-      </label>
-      <label>
-        Expected amount (Rs.)
-        <input aria-label="Expected amount" placeholder="e.g. 1500" type="text" inputMode="decimal" value={form.expectedAmount} onChange={(e) => setForm({ ...form, expectedAmount: e.target.value })} />
-      </label>
-      <label>
-        Expected interval
-        <input aria-label="Expected interval" placeholder="e.g. monthly" value={form.expectedInterval} onChange={(e) => setForm({ ...form, expectedInterval: e.target.value })} />
-      </label>
-      <label>
-        Next due date
-        <input aria-label="Next due date" type="date" value={form.nextDueDate} onChange={(e) => setForm({ ...form, nextDueDate: e.target.value })} />
-      </label>
-      <p className="form-error" role="alert">{clientError ?? error}</p>
-      <div className="actions">
-        <button type="submit" className="primary">{submitLabel}</button>
-        <button type="button" onClick={onDone}>Cancel</button>
-      </div>
-      {children}
-    </form>
-  );
-}
-
-function CreateBill({ date, onDone }: { date: string; onDone: () => void }) {
-  const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
-  const mutation = useMutation({
-    mutationFn: async (form: BillFormState) => {
-      const args = { json: { vendor: form.vendor, expectedAmount: parseRupeesToCents(form.expectedAmount), expectedInterval: form.expectedInterval, nextDueDate: form.nextDueDate } };
-      const res = await apiClient.bills.$post(args);
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return res.json();
-    },
-    onSuccess: () => {
-      showSuccess("Bill added");
-      queryClient.invalidateQueries({ queryKey: ["bills"] });
-      onDone();
-    },
-    onError: (err: Error) => {
-      setError(errorText(err));
-      showError(errorText(err));
-    },
-  });
-  return (
-    <>
-      <div className="row">
-        <h2>Add a bill</h2>
-        <button type="button" onClick={onDone}>Close</button>
-      </div>
-      <BillForm initial={{ vendor: "", expectedAmount: "", expectedInterval: "monthly", nextDueDate: date }} submitLabel="Save bill" onSubmit={(f) => { setError(null); mutation.mutate(f); }} onDone={onDone} error={error} />
-    </>
-  );
-}
-
-function EditBill({ bill, onDone }: { bill: Bill; onDone: () => void }) {
-  const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-
-  const mutation = useMutation({
-    mutationFn: async (form: BillFormState) => {
-      const args = {
-        param: { id: String(bill.id) },
-        json: { vendor: form.vendor, expectedAmount: parseRupeesToCents(form.expectedAmount), expectedInterval: form.expectedInterval, nextDueDate: form.nextDueDate },
-      };
-      const res = await apiClient.bills[":id"].$patch(args);
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return res.json();
-    },
-    onSuccess: () => {
-      showSuccess("Bill updated");
-      queryClient.invalidateQueries({ queryKey: ["bills"] });
-      onDone();
-    },
-    onError: (err: Error) => {
-      setError(errorText(err));
-      showError(errorText(err));
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: async () => {
-      const args = { param: { id: String(bill.id) } };
-      const res = await apiClient.bills[":id"].$delete(args);
-      if (!res.ok) throw await ApiError.fromResponse(res);
-    },
-    onSuccess: () => {
-      showSuccess("Bill deleted");
-      queryClient.invalidateQueries({ queryKey: ["bills"] });
-      onDone();
-    },
-    onError: (err) => showError(errorText(err)),
-  });
-
-  return (
-    <>
-      <div className="row">
-        <h2>{bill.vendor}</h2>
-        <button type="button" aria-label={`Close ${bill.vendor}`} onClick={onDone}>Close</button>
-      </div>
-      <BillForm
-        initial={{ vendor: bill.vendor, expectedAmount: String(bill.expectedAmount / 100), expectedInterval: bill.expectedInterval, nextDueDate: bill.nextDueDate }}
-        submitLabel="Save bill"
-        onSubmit={(f) => { setError(null); mutation.mutate(f); }}
-        onDone={onDone}
-        error={error}
-      >
-        <p className="support">Last reminder: {bill.lastReminderSentForDueDate ? shortDate(bill.lastReminderSentForDueDate) : "Not sent for this due date"} (read-only)</p>
-        {confirmingDelete ? (
-          <div className="notice" role="alertdialog" aria-label={`Delete the ${bill.vendor} bill`}>
-            <p>Delete the {bill.vendor} bill?</p>
-            <p className="form-error" role="alert">{deleteMutation.isError ? errorText(deleteMutation.error) : ""}</p>
-            <div className="actions">
-              <button type="button" className="danger solid" onClick={() => deleteMutation.mutate()}>Confirm</button>
-              <button type="button" onClick={() => setConfirmingDelete(false)}>Cancel</button>
-            </div>
-          </div>
-        ) : (
-          <button type="button" className="danger" onClick={() => setConfirmingDelete(true)}>Delete bill</button>
-        )}
-      </BillForm>
-    </>
-  );
-}
-
-function DueChip({ due, today }: { due: Due; today: string }) {
-  if (due.projected) return <span className="pill">Expected repeat</span>;
-  const diff = dayDiff(due.date, today);
-  if (diff < 0) return <span className="pill warm">This date has passed</span>;
-  return <span className="pill">{diff === 0 ? "Due today" : `Due in ${diff} day${diff === 1 ? "" : "s"}`}</span>;
-}
+const WINDOW = 14;
+const reduced = () => typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+type Start = { start: SheetMode; vendor?: string; date?: string; hint?: "pay" };
 
 export function Bills() {
-  const [creatingOn, setCreatingOn] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const todayDate = new Date();
-  const today = todayDate.toISOString().slice(0, 10);
-  const [cursor, setCursor] = useState({ y: todayDate.getUTCFullYear(), m: todayDate.getUTCMonth() });
-  const [selected, setSelected] = useState<string | null>(null);
+  const [today] = useState(todayIso);
+  const nowP = parts(today);
+  const [cursor, setCursor] = useState({ y: nowP.y, m: nowP.m });
+  const [sel, setSel] = useState<string | null>(null);
+  const [hov, setHov] = useState<string | null>(null);
+  const [marks, setMarks] = useState<Marks>({});
+  const [paying, setPaying] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const actions = useBillActions();
 
-  const billsQuery = useQuery({
-    queryKey: ["bills"],
-    queryFn: fetchBills,
-  });
+  const billsQuery = useQuery({ queryKey: ["bills"], queryFn: fetchBills });
+  const txQuery = useQuery({ queryKey: ["transactions"], queryFn: fetchTransactions });
+  useEffect(() => { if (billsQuery.isError) showError(errorText(billsQuery.error)); }, [billsQuery.isError, billsQuery.error]);
 
+  const bills = useMemo(() => [...(billsQuery.data ?? [])].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate) || a.id - b.id), [billsQuery.data]);
+  const history = useMemo(() => buildHistory(bills, txQuery.data), [bills, txQuery.data]);
+  const ctx: Ctx = useMemo(() => ({ today, marks, history, ready: !txQuery.isPending }), [today, marks, history, txQuery.isPending]);
+
+  /* ---------- the sheet: ?bill=<id> | new ---------- */
+  const raw = params.get("bill");
+  const billId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
+  const isNew = raw === "new";
+  const activeBill = billId != null ? bills.find((b) => b.id === billId) ?? null : null;
+  const wanted = isNew || activeBill != null;
+  const [mounted, setMounted] = useState(false);
+  const [skey, setSkey] = useState(0);
+  const last = useRef<Bill | null>(null);
+  if (activeBill) last.current = activeBill;
+  const startRef = useRef<Start>({ start: "detail" });
+  const pushed = useRef(false);
+  const trigger = useRef<HTMLElement | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { if (wanted) setMounted(true); }, [wanted]);
+  useEffect(() => { if (raw == null) pushed.current = false; }, [raw]);
+  // A ?bill that matches nothing is dropped once the bills are known.
   useEffect(() => {
-    if (billsQuery.isError) showError(errorText(billsQuery.error));
-  }, [billsQuery.isError, billsQuery.error]);
+    if (billsQuery.data && raw != null && !wanted && !mounted) setParams((p) => { const n = new URLSearchParams(p); n.delete("bill"); return n; }, { replace: true });
+  }, [billsQuery.data, raw, wanted, mounted, setParams]);
+  useEffect(() => {
+    pageRef.current?.toggleAttribute("inert", mounted);
+    document.documentElement.classList.toggle("bl-sheet-open", mounted);
+    return () => document.documentElement.classList.remove("bl-sheet-open");
+  }, [mounted]);
 
-  const billsList = useMemo(() => [...(billsQuery.data ?? [])].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate)), [billsQuery.data]);
+  const openWith = (value: string, s: Start, el?: HTMLElement | null) => {
+    startRef.current = s;
+    trigger.current = el ?? (document.activeElement as HTMLElement | null);
+    setSkey((k) => k + 1);
+    const replace = pushed.current;
+    pushed.current = true;
+    setParams((p) => { const n = new URLSearchParams(p); n.set("bill", value); return n; }, { replace });
+  };
+  const openBill = (b: Bill, el?: HTMLElement | null, s: Start = { start: "detail" }) => openWith(String(b.id), s, el);
+  const openNew = (vendor?: string, date?: string, el?: HTMLElement | null) => openWith("new", { start: "add", vendor, date }, el);
+  const closeSheet = useCallback(() => {
+    if (pushed.current) { pushed.current = false; navigate(-1); }
+    else setParams((p) => { const n = new URLSearchParams(p); n.delete("bill"); return n; }, { replace: true });
+  }, [navigate, setParams]);
+  const exited = useCallback(() => {
+    setMounted(false);
+    const t = trigger.current, id = last.current?.id;
+    requestAnimationFrame(() => {
+      const el = t && t.isConnected ? t : document.querySelector<HTMLElement>(`[data-bill-id="${id}"]`) ?? document.querySelector<HTMLElement>("[data-add-bill]");
+      el?.focus({ preventScroll: true });
+    });
+  }, []);
 
-  const header = (hideAdd: boolean) => (
-    <header className="page-header">
-      <div>
-        <h1>Know what is coming next.</h1>
-        <p>Expected payments, with enough time to make room.</p>
-      </div>
-      <div className="header-actions">
-        <Link className="btn" to="/log-transaction">+ Add transaction</Link>
-        {!hideAdd && <button type="button" className="primary" onClick={() => setCreatingOn(today)}>+ Add bill</button>}
-      </div>
+  /* ---------- changes ---------- */
+  const undoPay = async (b: Bill, from: string) => {
+    try {
+      await actions.change(b.id, { nextDueDate: from });
+      setMarks((m) => { const n = { ...m }; delete n[b.id]; return n; });
+    } catch (err) { showError(errorText(err)); }
+  };
+  // Mark as paid moves the saved date to the next one (a PATCH), with an Undo. A date we can't work out is asked for.
+  const pay = (b: Bill) => {
+    if (paying != null) return;
+    const next = nextAfterPay(b, today);
+    if (!next) { openBill(b, null, { start: "edit", hint: "pay" }); return; }
+    const from = b.nextDueDate;
+    const go = async () => {
+      try {
+        await actions.change(b.id, { nextDueDate: next }, () => setMarks((m) => ({ ...m, [b.id]: { for: from, on: today } })));
+        toast(`${b.vendor} paid · next due ${short(next)}`, { duration: 8000, action: { label: "Undo", onClick: () => { void undoPay(b, from); } } });
+      } catch (err) { showError(errorText(err)); }
+      finally { setPaying(null); }
+    };
+    setPaying(b.id);
+    if (reduced()) void go(); else setTimeout(() => { void go(); }, 420);
+  };
+  const save = async (bill: Bill | null, patch: Partial<BillInput>) => {
+    if (bill) {
+      if (!Object.keys(patch).length) return;
+      await actions.change(bill.id, patch);
+      showSuccess(`Saved ${patch.vendor ?? bill.vendor}`);
+      return;
+    }
+    const made = await actions.create(patch as BillInput);
+    showSuccess(`Added ${made.vendor} · next due ${short(made.nextDueDate)}`);
+    closeSheet();
+  };
+  const remove = async (bill: Bill) => {
+    await actions.remove(bill.id);
+    showSuccess(`Deleted ${bill.vendor}`);
+    closeSheet();
+  };
+  const suggestions = useMemo(() => suggest(txQuery.data, bills, today), [txQuery.data, bills, today]);
+  const addSuggested = async (s: Suggestion) => {
+    setAdding(true);
+    try {
+      const made = await actions.create({ vendor: s.vendor, expectedAmount: s.amount, expectedInterval: "monthly", nextDueDate: s.nextDueDate });
+      showSuccess(`Added ${made.vendor} · next due ${short(made.nextDueDate)}`);
+    } catch (err) { showError(errorText(err)); }
+    finally { setAdding(false); }
+  };
+
+  /* ---------- the month on screen ---------- */
+  const { y, m } = cursor;
+  const isCur = y === nowP.y && m === nowP.m;
+  const aheadNow = (y * 12 + m) - (nowP.y * 12 + nowP.m);
+  const items = useMemo(() => monthItems(bills, y, m, ctx), [bills, y, m, ctx]);
+  const curItems = useMemo(() => (isCur ? items : monthItems(bills, nowP.y, nowP.m, ctx)), [isCur, items, bills, nowP.y, nowP.m, ctx]);
+  const win = useMemo(() => windowItems(bills, WINDOW, ctx), [bills, ctx]);
+  const winEnd = addDays(today, WINDOW - 1);
+  const s = sum(items);
+  const winTotal = win.reduce((n, i) => n + i.bill.expectedAmount, 0);
+  const mon = monthName(m);
+
+  const viewFor = (d: string | null): ListView => (d ? { kind: "day", date: d, items: items.filter((i) => i.date === d) } : isCur ? { kind: "win", items: win } : { kind: "month", items });
+  const view = viewFor(hov ?? sel);
+  const settled = viewFor(sel);
+  const nextBeyond = bills.map((b) => b.nextDueDate).filter((d) => d > winEnd).sort()[0] ?? null;
+  const hits = [...new Map([...win, ...curItems].filter((i) => i.kind !== "paid" && !i.projected).map((i) => [i.bill.id, i])).values()];
+
+  const goMonth = (delta: number) => {
+    const t = shiftMonth(y, m, delta), ahead = (t.y * 12 + t.m) - (nowP.y * 12 + nowP.m);
+    if (ahead < 0 || ahead > MAX_AHEAD) return;
+    setCursor(t); setSel(null); setHov(null);
+  };
+  const pick = (date: string) => { setSel((cur) => (cur === date ? null : date)); setHov(null); };
+
+  /* ---------- the page ---------- */
+  const head = (add: boolean) => (
+    <header className="bl-head">
+      <h1 className="bl-title">Bills <span>· by date</span></h1>
+      {add && <button type="button" className="bl-btn primary" data-add-bill onClick={(e) => openNew(undefined, sel ?? undefined, e.currentTarget)}><PlusIcon /> Add a bill</button>}
     </header>
   );
 
+  let body: React.ReactNode;
   if (billsQuery.isPending) {
-    return (
-      <div className="dp dpB">
-        {header(true)}
-        <BusyBlock testId="bills-skeleton" title="Getting your captured details." copy="No figures are shown until your data is ready." />
-      </div>
+    return <div className="nd bl"><BillsSkeleton /></div>;
+  } else if (billsQuery.isError) {
+    body = <>{head(false)}<LoadError message={errorText(billsQuery.error)} onRetry={() => void billsQuery.refetch()} /></>;
+  } else if (!bills.length) {
+    body = (
+      <>
+        {head(true)}
+        <FirstRun suggestions={suggestions} busy={adding} onQuick={(v) => openNew(v)} onAdd={() => openNew()} onSuggest={(x) => void addSuggested(x)} />
+      </>
+    );
+  } else {
+    body = (
+      <>
+        {head(true)}
+        <Tiles month={mon} isCur={isCur} paid={s.paid} toPay={s.toPay} total={s.total} toPayN={s.toPayN} winTotal={winTotal} winN={win.length} from={today} to={winEnd} windowDays={WINDOW} />
+        <p className="bl-sr" role="status">{settled.kind === "day" ? long(settled.date!) : settled.kind === "win" ? `Next ${WINDOW} days` : `All of ${mon}`}: {settled.items.length} {settled.items.length === 1 ? "bill" : "bills"}</p>
+        <div className="bl-g">
+          <div className="bl-l">
+            <CalendarCard y={y} m={m} today={today} isCur={isCur} windowDays={WINDOW} items={items} sel={sel} canPrev={aheadNow > 0} canNext={aheadNow < MAX_AHEAD} onPick={pick} onHover={setHov} onMonth={goMonth} />
+            <LooksPaidCard items={hits} ctx={ctx} onPay={pay} />
+          </div>
+          <ListCard view={view} ctx={ctx} monthLabel={mon} windowDays={WINDOW} isCur={isCur} pinned={sel != null} paying={paying} nextBeyond={nextBeyond} onUnpick={() => { setSel(null); setHov(null); }} onOpen={(b, el) => openBill(b, el)} onPay={pay} />
+        </div>
+      </>
     );
   }
 
-  if (billsQuery.isError) {
-    return (
-      <div className="dp dpB">
-        {header(true)}
-        <ErrorBlock title="We could not load your bills." message={errorText(billsQuery.error)} onRetry={() => billsQuery.refetch()} />
-      </div>
-    );
-  }
-
-  const createDrawer = (
-    <DraftDrawer className="drawer" open={creatingOn !== null} label="Add a bill" onClose={() => setCreatingOn(null)}>
-      {creatingOn !== null && <CreateBill key={creatingOn} date={creatingOn} onDone={() => setCreatingOn(null)} />}
-    </DraftDrawer>
-  );
-
-  if (billsList.length === 0) {
-    return (
-      <div className="dp dpB">
-        {header(true)}
-        <EmptyBlock title="A clear place for your next bill." copy="There are no scheduled bills yet. Saved bills show up here as a calendar." art="bills-due">
-          <button type="button" className="primary" onClick={() => setCreatingOn(today)}>Add bill</button>
-        </EmptyBlock>
-        {createDrawer}
-      </div>
-    );
-  }
-
-  const { y, m } = cursor;
-  const isCurrent = y === todayDate.getUTCFullYear() && m === todayDate.getUTCMonth();
-  const monthDue = dueIn(billsList, y, m);
-  const lead = new Date(Date.UTC(y, m, 1)).getUTCDay();
-  const total = daysInMonth(y, m);
-  const weekEnd = addDays(today, 6);
-  const weekDue = [
-    ...dueIn(billsList, todayDate.getUTCFullYear(), todayDate.getUTCMonth()),
-    ...(weekEnd.slice(0, 7) !== today.slice(0, 7) ? dueIn(billsList, Number(weekEnd.slice(0, 4)), Number(weekEnd.slice(5, 7)) - 1) : []),
-  ].filter((d) => d.date >= today && d.date <= weekEnd);
-  const stillDue = monthDue.filter((d) => !isCurrent || d.date >= today).reduce((n, d) => n + d.bill.expectedAmount, 0);
-  const weekTotal = weekDue.reduce((n, d) => n + d.bill.expectedAmount, 0);
-  const effectiveSelected = selected ?? (isCurrent ? today : iso(y, m, 1));
-  const selectedDue = monthDue.filter((d) => d.date === effectiveSelected);
-  const selectedDay = Number(effectiveSelected.slice(8, 10));
-  const editing = billsList.find((b) => b.id === editingId) ?? null;
-  const railMonths = [-2, -1, 0, 1, 2, 3].map((d) => {
-    const t = y * 12 + m + d;
-    return { y: Math.floor(t / 12), m: ((t % 12) + 12) % 12 };
-  });
-  const upcoming = billsList.filter((b) => b.nextDueDate >= today);
-  let running = 0;
-
-  const goTo = (target: { y: number; m: number }) => {
-    setCursor(target);
-    setSelected(null);
-  };
-
+  const shownBill = activeBill ?? last.current;
   return (
-    <div className="dp dpB">
-      {header(false)}
-
-      <nav className="month-rail" aria-label="Month">
-        <span>{y}</span>
-        {railMonths.map((r) => (
-          <button key={`${r.y}-${r.m}`} type="button" aria-pressed={r.y === y && r.m === m} onClick={() => goTo(r)}>
-            {monthShort(r.y, r.m)}{r.y !== y ? ` ’${String(r.y).slice(2)}` : ""}
-          </button>
-        ))}
-      </nav>
-
-      <div className="workspace">
-        <section aria-label="Bills calendar">
-          <div className="answer">
-            <h2>{monthLong(y, m)} at a glance.</h2>
-            <p>Choose a day to see what is scheduled.</p>
-          </div>
-          <div className="calendar-total">
-            <span>Due this week · {shortDate(today)}–{shortDate(weekEnd)}<b>{formatCents(weekTotal)}</b></span>
-            <span>{isCurrent ? `Still due ${monthLong(y, m)}` : `Due in ${monthLong(y, m)}`}<b>{formatCents(stillDue)}</b></span>
-          </div>
-
-          <div className="calendar">
-            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => <span key={d} className="weekday" aria-hidden="true">{d}</span>)}
-            {Array.from({ length: lead }, (_, i) => <span key={`b${i}`} aria-hidden="true" />)}
-            {Array.from({ length: total }, (_, i) => {
-              const day = i + 1;
-              const date = iso(y, m, day);
-              const due = monthDue.filter((d) => d.date === date);
-              const first = due[0];
-              const overdue = due.some((d) => !d.projected && d.date < today);
-              const isSelected = date === effectiveSelected;
-              return (
-                <button
-                  key={date}
-                  type="button"
-                  aria-pressed={isSelected}
-                  aria-label={`${day} ${monthLong(y, m)}${due.length ? `: ${due.map((d) => `${d.bill.vendor}${d.projected ? " (expected)" : ""}`).join(", ")}` : ""}${date === today ? ", today" : ""}`}
-                  className={`${isSelected ? "selected" : ""} ${due.length ? "has-bill" : ""} ${overdue ? "overdue" : ""} ${date === today ? "today" : ""}`}
-                  onClick={() => setSelected(date)}
-                >
-                  <b>{day}</b>
-                  {first && <span className="cal-vendor">{first.bill.vendor}{due.length > 1 ? ` +${due.length - 1}` : ""}</span>}
-                  {first && <span>{first.projected ? "Expected" : "Due"}</span>}
-                </button>
-              );
-            })}
-          </div>
-          <p className="support section-gap">Violet: due · Orange: date has passed · Outline: today · "Expected" is a repeat projected from how often the bill recurs.</p>
-        </section>
-
-        <aside className="quiet-panel" aria-label="Selected day">
-          <Art name="bills-due" />
-          <h2>{selectedDay} {monthLong(y, m)}</h2>
-          {selectedDue.length ? selectedDue.map((d) => (
-            <div key={`${d.bill.id}-${d.date}`} className="bill-row">
-              <div>
-                <strong>{d.bill.vendor}</strong>
-                <p>{formatCents(d.bill.expectedAmount)} · {shortDate(d.date)} · {d.bill.expectedInterval}</p>
-                <DueChip due={d} today={today} />
-              </div>
-              <div className="actions"><button type="button" onClick={() => setEditingId(d.bill.id)}>Edit</button></div>
-            </div>
-          )) : <p>Nothing due on this day.</p>}
-          <button type="button" onClick={() => setCreatingOn(effectiveSelected)}>Add bill on this day</button>
-          <p>These are reminders, not confirmed payments. A bill counts as spending when you record or capture the payment.</p>
-          <details>
-            <summary>Running scheduled amount</summary>
-            {upcoming.map((b) => {
-              running += b.expectedAmount;
-              return <p key={b.id}>{shortDate(b.nextDueDate)}: {formatCents(running)} due cumulatively</p>;
-            })}
-            {upcoming.length === 0 && <p>No saved due dates ahead.</p>}
-            <p>No opening bank balance is available.</p>
-          </details>
-        </aside>
-      </div>
-
-      <DraftDrawer className="drawer" open={editing !== null} label={editing ? `Edit ${editing.vendor}` : "Edit bill"} onClose={() => setEditingId(null)}>
-        {editing && <EditBill key={editing.id} bill={editing} onDone={() => setEditingId(null)} />}
-      </DraftDrawer>
-      {createDrawer}
-    </div>
+    <>
+      <div className="nd bl" ref={pageRef}>{body}</div>
+      {createPortal(
+        <div className="nd bl-layer">
+          {mounted && (isNew || shownBill) && (
+            <BillSheet
+              key={skey}
+              bill={isNew ? null : shownBill}
+              start={startRef.current.start}
+              vendor={startRef.current.vendor}
+              date={startRef.current.date}
+              hint={startRef.current.hint}
+              open={wanted}
+              ctx={ctx}
+              onClose={closeSheet}
+              onExited={exited}
+              onPay={pay}
+              onSave={save}
+              onDelete={remove}
+            />
+          )}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
