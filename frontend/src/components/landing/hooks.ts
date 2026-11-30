@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 export const clamp = (v: number, min = 0, max = 1) => Math.min(max, Math.max(min, v));
 export const easeOut = (t: number) => 1 - Math.pow(1 - t, 4);
@@ -35,6 +35,75 @@ export function useArmed() {
     return () => { live = false; cancelAnimationFrame(frame); };
   }, []);
   return armed;
+}
+
+type LiveOptions = { enabled: boolean; first?: number; threshold?: number };
+
+/**
+ * A demo loop that only runs when it should: while the element is on screen, while the mouse is not over it and focus is
+ * not inside it, and only until `stop()` is called (the visitor's first interaction, which ends it for good).
+ * `step(n)` may be async; the next one is scheduled `ms` after it settles.
+ */
+export function useLive(ref: RefObject<HTMLElement>, step: (n: number) => Promise<void> | void, ms: number, { enabled, first = 1200, threshold = .35 }: LiveOptions) {
+  const stepRef = useRef(step);
+  useEffect(() => { stepRef.current = step; });
+  const live = useRef({ stopped: false, n: 0, timer: 0 });
+  const stop = useCallback(() => { live.current.stopped = true; window.clearTimeout(live.current.timer); }, []);
+
+  useEffect(() => {
+    const el = ref.current, s = live.current;
+    if (!el || !enabled || s.stopped) return;
+    let visible = false, hold = false, running = false, io: IntersectionObserver | undefined;
+    const go = (delay: number) => {
+      window.clearTimeout(s.timer);
+      if (s.stopped || !visible || hold) return;
+      s.timer = window.setTimeout(() => {
+        if (s.stopped || !visible || hold) return;
+        if (document.hidden) { go(ms); return; }
+        running = true;
+        Promise.resolve().then(() => stepRef.current(s.n++)).catch(() => undefined).then(() => { running = false; go(ms); });
+      }, delay);
+    };
+    const hover = (on: boolean) => (e: PointerEvent) => { if (e.pointerType !== "mouse") return; hold = on; if (on) window.clearTimeout(s.timer); else if (!running) go(700); };
+    const focus = (on: boolean) => () => { hold = on; if (on) window.clearTimeout(s.timer); else if (!running) go(700); };
+    const enter = hover(true), leave = hover(false), focusIn = focus(true), focusOut = focus(false);
+    if (typeof IntersectionObserver === "undefined") { visible = true; go(first); }
+    else {
+      io = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) go(s.n ? 500 : first); else window.clearTimeout(s.timer); }, { threshold });
+      io.observe(el);
+    }
+    el.addEventListener("pointerenter", enter); el.addEventListener("pointerleave", leave);
+    el.addEventListener("focusin", focusIn); el.addEventListener("focusout", focusOut);
+    return () => {
+      window.clearTimeout(s.timer); io?.disconnect();
+      el.removeEventListener("pointerenter", enter); el.removeEventListener("pointerleave", leave);
+      el.removeEventListener("focusin", focusIn); el.removeEventListener("focusout", focusOut);
+    };
+  }, [ref, enabled, ms, first, threshold]);
+  return stop;
+}
+
+const IDLE_MS = 8000;
+/**
+ * Calls `reset` once the visitor has left a demo alone for 8 s. Call the returned `arm` after each interaction.
+ * It waits while keyboard focus is still inside the tile.
+ */
+export function useIdleReset(tile: RefObject<HTMLElement>, reset: () => void) {
+  const resetRef = useRef(reset);
+  useEffect(() => { resetRef.current = reset; });
+  const timer = useRef(0);
+  const arm = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(function fire() {
+      const active = document.activeElement;
+      let typing = false;
+      try { typing = !!active && !!tile.current?.contains(active) && active.matches(":focus-visible"); } catch { /* old engines lack :focus-visible */ }
+      if (typing) { timer.current = window.setTimeout(fire, IDLE_MS); return; }
+      resetRef.current();
+    }, IDLE_MS);
+  }, [tile]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return arm;
 }
 
 /** The page takes its colours from the local time of day. */

@@ -14,8 +14,8 @@ export function Faq() {
     tabs.current[to]?.focus();
   };
   return <div className="wrap"><section className="faq" id="faq" aria-labelledby="faq-title">
-    <Reveal as="h2" className="sh" id="faq-title">Your inbox stays yours.</Reveal>
-    <Reveal as="p" className="fnote" delay={70}>Your inbox is read, never written to. NayaSpend is independent of NayaPay, and your data leaves with you.</Reveal>
+    <Reveal as="h2" className="sh" id="faq-title">Questions, answered.</Reveal>
+    <Reveal as="p" className="fnote" delay={70}>Everything people ask before they connect Gmail.</Reveal>
     <Reveal className="qa">
       <div className="qa-list" role="tablist" aria-orientation="vertical" aria-label="Questions">
         {FAQS.map(({ q }, i) => <button key={q} ref={el => { tabs.current[i] = el; }} type="button" role="tab" id={`faq-tab-${i}`} aria-controls={`faq-panel-${i}`}

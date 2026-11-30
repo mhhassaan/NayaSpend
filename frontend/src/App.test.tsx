@@ -42,7 +42,7 @@ describe("App routing", () => {
 
 test("welcome renders the public landing page outside AppShell", () => {
   renderAt("/welcome");
-  expect(screen.getByRole("heading", { level: 1, name: /Spending happens\.\s*Clarity follows\./ })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "Your monthly NayaPay spending, sorted for you." })).toBeInTheDocument();
   expect(screen.queryByRole("navigation", { name: /primary/i })).not.toBeInTheDocument();
 });
 

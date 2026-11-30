@@ -1,0 +1,77 @@
+/* Scroll companion: a slim progress path under the sticky header with a runner that walks along it and reacts per section.
+   Transform and opacity only. Hover is gated to fine pointers. */
+.landing .nlane{--pad:40px;--wh:40px;position:fixed;left:0;right:0;top:0;height:var(--lane);z-index:29;opacity:0;transform:translateY(-8px);pointer-events:none;touch-action:pan-y;cursor:pointer;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 84%,transparent),color-mix(in srgb,var(--bg) 62%,transparent));-webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5);box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent);
+  transition:opacity 240ms var(--ease-out),transform 240ms var(--ease-out)}
+.landing .nlane.show{opacity:1;transform:none;pointer-events:auto}
+.landing .nlane:focus{outline:none}
+.landing .nlane:focus-visible{outline:2px solid var(--ink);outline-offset:-3px}
+.landing .np-line{position:absolute;left:var(--pad);right:var(--pad);bottom:12px;height:4px;border-radius:4px;overflow:hidden;background:linear-gradient(90deg,#c4b8ff66,#ffc6d466 55%,#ff501866);transform-origin:50% 100%;transition:transform 160ms var(--ease-out)}
+.landing .nlane.drag .np-line{transform:scaleY(1.6)}
+.landing .np-fill{display:block;height:100%;width:100%;transform-origin:left;transform:scaleX(0);background:linear-gradient(90deg,#c4b8ff,#ffc6d4 50%,#ff5018)}
+.landing .np-ticks{position:absolute;left:var(--pad);right:var(--pad);bottom:10px;height:8px;pointer-events:none}
+.landing .np-ticks i{position:absolute;top:0;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--bg);border:2px solid var(--lilac);transition:background-color 160ms,border-color 160ms}
+.landing .np-ticks i.on{background:var(--orange);border-color:var(--orange)}
+.landing .np-ghost{position:absolute;left:0;bottom:8px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--ink);opacity:0;transform:scale(.6);transition:opacity 120ms var(--ease-out);pointer-events:none}
+
+.landing .np-walker{position:absolute;left:0;bottom:15px;width:calc(var(--wh) * .71);height:var(--wh);will-change:transform;pointer-events:none}
+.landing .np-sq,.landing .np-lean,.landing .np-flip{position:absolute;inset:0}
+.landing .np-sq,.landing .np-lean{transform-origin:50% 100%}
+.landing .np-flip{transition:transform 180ms var(--ease-out)}
+.landing .np-flip img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 3px 3px #381d2a38)}
+.landing .np-flip .rf2{opacity:0}
+.landing .nlane.walk .rf1{animation:np-fa 380ms steps(1) infinite}
+.landing .nlane.walk .rf2{animation:np-fb 380ms steps(1) infinite}
+@keyframes np-fa{0%{opacity:1}50%{opacity:0}}
+@keyframes np-fb{0%{opacity:0}50%{opacity:1}}
+.landing .np-q{position:absolute;left:55%;top:-14px;font:800 15px/1 Poppins,sans-serif;color:var(--orange);opacity:0;transform:scale(.7);transition:opacity 160ms,transform 200ms var(--ease-out)}
+.landing .nlane[data-react=confused] .np-q,.landing .nlane[data-react=curious] .np-q{opacity:1;transform:none;animation:np-bob 900ms ease-in-out infinite}
+@keyframes np-bob{0%,100%{translate:0 0}50%{translate:0 -3px}}
+/* reactions are decorative loops on their own layers, so the scroll movement is never touched */
+.landing .nlane[data-react=confused] .np-sq{animation:np-wobble 1.5s ease-in-out infinite}
+.landing .nlane[data-react=cheer] .np-sq{animation:np-cheer 560ms var(--ease-out) infinite}
+.landing .nlane[data-react=cheer2] .np-sq{animation:np-cheer 760ms var(--ease-out) infinite}
+.landing .nlane[data-react=thumb] .np-sq{animation:np-cheer 900ms var(--ease-out) 2}
+.landing .nlane[data-react=count] .np-sq{animation:np-nod 700ms ease-in-out infinite}
+@keyframes np-wobble{0%,100%{transform:rotate(0)}25%{transform:rotate(-8deg)}75%{transform:rotate(8deg)}}
+@keyframes np-cheer{0%,100%{transform:translateY(0) scale(1,1)}20%{transform:translateY(0) scale(1.08,.9)}55%{transform:translateY(-9px) scale(.96,1.06)}}
+@keyframes np-nod{0%,100%{transform:rotate(0)}50%{transform:rotate(4deg)}}
+.landing .np-badge{position:absolute;opacity:0;transform:scale(.6);transition:opacity 140ms var(--ease-out),transform 260ms cubic-bezier(.34,1.56,.64,1);pointer-events:none}
+.landing .np-lock{right:-16px;bottom:2px;width:22px;height:22px}
+.landing .np-lock img{width:100%;height:100%}
+.landing .np-thumb{right:-18px;top:-6px;width:22px;height:22px;color:var(--orange)}
+.landing .np-thumb svg{width:100%;height:100%}
+.landing .nlane[data-react=lock] .np-lock,.landing .nlane[data-react=thumb] .np-thumb{opacity:1;transform:none}
+
+/* the bubble hangs below the path, centred under the runner */
+.landing .np-bubble{position:absolute;top:calc(100% + 8px);left:0;max-width:calc(100vw - 16px);padding:9px 14px 9px 12px;border-radius:14px;background:var(--ink);color:var(--bg);font:600 14px/1.25 'DM Sans',sans-serif;display:flex;align-items:center;gap:8px;white-space:nowrap;
+  opacity:0;visibility:hidden;transform:translate3d(var(--bx,0),-4px,0) scale(.96);transform-origin:var(--ax,20px) 0;transition:opacity 160ms var(--ease-out),transform 200ms var(--ease-out),visibility 0s linear 200ms;pointer-events:none;box-shadow:0 10px 24px -12px #381d2a88,0 0 0 1px color-mix(in srgb,var(--bg) 14%,transparent)}
+.landing .np-bubble.on{opacity:1;visibility:visible;transform:translate3d(var(--bx,0),0,0) scale(1);transition-delay:0s}
+.landing .np-bubble::before{content:"";position:absolute;top:-5px;left:var(--ax,20px);width:12px;height:12px;margin-left:-6px;background:var(--ink);transform:rotate(45deg);border-radius:2px}
+.landing .np-bq{font:800 20px/1 Poppins,sans-serif;color:var(--pink)}
+.landing .np-cn{font:800 18px/1 Poppins,sans-serif;color:var(--pink);min-width:.7em;text-align:center}
+.landing .np-bubble img{width:22px;height:22px}
+.landing .np-bubble svg{width:20px;height:20px;color:var(--pink)}
+.landing .np-tag{position:absolute;top:calc(100% + 6px);left:0;height:28px;padding:0 11px;border-radius:9px;background:var(--bg);color:var(--ink);font:600 13px/28px 'DM Sans',sans-serif;white-space:nowrap;box-shadow:0 8px 20px -10px #381d2a88,0 0 0 1px #381d2a14;opacity:0;pointer-events:none;transition:opacity 120ms var(--ease-out)}
+
+@media (hover:hover) and (pointer:fine){
+  .landing .nlane.hov .np-ghost{opacity:.9;transform:none}
+  .landing .nlane.hov .np-tag{opacity:1}
+}
+@media(max-width:768px){
+  .landing .nlane{--pad:22px;--wh:34px}
+  .landing .np-line{bottom:9px}
+  .landing .np-walker{bottom:12px}
+  .landing .np-ticks{bottom:7px}
+  .landing .np-bubble{font-size:13px;padding:8px 12px}
+  .landing .np-tag{display:none}
+}
+/* reduced motion: a still runner, nothing loops, instant jumps */
+.landing .nlane[data-rm]{transform:none;transition:opacity 160ms linear}
+.landing .nlane[data-rm] .np-sq,.landing .nlane[data-rm] .np-q,.landing .nlane[data-rm] .rf1,.landing .nlane[data-rm] .rf2{animation:none!important}
+.landing .nlane[data-rm] .np-flip,.landing .nlane[data-rm] .np-badge,.landing .nlane[data-rm] .np-bubble,.landing .nlane[data-rm] .np-q,.landing .nlane[data-rm] .np-line{transition:opacity 160ms linear;transform:none}
+.landing .nlane[data-rm] .np-bubble,.landing .nlane[data-rm] .np-bubble.on{transform:translate3d(var(--bx,0),0,0)}
+@media(prefers-reduced-motion:reduce){
+  .landing .nlane{transform:none;transition:opacity 160ms linear}
+  .landing .nlane .np-sq,.landing .nlane .np-q,.landing .nlane .rf1,.landing .nlane .rf2{animation:none!important}
+}

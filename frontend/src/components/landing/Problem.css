@@ -1,0 +1,37 @@
+/* The five worry cards. The figure stays blurred; a spotlight clears it under the pointer or a dragging finger.
+   A click does not reveal anything: the card shakes and question marks pop off its top edge. */
+.landing .pain{position:relative;touch-action:pan-y;-webkit-user-select:none;user-select:none;cursor:default}
+.landing.js .pain.rv.in{transition:opacity var(--dur,600ms) var(--ease-out) var(--delay,0ms),transform 200ms var(--ease-out),box-shadow 220ms var(--ease-out)}
+.landing .pain:focus-visible{outline:2px solid var(--accent-text);outline-offset:3px}
+.landing .pain .st{font:600 13px/1.3 'DM Sans';color:#b3300a;transition:opacity 220ms var(--ease-out),transform 320ms var(--ease-out),color 220ms var(--ease-out)}
+.landing .pain.peek .st{color:var(--ink)}
+.landing .pain.sw .st{opacity:0;transform:translateY(4px)}
+.landing .pain .amt{opacity:.72;font-variant-numeric:tabular-nums}
+.landing .pain .amtw{position:relative;display:inline-block;max-width:100%}
+/* the sharp copy sits over the blurred one and is only visible through a soft circle at the pointer */
+.landing .pain .amt.sharp{position:absolute;left:0;top:0;filter:none;opacity:0;pointer-events:none;color:var(--ink);transition:opacity 220ms var(--ease-out);-webkit-mask-image:radial-gradient(circle 78px at var(--mx,-300px) var(--my,-300px),#000 38%,transparent 100%);mask-image:radial-gradient(circle 78px at var(--mx,-300px) var(--my,-300px),#000 38%,transparent 100%)}
+.landing .pain.peek .amt.sharp{opacity:1}
+
+/* the push back */
+.landing .pain.resist-a{animation:landing-resist-a 360ms var(--ease-out)}
+.landing .pain.resist-b{animation:landing-resist-b 360ms var(--ease-out)}
+@keyframes landing-resist-a{0%{transform:scale(.98)}22%{transform:translateX(-6px) scale(.98)}44%{transform:translateX(5px) scale(.99)}66%{transform:translateX(-3px)}84%{transform:translateX(2px)}100%{transform:none}}
+@keyframes landing-resist-b{0%{transform:scale(.98)}22%{transform:translateX(-6px) scale(.98)}44%{transform:translateX(5px) scale(.99)}66%{transform:translateX(-3px)}84%{transform:translateX(2px)}100%{transform:none}}
+.landing .pain .qm{position:absolute;left:var(--x);top:-4px;display:grid;place-items:center;width:var(--s,30px);height:var(--s,30px);border-radius:50%;background:var(--c);color:var(--qc,var(--ink));font:600 var(--f,16px)/1 Poppins;font-style:normal;pointer-events:none;box-shadow:0 6px 14px #381d2a24;opacity:0;animation:landing-qmark 700ms var(--ease-out) var(--d,0ms) both}
+@keyframes landing-qmark{0%{opacity:0;transform:translate3d(0,6px,0) scale(.6) rotate(0)}22%{opacity:1}100%{opacity:0;transform:translate3d(var(--dx,0px),-46px,0) scale(1) rotate(var(--r,8deg))}}
+
+.landing .sl .tch{display:none}
+@media(hover:none),(pointer:coarse){
+ .landing .sl .hov{display:none}
+ .landing .sl .tch{display:inline}
+}
+
+@media(prefers-reduced-motion:reduce){
+ .landing .pain.resist-a{animation:landing-resist-pulse 300ms linear}
+ .landing .pain.resist-b{animation:landing-resist-pulse-b 300ms linear}
+ @keyframes landing-resist-pulse{0%,100%{opacity:1}40%{opacity:.7}}
+ @keyframes landing-resist-pulse-b{0%,100%{opacity:1}40%{opacity:.7}}
+ .landing .pain .qm{animation:landing-qmark-fade 700ms linear var(--d,0ms) both;top:-6px}
+ @keyframes landing-qmark-fade{0%,100%{opacity:0}25%,70%{opacity:1}}
+ .landing .pain .amt.sharp{transition:opacity 120ms linear}
+}

@@ -1,12 +1,13 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useReducedMotion } from "motion/react";
-import { Bento } from "../components/landing/Bento";
 import { Faq } from "../components/landing/Faq";
+import { Features } from "../components/landing/Features";
 import { Footer } from "../components/landing/Footer";
 import { Hero } from "../components/landing/Hero";
 import { HowItWorks } from "../components/landing/HowItWorks";
 import { Problem } from "../components/landing/Problem";
-import { ScrollMascotBar } from "../components/landing/ScrollMascotBar";
+import { ScrollPath } from "../components/landing/ScrollPath";
+import { Trust } from "../components/landing/Trust";
 import { Tour } from "../components/landing/Tour";
 import { timeOfDayTheme, useAura } from "../components/landing/hooks";
 import { LogoMark } from "../components/landing/primitives";
@@ -33,7 +34,7 @@ export function Landing() {
         <a className="btn p cta" href="/login">Sign in with Google</a>
       </nav>
     </div></header>
-    <main><Hero reduce={reduce} /><Problem reduce={reduce} /><Tour /><Bento /><HowItWorks /><Faq /><Footer reduce={reduce} /></main>
-    <ScrollMascotBar reduce={reduce} lenis={lenis} />
+    <main><Hero reduce={reduce} /><Problem reduce={reduce} /><Tour reduce={reduce} lenis={lenis} /><Features reduce={reduce} /><Trust /><HowItWorks /><Faq /><Footer reduce={reduce} /></main>
+    <ScrollPath reduce={reduce} lenis={lenis} />
   </div>;
 }
