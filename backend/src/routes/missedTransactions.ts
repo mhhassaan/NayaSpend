@@ -16,7 +16,7 @@ export const missedTransactionsRoutes = new Hono<{ Bindings: Env; Variables: { u
   .onError(requestErrorHandler)
   .use(requireAuth)
   .post("/", async (c) => {
-  let body: { vendorRaw?: unknown; amountCents?: unknown; date?: unknown };
+  let body: { vendorRaw?: unknown; amountCents?: unknown; date?: unknown; direction?: unknown; category?: unknown };
   try {
     body = requireObject(await c.req.json());
   } catch {
@@ -29,6 +29,8 @@ export const missedTransactionsRoutes = new Hono<{ Bindings: Env; Variables: { u
       vendorRaw: String(body.vendorRaw ?? ""),
       amountCents: Number(body.amountCents),
       date: String(body.date ?? ""),
+      ...(body.direction === undefined ? {} : { direction: body.direction as "in" | "out" }),
+      ...(body.category === undefined || body.category === null ? {} : { category: String(body.category) }),
     }, c.get("user").id, suggestionContext(c));
     return c.json(result, 201);
   } catch (err) {

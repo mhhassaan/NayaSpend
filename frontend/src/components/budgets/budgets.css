@@ -13,7 +13,8 @@ html[data-mode="dark"] .bd, html[data-mode="dark"] .bd-layer { --bad: #ff8f7e; -
 .bd a, .bd button, .bd-layer a, .bd-layer button { text-decoration: none; }
 .bd :focus-visible, .bd-layer :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bd .bd-sr, .bd-layer .bd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.bd h1, .bd h2, .bd h3, .bd p, .bd-layer h1, .bd-layer h2, .bd-layer p { margin: 0; }
+/* zero-specificity reset, so class rules (headings like .x-sh with margin-bottom) keep their own spacing */
+:where(.bd) :where(h1, h2, h3, p), :where(.bd-layer) :where(h1, h2, p) { margin: 0; }
 .bd h2, .bd-layer h2 { text-wrap: balance; }
 .bd .nd-greet { font-size: 22px; }
 .bd .nd-head { margin-bottom: 14px; }

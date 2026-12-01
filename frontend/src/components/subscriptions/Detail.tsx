@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type FormEvent } from "react";
 import { asset, Icon, iconName, kOf } from "./art";
+import { DateField } from "../DateField";
 import { Ring } from "./Ring";
 import type { SubscriptionActions } from "./useSubscriptionActions";
 import {
@@ -118,7 +119,7 @@ function EditForm({ s, actions, onClose }: { s: Row; actions: SubscriptionAction
           </select>
         </label>
       </div>
-      <label className="sp-fld"><span>{trial ? "Trial ends" : "Next charge"}</span><input name="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+      <div className="sp-fld"><span>{trial ? "Trial ends" : "Next charge"}</span><DateField label={trial ? "Trial ends" : "Next charge"} name="date" value={date} onChange={setDate} /></div>
       <p className="sp-err" role="alert">{err || own}</p>
       <div className="sp-row3"><button type="submit" className="sp-btn sp-primary sp-sm" disabled={actions.busy === s.id}>Save</button><button type="button" className="sp-btn sp-sm" onClick={onClose}>Cancel</button></div>
     </form>

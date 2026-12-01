@@ -213,6 +213,8 @@ export function nextAfterPay(b: Bill, today: string): string | null {
 
 /* ---------- words ---------- */
 export const deltaText = (d: number) => (d === 0 ? "the usual amount" : d > 0 ? `${rs(d)} more than usual` : `${rs(-d)} less than usual`);
+/** The card under the calendar already names the bill, so it only needs the payment. */
+export const looksShort = (l: Looks) => `${rs(l.amount)} paid on ${short(l.tx.date)}${l.delta ? ` · ${deltaText(l.delta)}` : ""}`;
 export const looksText = (l: Looks) => `We saw ${rs(l.amount)} to ${nameOf(l.tx)} on ${short(l.tx.date)}${l.delta ? ` · ${deltaText(l.delta)}` : ""}`;
 export function reminderText(b: Bill, today: string): string {
   if (b.lastReminderSentForDueDate === b.nextDueDate) return `We emailed you a reminder for the ${short(b.nextDueDate)} date.`;

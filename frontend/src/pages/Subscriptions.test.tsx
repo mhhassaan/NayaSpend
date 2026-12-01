@@ -1,4 +1,4 @@
-﻿import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+﻿import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Subscriptions } from "./Subscriptions";
@@ -296,7 +296,10 @@ describe("the list and detail", () => {
     await userEvent.clear(amount);
     await userEvent.type(amount, "2,000.50");
     await userEvent.selectOptions(screen.getByLabelText("How often"), "yearly");
-    fireEvent.change(screen.getByLabelText("Next charge"), { target: { value: "2026-12-20" } });
+    await userEvent.click(screen.getByRole("button", { name: /^Next charge:/ }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: /next charge/i })).getByRole("button", { name: "Next month" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sunday, 20 December 2026" }));
+    expect(screen.getByRole("button", { name: /^Next charge:/ })).toHaveTextContent("Sun, 20 Dec 2026");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(be.patches()).toHaveLength(1));
     expect(be.patches()[0].url).toMatch(/\/subscriptions\/1$/);
@@ -465,7 +468,9 @@ describe("add and scan", () => {
     await userEvent.type(within(dlg).getByLabelText("Name"), "Nayatel");
     await userEvent.type(within(dlg).getByLabelText("Amount (Rs.)"), "4,999");
     await userEvent.selectOptions(within(dlg).getByLabelText("How often"), "quarterly");
-    fireEvent.change(within(dlg).getByLabelText("Next charge"), { target: { value: "2026-12-15" } });
+    await userEvent.click(within(dlg).getByRole("button", { name: "Next charge: no date chosen" }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: /next charge, choose a date/i })).getByRole("button", { name: "Next month" }));
+    await userEvent.click(screen.getByRole("button", { name: "Tuesday, 15 December 2026" }));
     await userEvent.click(within(dlg).getByRole("button", { name: "Add it" }));
     await waitFor(() => expect(be.calls.find((c) => c.method === "POST")).toBeDefined());
     expect(be.calls.find((c) => c.method === "POST")!.body).toEqual({ name: "Nayatel", amountCents: 499900, interval: "quarterly", nextDueDate: "2026-12-15" });

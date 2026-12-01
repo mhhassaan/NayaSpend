@@ -2,6 +2,7 @@ import { queueSuggestions, type SuggestionOptions } from "../services/llmSuggest
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { transactions } from "../db/schema";
 import { categorize, normalize } from "../services/categorizationEngine";
+import { CANONICAL_CATEGORIES } from "../../../shared/categories";
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -9,6 +10,10 @@ export type MissedTransactionInput = {
   vendorRaw: string;
   amountCents: number;
   date: string;
+  /** Which way the money went; manual entries were always money out before this existed. */
+  direction?: "in" | "out";
+  /** A category the person chose; stored instead of the auto-picked one. Must be one of the app's categories. */
+  category?: string;
 };
 
 // Distinguishes "the caller sent something this function won't accept"
@@ -43,18 +48,24 @@ export async function logMissedTransaction(
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
     throw new ValidationError(`amountCents must be a whole number of paisa greater than 0, got ${input.amountCents}`);
   }
+  if (input.direction !== undefined && input.direction !== "in" && input.direction !== "out") {
+    throw new ValidationError('direction must be "in" or "out"');
+  }
+  if (input.category !== undefined && !CANONICAL_CATEGORIES.includes(input.category)) {
+    throw new ValidationError(`category must be one of: ${CANONICAL_CATEGORIES.join(", ")}`);
+  }
   if (!isValidIsoDate(input.date)) {
     throw new ValidationError("date must be a valid ISO YYYY-MM-DD calendar date");
   }
 
   const vendorNormalized = normalize(vendorRaw);
-  const category = await categorize(db, vendorNormalized, userId);
+  const category = input.category ?? (await categorize(db, vendorNormalized, userId));
 
   const [row] = await db
     .insert(transactions)
     .values({
       userId,
-      amount: -input.amountCents,
+      amount: input.direction === "in" ? input.amountCents : -input.amountCents,
       date: input.date,
       vendorRaw,
       vendorNormalized,
