@@ -64,7 +64,6 @@ export function Guide() {
           </div>
         </details>
         <p className="su-none">Lines that match a NayaPay email you already have are added too, then wait in Dedup Review so you choose which to keep.</p>
-        <Link className="su-link" to="/log-transaction">Log a single transaction instead</Link>
       </section>
     </div>
   );

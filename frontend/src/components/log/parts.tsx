@@ -1,9 +1,13 @@
-import { useId, useState, type KeyboardEvent, type Ref } from "react";
+import { useId, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import { Art } from "../draft";
 import { categoryArt } from "../dashboard/model";
 import { MerchantLogo } from "../MerchantLogo";
+import { DateField } from "../DateField";
+import { catVar } from "../transactions/model";
+import { CatChip } from "../transactions/CatChip";
 import { CANONICAL_CATEGORIES } from "../../../../shared/categories";
 import { addDays, relDay } from "./dates";
+import { longDate } from "../dateMath";
 import { rs, suggest, type Dir, type Look, type Place, lookText } from "./model";
 import type { Entry } from "./useDeferredLog";
 
@@ -11,7 +15,6 @@ import type { Entry } from "./useDeferredLog";
 
 const svg = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
 const InfoIcon = () => <svg {...svg} width="18" height="18" strokeWidth="2"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>;
-const CalIcon = () => <svg {...svg} width="18" height="18" strokeWidth="2"><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M8 3v4M16 3v4M4 10h16" /></svg>;
 const RepeatIcon = () => <svg {...svg} width="16" height="16" strokeWidth="2.2"><path d="M17 3l3 3-3 3" /><path d="M4 11V9a3 3 0 013-3h13M7 21l-3-3 3-3" /><path d="M20 13v2a3 3 0 01-3 3H4" /></svg>;
 
 /** The tile at the start of a row: the merchant's real logo from a NayaPay email when there is one, the category art otherwise. */
@@ -113,14 +116,15 @@ export function DateRow({ date, today, message, onChange }: { date: string; toda
   return (
     <div className="lt-fld">
       <span className="lt-lb" id="lt-when">When</span>
-      <div className="lt-chips" role="radiogroup" aria-labelledby="lt-when">
-        <button type="button" className="lt-chip" role="radio" aria-checked={date === today} onClick={() => onChange(today)}>Today</button>
-        <button type="button" className="lt-chip" role="radio" aria-checked={date === y} onClick={() => onChange(y)}>Yesterday</button>
-        <label className="lt-chip lt-datepick" data-on={other}>
-          <CalIcon />
-          <span className="lt-sr">Pick another date</span>
-          <input type="date" value={date} max={today} aria-label="Date" aria-invalid={!!message} onChange={(e) => { if (e.target.value) onChange(e.target.value); }} />
-        </label>
+      <div className="lt-chips">
+        <div className="lt-chips" role="radiogroup" aria-labelledby="lt-when">
+          <button type="button" className="lt-chip" role="radio" aria-checked={date === today} onClick={() => onChange(today)}>Today</button>
+          <button type="button" className="lt-chip" role="radio" aria-checked={date === y} onClick={() => onChange(y)}>Yesterday</button>
+        </div>
+        <DateField
+          variant="chip" label="Date" value={date} max={today} on={other} invalid={!!message}
+          chipText={(d) => (d === today || d === y ? "Other date" : longDate(d))} onChange={onChange}
+        />
       </div>
       <p className="lt-msg" role="alert">{message}</p>
     </div>
@@ -128,6 +132,8 @@ export function DateRow({ date, today, message, onChange }: { date: string; toda
 }
 
 /* ---------- category ---------- */
+const cc = (category: string) => ({ "--cc": catVar(category) }) as CSSProperties;
+
 export function CategoryRow({ cat, guess, open, onToggle, onPick }: { cat: string; guess: { category: string; why: string } | null; open: boolean; onToggle: () => void; onPick: (c: string) => void }) {
   const shown = cat || guess?.category || "";
   return (
@@ -136,22 +142,20 @@ export function CategoryRow({ cat, guess, open, onToggle, onPick }: { cat: strin
       <div className="lt-catline">
         {shown ? (
           <>
-            <span className="lt-pill" data-tone={cat ? "accent" : "good"}>{shown}</span>
+            <span className="lt-pill" data-chosen={!!cat} style={cc(shown)}><i aria-hidden="true" />{shown}</span>
             <span className="lt-why">{cat ? "You chose this" : guess?.why}</span>
           </>
         ) : (
           <>
-            <span className="lt-pill" data-tone="muted">No category yet</span>
+            <span className="lt-pill" data-none="true"><i aria-hidden="true" />No category yet</span>
             <span className="lt-why">NayaSpend picks one when it saves. You can change it in Transactions.</span>
           </>
         )}
         <button type="button" className="lt-btn sm ghost" aria-expanded={open} onClick={onToggle}>{open ? "Done" : "Change"}</button>
       </div>
       {open && (
-        <div className="lt-chips" role="radiogroup" aria-labelledby="lt-cat">
-          {CANONICAL_CATEGORIES.map((c) => (
-            <button key={c} type="button" className="lt-chip" role="radio" aria-checked={c === shown} onClick={() => onPick(c)}>{c}</button>
-          ))}
+        <div className="lt-chips lt-cats" role="group" aria-labelledby="lt-cat">
+          {CANONICAL_CATEGORIES.map((c) => <CatChip key={c} category={c} on={c === shown} onClick={() => onPick(c)} />)}
         </div>
       )}
     </div>

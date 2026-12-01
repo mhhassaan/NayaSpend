@@ -1,0 +1,13 @@
+/* The category chip and the quiet "All categories" chip. Used under .tx (Transactions, review) and .lt (Log a transaction);
+   both scopes define the tokens used here (--border, --surface, --tint, --chip-on, --chip-on-ink, --ease-out). */
+:is(.tx, .lt) .tx-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 12px; border-radius: 99px; border: 1px solid var(--border); font-size: 14px; background: var(--surface); color: var(--ink); transition: transform 140ms var(--ease-out), background-color 160ms ease; }
+:is(.tx, .lt) .tx-chip:active { transform: scale(0.97); }
+:is(.tx, .lt) .tx-chip i { flex: none; width: 9px; height: 9px; border-radius: 99px; background: var(--cc, var(--nd-c3)); }
+:is(.tx, .lt) .tx-chip[aria-pressed="true"] { background: var(--chip-on); color: var(--chip-on-ink); border-color: transparent; font-weight: 600; }
+:is(.tx, .lt) .tx-chip:disabled { opacity: 0.5; }
+@media (hover: hover) and (pointer: fine) { :is(.tx, .lt) .tx-chip[aria-pressed="false"]:not(:disabled):hover { background: var(--tint); } }
+/* "All categories (N)": the last chip in the row, dashed and quiet, with a chevron. */
+:is(.tx, .lt) .tx-chip.tx-cl-all { gap: 6px; padding: 0 12px 0 14px; border-style: dashed; color: var(--muted); font-weight: 600; }
+:is(.tx, .lt) .tx-chip.tx-cl-all svg { flex: none; transition: transform 200ms var(--ease-out); }
+:is(.tx, .lt) .tx-chip.tx-cl-all[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { :is(.tx, .lt) .tx-chip, :is(.tx, .lt) .tx-chip.tx-cl-all svg { transition: none; } :is(.tx, .lt) .tx-chip:active { transform: none; } }

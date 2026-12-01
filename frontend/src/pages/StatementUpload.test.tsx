@@ -34,9 +34,14 @@ const preview = (over: Record<string, unknown> = {}) => ({
 });
 const upload = { fileRef: REF, outcome: "statement_partial", total: 4, added: 2, matched: 1, alreadyThere: 1, needsReview: 1, imported: 4, inserted: 3 };
 
-type Opts = { dry?: () => Response; add?: () => Response; del?: () => Response };
+const stmtTx = (id: number, date: string, extra: Record<string, unknown> = {}) => ({
+  id, amount: -100000, date, vendorRaw: "Kolachi", vendorNormalized: "kolachi", category: "Food & Dining", source: "statement_import", provenance: "{}",
+  reviewStatus: "committed", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: null, statementRowKey: null, ...extra,
+});
+type Opts = { dry?: () => Response; add?: () => Response; del?: () => Response; history?: unknown[] };
 function setup(o: Opts = {}) {
   const spy = mockFetch([
+    { test: (u, m) => m === "GET" && u.includes("/api/transactions"), respond: () => jsonResponse(o.history ?? []) },
     { test: (u, m) => m === "POST" && u.includes("/api/statements") && u.includes("dryRun=1"), respond: o.dry ?? (() => jsonResponse(preview())) },
     { test: (u, m) => m === "POST" && u.includes("/api/statements") && !u.includes("dryRun"), respond: o.add ?? (() => jsonResponse(upload, 201)) },
     { test: (u, m) => m === "DELETE" && u.includes(`/api/statements/${REF}`), respond: o.del ?? (() => jsonResponse({ fileRef: REF, removed: 3, kept: 0, pairsReset: 1 })) },
@@ -52,12 +57,33 @@ const dropOnPage = (files: File[]) => fireEvent.drop(document.body, { dataTransf
 describe("StatementUpload", () => {
   test("starts with a drop zone that states what is accepted, and sends nothing", () => {
     const spy = setup();
-    expect(screen.getByRole("heading", { name: "Upload a statement" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveClass("nd-greet");
     expect(screen.getByRole("heading", { name: /drop your nayapay statement here/i })).toBeInTheDocument();
     const accept = screen.getByRole("list", { name: /what we accept/i });
     expect(within(accept).getByText(/csv from nayapay/i)).toBeInTheDocument();
     expect(within(accept).getByText(/up to 5 mb/i)).toBeInTheDocument();
-    expect(spy).not.toHaveBeenCalled();
+    expect(spy.mock.calls.filter(([u]) => String(u).includes("/api/statements"))).toHaveLength(0);
+  });
+
+  test("the header keeps the primary action to log a single transaction, and the guide has no second link to it", () => {
+    setup();
+    const link = screen.getByRole("link", { name: "Log a single transaction" });
+    expect(link).toHaveAttribute("href", "/log-transaction");
+    expect(link).toHaveClass("nd-btn", "is-primary");
+    expect(document.querySelector(".nd-head .nd-acts")).toContainElement(link);
+    expect(screen.queryByRole("link", { name: /instead/i })).toBeNull();
+  });
+
+  test("opens with the same greeting line as the other pages: an invitation when no statement was ever added", async () => {
+    setup();
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1).toHaveClass("nd-greet");
+    await waitFor(() => expect(h1).toHaveTextContent(/^Good (morning|afternoon|evening|night). Drop a NayaPay statement to fill in what the emails missed./));
+  });
+
+  test("the greeting line counts what statements added and when the latest purchase was, from the loaded transactions", async () => {
+    setup({ history: [stmtTx(1, "2026-11-28"), stmtTx(2, "2026-11-20"), stmtTx(3, "2026-11-30", { deletedAt: "2026-12-01" }), stmtTx(4, "2026-11-29", { source: "gmail_email" })] });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Statements have added 2 purchases, the latest from 28 Nov."));
   });
 
   test("choosing a file runs a dry run and shows the outcome sentence, four counts and the rows", async () => {
@@ -66,7 +92,7 @@ describe("StatementUpload", () => {
     expect(await screen.findByRole("button", { name: /add 2 transactions/i })).toBeInTheDocument();
     expect(calls(spy, "POST", "dryRun=1")).toHaveLength(1);
     expect(calls(spy, "POST").filter(([u]) => !String(u).includes("dryRun"))).toHaveLength(0); // nothing added yet
-    const say = document.querySelector(".su-say")!;
+    const say = document.querySelector(".nd-say")!;
     expect(say).toHaveTextContent("This file adds 1 new transaction · 1 was already captured from emails · 1 already added · 1 can't be read");
     const counts = screen.getByRole("group", { name: /what is in this file/i });
     expect(within(counts).getByRole("button", { name: /^new/i })).toHaveTextContent("1");
@@ -161,7 +187,7 @@ describe("StatementUpload", () => {
     const spy = setup();
     await choose(make());
     expect(await screen.findByRole("alert")).toHaveTextContent(title);
-    expect(spy).not.toHaveBeenCalled();
+    expect(spy.mock.calls.filter(([u]) => String(u).includes("/api/statements"))).toHaveLength(0);
     expect(screen.getByRole("button", { name: /choose a different file/i })).toBeInTheDocument();
   });
 
@@ -175,7 +201,7 @@ describe("StatementUpload", () => {
     setup({ dry: () => jsonResponse(preview({ outcome: "statement_all_duplicates", counts: { total: 4, added: 0, matched: 0, alreadyThere: 4, needsReview: 0 }, rows: rows.map((r) => ({ ...r, outcome: "already" })) })) });
     await choose(csv());
     expect(await screen.findByRole("button", { name: /nothing new to add/i })).toBeDisabled();
-    expect(document.querySelector(".su-say")).toHaveTextContent("You have already added this exact file. Nothing in it is new.");
+    expect(document.querySelector(".nd-say")).toHaveTextContent("You have already added this exact file. Nothing in it is new.");
     expect(screen.getAllByText(/already added this exact file/i).length).toBeGreaterThan(0);
   });
 

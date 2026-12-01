@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Transaction } from "../../types/transaction";
-import { catVar, recentCategories } from "./model";
+import { recentCategories } from "./model";
+import { CatChip } from "./CatChip";
 
-// The compact category picker: the three used most recently, a search box, and an "All categories (N)" toggle beside the label.
+// The compact category picker: the three used most recently, a search box, and an "All categories (N)" chip at the end of the row.
 // Never every chip at once. Used under a purchase (the full list opens inline; the panel scrolls) and inside a review card
 // (expandAs="popover": the full list drops down over the card, every category in view, so the card keeps its size).
 
@@ -46,9 +47,7 @@ export function CategoryList({ current, rows, exceptId, categories, disabled, au
   }, [popOpen]);
 
   const chip = (c: string, after?: () => void) => (
-    <button key={c} type="button" className="tx-chip" style={{ "--cc": catVar(c) } as CSSProperties} aria-pressed={c === current} disabled={disabled} onClick={() => { onPick(c); after?.(); }}>
-      <i />{c}
-    </button>
+    <CatChip key={c} category={c} on={c === current} disabled={disabled} onClick={() => { onPick(c); after?.(); }} />
   );
 
   return (
@@ -64,23 +63,24 @@ export function CategoryList({ current, rows, exceptId, categories, disabled, au
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
-      {/* The label and the all-categories toggle share one line above the chips, so "more" is visible without scrolling. */}
-      <div className="tx-cl-h">
-        <p className="tx-cl-l">{term ? "Matches" : inlineAll ? "All categories" : "Recent"}</p>
-        {!term && recent.length > 0 && (
-          <button ref={toggleRef} type="button" className="tx-cl-all" aria-expanded={showAll} aria-haspopup={popover ? "true" : undefined} onClick={() => setAll((v) => !v)}>
-            {showAll && !popover ? "Show fewer" : `All categories (${everything.length})`}
-          </button>
-        )}
-      </div>
+      <p className="tx-cl-l">{term ? "Matches" : inlineAll ? "All categories" : "Recent"}</p>
       {list.length ? (
-        <div className="tx-pchips">{list.map((c) => chip(c))}</div>
+        <div className="tx-pchips">
+          {list.map((c) => chip(c))}
+          {/* The way to more is the last chip of the row, so it can never sit on top of the others. */}
+          {!term && recent.length > 0 && (
+            <button ref={toggleRef} type="button" className="tx-chip tx-cl-all" aria-expanded={showAll} aria-haspopup={popover ? "true" : undefined} onClick={() => setAll((v) => !v)}>
+              {showAll && !popover ? "Show fewer" : `All categories (${everything.length})`}
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+            </button>
+          )}
+        </div>
       ) : <p className="tx-none">No category called “{q.trim()}”.</p>}
       {popOpen && (
         <div className="tx-cl-pop" role="dialog" aria-label="All categories">
           <div className="tx-cl-pop-h">
             <b>All categories</b>
-            <button type="button" className="tx-cl-all" onClick={() => { setAll(false); toggleRef.current?.focus(); }}>Close</button>
+            <button type="button" className="tx-cl-x" onClick={() => { setAll(false); toggleRef.current?.focus(); }}>Close</button>
           </div>
           <div className="tx-cl-pop-g">{everything.map((c) => chip(c, () => setAll(false)))}</div>
         </div>

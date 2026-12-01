@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DoneView, Guide } from "../components/statement/Done";
 import { DropCard, Importing, ProblemCard, Reading } from "../components/statement/Parts";
 import { PreviewView } from "../components/statement/Preview";
-import { outcomeSentence } from "../components/statement/model";
+import { outcomeSentence, type Tone as OutcomeTone } from "../components/statement/model";
+import { Greeting } from "../components/dashboard/Greeting";
+import type { Greeting as GreetingText } from "../components/dashboard/greetingText";
+import { uploadGreeting, uploadIdleLine } from "../components/log/greeting";
+import { fetchTransactions } from "../components/nav/queries";
+import { useSessionUser } from "../lib/session";
 import { useStatementUpload } from "../components/statement/useStatementUpload";
 import "../components/dashboard/month-dashboard.css";
 import "../components/statement/statement.css";
@@ -12,10 +19,14 @@ import "../components/statement/statement.css";
 // Drop a file anywhere on the page or choose it; it is checked in the browser, then the server's dry run says what adding it
 // would do (new / already from an email / already added / problems). One Add button, two-part progress, then Undo.
 
+const TONE: Record<OutcomeTone, GreetingText["tone"]> = { good: "good", violet: "bill", amber: "warn", muted: "muted" };
+const previewSay = (o: ReturnType<typeof outcomeSentence>) => ({ pre: o.lead ? `${o.lead} ` : "", fx: o.mark, post: o.tail ? ` ${o.tail}` : "", emoji: o.tone === "good" ? "👍" : o.tone === "muted" ? "🤷" : "📬", tone: TONE[o.tone] });
+
 const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes("Files");
 
 export function StatementUpload() {
   const up = useStatementUpload();
+  const user = useSessionUser();
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const ingest = useRef(up.ingest);
@@ -41,31 +52,28 @@ export function StatementUpload() {
   }, []);
 
   const { phase, file, problem, preview, result } = up;
-  const sentence = phase === "preview" && preview ? outcomeSentence(preview.counts) : null;
+  const hour = new Date().getHours();
+  const txQuery = useQuery({ queryKey: ["transactions"], queryFn: fetchTransactions });
+  const plain = (text: string, emoji: string, tone?: GreetingText["tone"]) => ({ pre: "", fx: text, post: "", emoji, tone });
   const say =
-    phase === "reading" && file ? `Checking ${file.name}. Nothing is added yet.`
-    : phase === "importing" && file ? `Adding ${file.name}. Keep this tab open.`
-    : phase === "done" ? "All done."
-    : phase === "idle" ? "Add what the emails missed. You see everything first."
-    : phase === "error" ? "Nothing was added."
-    : "";
+    phase === "preview" && preview ? previewSay(outcomeSentence(preview.counts))
+    : phase === "reading" && file ? { pre: "Checking ", fx: file.name, post: ". Nothing is added yet.", emoji: "🔎" }
+    : phase === "importing" && file ? { pre: "Adding ", fx: file.name, post: ". Keep this tab open.", emoji: "⏳" }
+    : phase === "done" ? plain("All done.", "🎉", "good")
+    : phase === "error" ? plain("Nothing was added.", "😕", "warn")
+    : { ...uploadIdleLine(txQuery.data), emoji: "🧾" };
+  const greeting = uploadGreeting(hour, user?.displayName, say);
 
   return (
     <div className="nd su" data-drag={dragging}>
-      <header className="su-head">
-        <h1>Upload a statement</h1>
-        <p className="su-say" aria-live="polite">
-          {sentence ? (
-            <>
-              {sentence.lead && <>{sentence.lead} </>}<mark data-tone={sentence.tone}>{sentence.mark}</mark>{sentence.tail && <> {sentence.tail}</>}
-            </>
-          ) : say}
-        </p>
+      <header className="nd-head">
+        <div className="nd-head-l" aria-live="polite"><Greeting key={phase} g={greeting} /></div>
+        <div className="nd-acts"><Link className="nd-btn is-primary" to="/log-transaction">Log a single transaction</Link></div>
       </header>
 
       <input ref={input} className="su-sr" type="file" tabIndex={-1} aria-label="Choose statement file" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up.ingest(f); e.target.value = ""; }} />
 
-      {phase === "idle" && <div className="su-grid"><DropCard onChoose={choose} over={dragging} /><Guide /></div>}
+      {phase === "idle" && <div className="su-grid eq"><DropCard onChoose={choose} over={dragging} /><Guide /></div>}
       {phase === "reading" && file && <div className="su-grid"><Reading file={file} /><Guide /></div>}
       {phase === "error" && problem && <div className="su-grid"><ProblemCard problem={problem} file={file} onChoose={choose} onRetry={up.retry} onRemove={up.reset} /><Guide /></div>}
       {phase === "preview" && file && preview && <PreviewView file={file} preview={preview} filter={up.filter} onFilter={up.setFilter} onAdd={() => void up.commit()} onAnother={up.reset} />}

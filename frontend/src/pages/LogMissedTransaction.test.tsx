@@ -81,9 +81,31 @@ describe("amount parsing", () => {
 });
 
 describe("Log a transaction: the form", () => {
+  test("opens with the same greeting line as the other pages, a true count, and the upload link as the primary action where the other pages keep theirs", async () => {
+    await show();
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1).toHaveClass("nd-greet");
+    expect(h1).toHaveTextContent("Good afternoon. You’ve logged 2 things by hand this month.");
+    expect(document.querySelector(".nd-head .nd-acts")).toContainElement(screen.getByRole("link", { name: "Upload a statement" }));
+    expect(screen.getByRole("link", { name: "Upload a statement" })).toHaveClass("nd-btn", "is-primary");
+  });
+
+  test("the greeting line is the first-time invitation when nothing was ever typed", async () => {
+    await show([tx(1, "Foodpanda", 1250, "2026-11-28")]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Good afternoon. Log anything NayaPay didn’t email you.");
+  });
+
+  test("the greeting line says nothing yet this month when typed entries are all older, and counts one in the singular", async () => {
+    const old = await show([tx(2, "Kolachi", 450, "2026-10-20", { source: "manual_missed" })]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Nothing logged by hand yet this month.");
+    old.view.unmount();
+    await show([tx(3, "Kolachi", 450, "2026-11-02", { source: "manual_missed" }), tx(4, "Gone", 10, "2026-11-03", { source: "manual_missed", deletedAt: "2026-11-04" })]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You’ve logged 1 thing by hand this month.");
+  });
+
   test("shows one heading, the amount first, a link to upload a statement, and none of the old stepper or false text", async () => {
     await show();
-    expect(screen.getByRole("heading", { name: "Log a transaction", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: /good afternoon/i })).toBeInTheDocument();
     const fields = screen.getAllByRole("textbox").map((el) => el.getAttribute("id"));
     expect(fields[0]).toBe(amountBox().id);
     expect(amountBox()).toHaveAttribute("inputmode", "decimal");
@@ -176,7 +198,7 @@ describe("Log a transaction: autocomplete and category", () => {
     await entry(u, "500", "Tea stall");
     expect(screen.getByText("No category yet")).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "Change" }));
-    await u.click(screen.getByRole("radio", { name: "Groceries" }));
+    await u.click(screen.getByRole("button", { name: "Groceries" }));
     expect(screen.getByText("You chose this")).toBeInTheDocument();
     await u.click(logBtn());
     await windowEnds();
@@ -186,6 +208,68 @@ describe("Log a transaction: autocomplete and category", () => {
     await u.click(logBtn());
     await windowEnds();
     expect(bodyOf(spy)).not.toHaveProperty("category");
+  });
+});
+
+describe("Log a transaction: category chips and the calendar", () => {
+  test("every category chip is a dot in its own colour plus the name, and the chosen one is pressed", async () => {
+    const u = user();
+    await show();
+    await entry(u, "500", "Tea stall");
+    await u.click(screen.getByRole("button", { name: "Change" }));
+    const group = screen.getByRole("group", { name: "Category" });
+    const chips = within(group).getAllByRole("button");
+    expect(chips.length).toBeGreaterThanOrEqual(7);
+    for (const chip of chips) {
+      expect(chip).toHaveClass("tx-chip");
+      expect(chip.style.getPropertyValue("--cc")).toMatch(/^var\(--nd-c\d\)$/);
+      expect(chip.querySelector("i")).not.toBeNull();
+      expect(chip.querySelector("img")).toBeNull();
+      expect(chip).toHaveAttribute("aria-pressed", "false");
+    }
+    expect(within(group).getByRole("button", { name: "Transfers" }).style.getPropertyValue("--cc")).toBe("var(--nd-c2)");
+    expect(within(group).getByRole("button", { name: "Groceries" }).style.getPropertyValue("--cc")).toBe("var(--nd-c6)");
+    await u.click(within(group).getByRole("button", { name: "Groceries" }));
+    expect(within(group).getByRole("button", { name: "Groceries" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getAllByRole("button").filter((el) => el.getAttribute("aria-pressed") === "true")).toHaveLength(1);
+  });
+
+  test("the category pill and the No category yet pill are a dot and the name", async () => {
+    const u = user();
+    await show();
+    await entry(u, "300", "Careem");
+    const pill = screen.getByText("Transport").closest(".lt-pill") as HTMLElement;
+    expect(pill.style.getPropertyValue("--cc")).toBe("var(--nd-c4)");
+    expect(pill.querySelector("i")).not.toBeNull();
+    expect(pill.querySelector("img")).toBeNull();
+    await u.clear(amountBox());
+    await u.clear(whoBox());
+    await entry(u, "20", "Mystery");
+    const none = screen.getByText("No category yet").closest(".lt-pill") as HTMLElement;
+    expect(none.querySelector("i")).not.toBeNull();
+    expect(none.querySelector("img")).toBeNull();
+    expect(none.style.getPropertyValue("--cc")).toBe("");
+  });
+
+  test("another date comes from the app's calendar, never after today, and Today and Yesterday still work beside it", async () => {
+    const u = user();
+    const { spy } = await show();
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+    const other = screen.getByRole("button", { name: "Other date" });
+    await u.click(other);
+    const cal = screen.getByRole("dialog", { name: /date, choose a date/i });
+    // Today is Monday 30 November: the last enabled day, and there is no way forward to a later month.
+    expect(within(cal).getByRole("button", { name: "Monday, 30 November 2026" })).toBeEnabled();
+    expect(within(cal).getByRole("button", { name: "Next month" })).toBeDisabled();
+    await u.click(within(cal).getByRole("button", { name: "Monday, 23 November 2026" }));
+    expect(screen.getByRole("button", { name: "Mon, 23 Nov 2026" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Today" })).toHaveAttribute("aria-checked", "false");
+    await entry(u, "250", "Tea stall");
+    await u.click(logBtn());
+    await windowEnds();
+    expect(bodyOf(spy).date).toBe("2026-11-23");
+    await u.click(screen.getByRole("radio", { name: "Yesterday" }));
+    expect(screen.getByRole("button", { name: "Other date" })).toBeInTheDocument();
   });
 });
 

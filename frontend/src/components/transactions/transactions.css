@@ -164,26 +164,19 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-cl-q { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font: inherit; font-size: 16px; color: var(--ink); outline: none; }
 .tx .tx-cl-q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
 .tx .tx-cl-l { margin: 4px 2px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
-.tx .tx-cl-h { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.tx .tx-cl-all { min-height: 32px; padding: 0 10px; border-radius: 9999px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, transform 130ms var(--ease-out); }
-.tx .tx-cl-all:active { transform: scale(0.97); }
-@media (hover: hover) and (pointer: fine) { .tx .tx-cl-all:hover { background: var(--tint); } }
+.tx .tx-cl-x { min-height: 44px; padding: 0 10px; border-radius: 9999px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, transform 130ms var(--ease-out); }
+.tx .tx-cl-x:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) { .tx .tx-cl-x:hover { background: var(--tint); } }
 /* All categories open: the chips scroll inside a short area so the review card keeps its size. */
 .tx .tx-cl { position: relative; }
 /* Review card: "All categories" drops down over the card (every category in view, origin at the toggle). */
-.tx .tx-cl-pop { position: absolute; z-index: 5; left: -6px; right: -6px; bottom: calc(100% + 8px); max-height: min(320px, 60vh); overflow-y: auto; overscroll-behavior: contain; padding: 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 24px 60px -24px rgba(20, 6, 14, 0.55), 0 2px 6px var(--shadow); transform-origin: bottom right; animation: tx-clpop 180ms var(--ease-out); }
+.tx .tx-cl-pop { position: absolute; z-index: 5; left: -6px; right: -6px; bottom: calc(100% + 8px); max-height: min(320px, 60vh); overflow-y: auto; overscroll-behavior: contain; padding: 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 24px 60px -24px rgba(20, 6, 14, 0.55), 0 2px 6px var(--shadow); transform-origin: bottom center; animation: tx-clpop 180ms var(--ease-out); }
 .tx .tx-cl-pop-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .tx .tx-cl-pop-h b { font-size: 14px; font-weight: 600; }
 .tx .tx-cl-pop-g { display: flex; flex-wrap: wrap; gap: 8px; }
 @keyframes tx-clpop { from { opacity: 0; transform: scale(0.97) translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .tx .tx-cl-pop { animation: none; } }
 .tx .tx-pchips { display: flex; flex-wrap: wrap; gap: 6px; }
-.tx .tx-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 11px; border-radius: 99px; border: 1px solid var(--border); font-size: 14px; background: var(--surface); color: var(--ink); transition: transform 140ms var(--ease-out), background-color 160ms ease; }
-.tx .tx-chip:active { transform: scale(0.97); }
-.tx .tx-chip i { width: 9px; height: 9px; border-radius: 99px; background: var(--cc, var(--nd-c3)); }
-.tx .tx-chip[aria-pressed="true"] { background: var(--chip-on); color: var(--chip-on-ink); border-color: transparent; font-weight: 600; }
-.tx .tx-chip:disabled { opacity: 0.5; }
-@media (hover: hover) and (pointer: fine) { .tx .tx-chip[aria-pressed="false"]:not(:disabled):hover { background: var(--tint); } }
 
 /* the email it came from */
 .tx .tx-ev { margin-top: 22px; padding: 14px 16px; border-radius: 16px; background: color-mix(in oklab, var(--accent) 5%, var(--bg)); border: 1px solid var(--line); }

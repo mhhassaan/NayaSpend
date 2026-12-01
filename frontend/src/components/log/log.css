@@ -20,10 +20,8 @@ html[data-mode="dark"] .lt { --link: #ff8a5c; --amber: #f2bd5c; --bad: #ff8f7e; 
 :where(.lt) :where(h1, h2, p, ul) { margin: 0; }
 .lt button { font: inherit; cursor: pointer; }
 
-/* ---------- header ---------- */
-.lt .lt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
-.lt .lt-title { font-family: var(--font-display); font-size: clamp(20px, 1.7vw, 24px); font-weight: 500; letter-spacing: -0.03em; line-height: 1.35; color: var(--ink); animation: lt-in 320ms var(--ease-out); }
-.lt .lt-say { font-size: 14px; color: var(--muted); text-wrap: pretty; }
+/* ---------- header: the shared greeting line, the same as the other pages ---------- */
+.lt .nd-head { margin-bottom: 0; }
 @keyframes lt-in { from { opacity: 0; transform: translateY(4px); } }
 
 /* ---------- buttons, chips, pills ---------- */
@@ -39,16 +37,12 @@ html[data-mode="dark"] .lt { --link: #ff8a5c; --amber: #f2bd5c; --bad: #ff8f7e; 
 }
 .lt .lt-chips, .lt .lt-usual { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .lt .lt-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 500; transition: transform 140ms var(--ease-out), background-color 160ms ease, border-color 160ms ease; }
-.lt .lt-chip[aria-checked="true"], .lt .lt-datepick[data-on="true"] { background: var(--chip-on); border-color: transparent; color: var(--chip-on-ink); font-weight: 600; }
-.lt .lt-datepick { position: relative; padding: 0 0 0 14px; cursor: pointer; }
-.lt .lt-datepick input { font: inherit; font-size: 14px; color: inherit; background: transparent; border: 0; min-height: 42px; min-width: 128px; padding: 0 14px 0 2px; cursor: pointer; color-scheme: light; }
-html[data-mode="dark"] .lt .lt-datepick input { color-scheme: dark; }
-.lt .lt-datepick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-.lt .lt-datepick input:focus-visible { outline: none; }
-.lt .lt-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 99px; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; color: color-mix(in oklab, var(--tc, var(--muted)) 70%, var(--ink)); background: color-mix(in oklab, var(--tc, var(--muted)) 13%, transparent); }
-.lt .lt-pill::before { content: ""; width: 7px; height: 7px; border-radius: 99px; background: currentColor; }
-.lt .lt-pill[data-tone="good"] { --tc: var(--good); }
-.lt .lt-pill[data-tone="accent"] { --tc: var(--name); }
+.lt .lt-chip[aria-checked="true"] { background: var(--chip-on); border-color: transparent; color: var(--chip-on-ink); font-weight: 600; }
+/* a category: its own art on a tile in its own colour (--cc, the same colour Transactions uses) */
+.lt .lt-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 12px; border-radius: 99px; font-size: 14px; font-weight: 600; line-height: 1; white-space: nowrap; color: var(--ink); border: 1px solid color-mix(in oklab, var(--cc, var(--muted)) 55%, var(--border)); background: color-mix(in oklab, var(--cc, var(--muted)) 13%, var(--surface)); }
+.lt .lt-pill i { flex: none; width: 9px; height: 9px; border-radius: 99px; background: var(--cc, var(--muted)); }
+.lt .lt-pill[data-none="true"] { font-weight: 500; color: var(--muted); border-style: dashed; background: transparent; }
+.lt .lt-pill[data-none="true"] i { background: var(--muted); opacity: 0.6; }
 
 /* ---------- layout: the form beside what you have logged, filling the main area ---------- */
 .lt .lt-g { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(14px, 1.6vw, 20px); align-items: start; }
@@ -138,7 +132,7 @@ html[data-mode="dark"] .lt .lt-art { background: var(--track); }
 }
 @media (prefers-reduced-motion: reduce) {
   .lt .lt-thumb, .lt .lt-seg button, .lt .lt-btn, .lt .lt-chip { transition: none; }
-  .lt .lt-title, .lt .lt-note, .lt .lt-row, .lt .lt-ac ul { animation: none; }
+  .lt .lt-note, .lt .lt-row, .lt .lt-ac ul { animation: none; }
   .lt .lt-btn:active, .lt .lt-chip:active, .lt .lt-lnk:active, .lt .lt-spot:active, .lt .lt-seg button:active { transform: none; }
 }
 @media (prefers-contrast: more) { .lt .lt-card, .lt .lt-inp, .lt .lt-big { border-color: var(--ink); } }

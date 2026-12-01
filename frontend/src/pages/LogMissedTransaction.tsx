@@ -3,6 +3,9 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { fetchTransactions } from "../components/nav/queries";
+import { Greeting } from "../components/dashboard/Greeting";
+import { logGreeting } from "../components/log/greeting";
+import { useSessionUser } from "../lib/session";
 import { todayIso } from "../components/log/dates";
 import {
   amountText, blankForm, buildPlaces, cleanAmount, guessCategory, isValid, lookAlike, messages, parseAmount, usualPlaces,
@@ -38,6 +41,9 @@ export function LogMissedTransaction() {
   const set = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }));
   const focus = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
   const clear = () => { setTouched(NO_TOUCH); setSubmitted(false); setCatOpen(false); };
+
+  const user = useSessionUser();
+  const greeting = useMemo(() => logGreeting(new Date().getHours(), user?.displayName, txQuery.data, today), [user?.displayName, txQuery.data, today]);
 
   const msgs = messages(form, touched, submitted);
   const cents = parseAmount(form.amount);
@@ -93,12 +99,9 @@ export function LogMissedTransaction() {
 
   return (
     <div className="nd lt">
-      <header className="lt-head">
-        <div>
-          <h1 className="lt-title">Log a transaction</h1>
-          <p className="lt-say">For cash and anything NayaPay did not email you. Amount first, then who.</p>
-        </div>
-        <Link className="lt-btn" to="/statement-upload">Upload a statement</Link>
+      <header className="nd-head">
+        <div className="nd-head-l"><Greeting key={greeting.fx} g={greeting} /></div>
+        <div className="nd-acts"><Link className="nd-btn is-primary" to="/statement-upload">Upload a statement</Link></div>
       </header>
 
       <div className="lt-g">
