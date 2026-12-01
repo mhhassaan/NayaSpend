@@ -9,7 +9,8 @@
   --ns-top: calc(clamp(24px, 2.4vw, 64px) - 1rem);
   max-width: none;
   margin: 0;
-  padding: var(--ns-top) var(--ns-edge) 36px;
+  /* no extra side or top padding: the shell's own padding is the edge, as on every other page */
+  padding: 0 0 36px;
   color: var(--color-blackberry);
   font-family: var(--font-body);
   font-variant-numeric: tabular-nums;
@@ -1004,7 +1005,7 @@
 @media(min-width:1600px) {
 
   .ns-dashboard {
-    padding: var(--ns-top) var(--ns-edge) 32px;
+    padding: 0 0 32px;
   }
 
   .ns-hero-main {
@@ -1028,7 +1029,7 @@
 @media(max-width:1200px) {
 
   .ns-dashboard {
-    padding: var(--ns-top) var(--ns-edge) 24px;
+    padding: 0 0 24px;
   }
 
   .ns-hero {

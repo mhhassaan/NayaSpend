@@ -36,7 +36,8 @@ html[data-app][data-mode="dark"] {
 .nav-sd, .nav-corner.dot, .nav-bdg.dot { display: inline-block; width: 8px; height: 8px; min-width: 0; padding: 0; border-radius: 9999px; background: var(--color-electric-orange); flex: none; }
 .nav-sd, .nav-corner.dot.bad, .nav-bdg.dot.bad { background: var(--color-danger); }
 .nav-corner { display: none; position: absolute; top: 2px; left: 33px; pointer-events: none; box-shadow: 0 0 0 2px var(--color-nav-bg); }
-.nav-corner:not(.dot) { min-width: 16px; height: 16px; font-size: 10.5px; padding: 0 3px; }
+/* The rail clips each item to its first 52px with 14px corners, so a two-digit pill must end by ~48px. */
+.nav-corner:not(.dot) { left: 29px; top: 1px; min-width: 16px; height: 16px; font-size: 10.5px; padding: 0 3px; }
 .nav-corner.dot { top: 6px; left: 38px; width: 10px; height: 10px; }
 .nav-corner.dot.bad { background: var(--color-danger); }
 /* Corner badges belong to the collapsed rail only (shown by the rail rules in app-theme.css); the expanded rows use .nav-count. */
