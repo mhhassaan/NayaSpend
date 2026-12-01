@@ -605,7 +605,7 @@ describe("Transactions", () => {
   const SENDER = "NayaPay <service@nayapay.com>";
   const mail = (id: number, subject: string, bodyExcerpt: string, over: Partial<Transaction> = {}) =>
     tx({ id, amount: 0, date: "2026-11-28", vendorRaw: SENDER, vendorNormalized: "nayapay", category: "Uncategorized", reviewStatus: "pending_review", provenance: JSON.stringify({ subject, bodyExcerpt }), ...over });
-  const gotMail = (over: Partial<Transaction> = {}) => mail(12, "You got Rs. 5,700 from Ariba Faryad", "NayaPay Email\n\n\nYou got Rs. 5,700\n\n-->\n\nfrom Ariba Faryad on 28 Nov 2026\n\n", over);
+  const gotMail = (over: Partial<Transaction> = {}) => mail(12, "You got Rs. 5,700 from Sana Mirza", "NayaPay Email\n\n\nYou got Rs. 5,700\n\n-->\n\nfrom Sana Mirza on 28 Nov 2026\n\n", over);
   const spentMail = (over: Partial<Transaction> = {}) => mail(13, "You spent Rs. 900 at Dawaai", "You spent Rs. 900 at Dawaai.", over);
   const radio = (dialog: HTMLElement, name: string) => within(dialog).getByRole("radio", { name });
 
@@ -616,7 +616,7 @@ describe("Transactions", () => {
     const dialog = reviewDialog();
     expect(radio(dialog, "Money in")).toHaveAttribute("aria-checked", "true");
     expect(within(dialog).getByText(/We guessed money in from “You got…”/)).toBeInTheDocument();
-    expect(within(dialog).getByRole("textbox", { name: "Who or where" })).toHaveValue("Ariba Faryad");
+    expect(within(dialog).getByRole("textbox", { name: "Who or where" })).toHaveValue("Sana Mirza");
     await userEvent.click(within(dialog).getByRole("button", { name: "Next purchase" }));
     expect(radio(dialog, "Money out")).toHaveAttribute("aria-checked", "true");
     expect(within(dialog).getByText(/We guessed money out from “You spent…”/)).toBeInTheDocument();
@@ -684,7 +684,7 @@ describe("Transactions", () => {
     await userEvent.type(within(dialog).getByRole("textbox", { name: "Amount in rupees" }), "5700");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save and next" }));
     await waitFor(() => expect(api.writes("POST", "/12/resolve-review")).toHaveLength(1));
-    expect(api.writes("PATCH", "/transactions/12")[0].body).toEqual({ amount: 570000, category: "Transfers", vendorRaw: "Ariba Faryad" });
+    expect(api.writes("PATCH", "/transactions/12")[0].body).toEqual({ amount: 570000, category: "Transfers", vendorRaw: "Sana Mirza" });
   });
 
   test("if the PATCH works and the commit fails, the card stays and says the changes were saved", async () => {
@@ -717,13 +717,13 @@ describe("Transactions", () => {
     await ready();
     await userEvent.click(strip());
     const body = within(reviewDialog()).getByRole("region", { name: "The email" }).querySelector(".tx-rev-q") as HTMLElement;
-    expect(body.textContent).toBe("You got Rs. 5,700\nfrom Ariba Faryad on 28 Nov 2026");
+    expect(body.textContent).toBe("You got Rs. 5,700\nfrom Sana Mirza on 28 Nov 2026");
     expect(body.textContent).not.toContain("-->");
     expect(body.textContent).not.toContain("NayaPay Email");
   });
 
   test("the card keeps one fixed size between items of different email length", async () => {
-    installApi([...NO_REVIEW, gotMail({ provenance: JSON.stringify({ subject: "You got Rs. 5,700 from Ariba Faryad", bodyExcerpt: "Line of text.\n".repeat(80) }) }), spentMail({ date: "2026-11-27" })]);
+    installApi([...NO_REVIEW, gotMail({ provenance: JSON.stringify({ subject: "You got Rs. 5,700 from Sana Mirza", bodyExcerpt: "Line of text.\n".repeat(80) }) }), spentMail({ date: "2026-11-27" })]);
     await ready();
     await userEvent.click(strip());
     const dialog = reviewDialog();

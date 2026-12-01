@@ -36,7 +36,7 @@ export function guessDirection(subject: string, body: string): Guess {
 const WHO_RE = /\b(?:from|to|at|for)\s+([^\n.,;]+?)(?=\s+(?:on|via|using|with|ref|reference|at)\b|\s+(?:rs|pkr)\b|\s+\d|[.,;\n]|$)/gi;
 const NOT_WHO = /^(?:using|your|the|you|a|an|my|nayapay|this|that)\b/i;
 
-/** The merchant or person named in an email subject or body: "from Ariba Faryad", "at Dawaai". Empty when it isn't clear. */
+/** The merchant or person named in an email subject or body: "from Sana Mirza", "at Dawaai". Empty when it isn't clear. */
 export function guessWho(subject: string, body: string): string {
   for (const text of [subject, body]) {
     for (const m of text.matchAll(WHO_RE)) {

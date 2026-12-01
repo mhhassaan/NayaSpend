@@ -16,11 +16,11 @@ describe("categorizationEngine", () => {
     ["alfa mart lahore pk", "Groceries"],
     ["rainbow cash and carry lahore pk", "Groceries"],
     ["taj gasoline lahore pk|visa xxxx8978", "Transport"],
-    ["mobile top-up purchased |jazz 03027816995", "Utilities"],
-    ["m-tag recharge|m faryad - lexxxxx5", "Transport"],
-    ["outgoing fund transfer to muhammad hassan", "Transfers"],
+    ["mobile top-up purchased |jazz 03001234567", "Utilities"],
+    ["m-tag recharge|s mirza - lexxxxx5", "Transport"],
+    ["outgoing fund transfer to ali raza", "Transfers"],
     ["incoming fund transfer from bank alfalah-0797", "Transfers"],
-    ["money received from ariba faryad|(aribafaryad@nayapay)", "Transfers"],
+    ["money received from sana mirza|(sanamirza@nayapay)", "Transfers"],
     ["outgoing fund transfer to jazz cafe", "Transfers"],
   ])("categorize classifies %s as %s without a stored rule", async (vendor, category) => {
     const db = drizzle(env.DB);
