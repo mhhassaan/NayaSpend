@@ -233,6 +233,25 @@ describe("Bills: add, edit, delete", () => {
     expect(calls(spy, "PATCH")[0].body).toEqual({ nextDueDate: "2026-06-25" });
   });
 
+  test("the next due date is picked on the app's own calendar, not a browser date input", async () => {
+    const spy = setup({ bills: [bill({ id: 1 })] });
+    show();
+    const u = user();
+    await u.click(await screen.findByRole("button", { name: /^Netflix/ }));
+    await u.click(within(sheet()).getByRole("button", { name: "Edit" }));
+    expect(sheet().querySelector('input[type="date"]')).toBeNull();
+    const field = within(sheet()).getByRole("button", { name: "Next due date: Saturday, 20 June 2026" });
+    expect(field).toHaveTextContent("Sat, 20 Jun 2026");
+    await u.click(field);
+    const cal = screen.getByRole("dialog", { name: /next due date/i });
+    expect(within(cal).getByRole("heading", { name: "June 2026" })).toBeInTheDocument();
+    await u.click(within(cal).getByRole("button", { name: "Tuesday, 23 June 2026" }));
+    expect(screen.queryByRole("dialog", { name: /next due date/i })).toBeNull();
+    await u.click(within(sheet()).getByRole("button", { name: "Save bill" }));
+    await waitFor(() => expect(calls(spy, "PATCH")).toHaveLength(1));
+    expect(calls(spy, "PATCH")[0].body).toEqual({ nextDueDate: "2026-06-23" });
+  });
+
   test("deleting asks first, then calls delete", async () => {
     const spy = setup({ bills: [bill({ id: 1 })] });
     show();

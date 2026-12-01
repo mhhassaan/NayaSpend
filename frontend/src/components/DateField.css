@@ -1,0 +1,73 @@
+/* DateField: the app's own date picker. Tokens come from the page's .nd root (light and dark follow it).
+   Emil: strong ease-out, transform and opacity only, popover scales from its trigger, press .97, hover only on fine pointers.
+   Apple: a bottom sheet on phones, the same calendar everywhere, reduced motion honoured. */
+.df { position: relative; min-width: 0; --df-ease: var(--nd-ease, cubic-bezier(0.23, 1, 0.32, 1)); }
+.df button { font: inherit; cursor: pointer; text-decoration: none; }
+.df :focus-visible { outline: 2px solid var(--nd-accent, #ff5018); outline-offset: 2px; }
+
+/* ---------- the field ---------- */
+.df-btn { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border: 1px solid var(--nd-border); border-radius: 14px; background: var(--nd-bg); color: var(--nd-ink); font-size: 16px; text-align: left; transition: transform 140ms var(--df-ease), border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease; }
+.df-btn svg { flex: none; color: var(--nd-muted); }
+.df-btn:active { transform: scale(0.97); }
+.df.field { display: block; }
+.df.field .df-btn { width: 100%; }
+.df.field[data-empty="true"] .df-val { color: var(--nd-muted); }
+.df-btn[aria-expanded="true"] { border-color: var(--nd-accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--nd-accent) 20%, transparent); }
+.df-btn[aria-invalid="true"] { border-color: var(--nd-warn); }
+@media (hover: hover) and (pointer: fine) { .df-btn:hover { background: var(--nd-tint); } }
+
+/* a chip in a row of chips (Log a transaction): same look as its neighbours */
+.df.chip .df-btn { gap: 6px; min-height: 44px; border-radius: 14px; background: var(--nd-surface); font-size: 14px; font-weight: 500; }
+.df.chip .df-btn[data-on="true"] { background: var(--nd-chip); border-color: transparent; color: var(--color-chip-on-ink, #2c1a3d); font-weight: 600; }
+.df.chip .df-btn[data-on="true"] svg { color: inherit; }
+
+/* ---------- the calendar ---------- */
+.df-pop { position: fixed; inset: auto; top: 0; left: 0; margin: 0; width: 332px; max-width: calc(100vw - 16px); height: auto; overflow: visible; padding: 12px; box-sizing: border-box; border: 1px solid var(--nd-border); border-radius: 20px; background: var(--nd-surface); color: var(--nd-ink); font-family: inherit; box-shadow: 0 18px 48px -16px rgba(56, 16, 42, 0.28), 0 2px 6px rgba(56, 16, 42, 0.08); animation: df-in 160ms var(--df-ease); }
+html[data-mode="dark"] .df-pop { box-shadow: 0 18px 48px -12px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3); }
+@keyframes df-in { from { opacity: 0; transform: scale(0.96); } }
+.df-pop h2 { margin: 0; }
+.df-grab { display: none; }
+.df-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.df-title { flex: 1; text-align: center; font: 600 16px/1.3 var(--font-display, inherit); letter-spacing: -0.01em; color: var(--nd-ink); }
+.df-nav { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--nd-ink); transition: transform 140ms var(--df-ease), background-color 160ms ease; }
+.df-nav:active:not(:disabled) { transform: scale(0.97); }
+.df-nav:disabled { opacity: 0.35; cursor: default; }
+@media (hover: hover) and (pointer: fine) { .df-nav:not(:disabled):hover { background: var(--nd-tint); } }
+
+.df-grid { display: grid; min-height: calc(44px * 6 + 32px); align-content: start; }
+.df-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.df-dow { display: flex; align-items: center; justify-content: center; height: 32px; font-size: 12px; font-weight: 600; color: var(--nd-muted); }
+.df-row [role="gridcell"] { display: flex; justify-content: center; }
+.df-day { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 14px; background: transparent; color: var(--nd-ink); font-size: 15px; font-variant-numeric: tabular-nums; transition: transform 140ms var(--df-ease), background-color 140ms ease; }
+.df-day:active:not(:disabled) { transform: scale(0.97); }
+.df-day[data-today] { box-shadow: inset 0 0 0 1.5px var(--nd-accent); font-weight: 600; }
+.df-day[data-sel] { background: var(--nd-accent); color: var(--nd-accent-ink); font-weight: 600; box-shadow: none; }
+.df-day:disabled { opacity: 0.35; cursor: default; }
+@media (hover: hover) and (pointer: fine) { .df-day:not(:disabled):not([data-sel]):hover { background: var(--nd-tint); } }
+
+.df-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--nd-line); }
+.df-sel { padding-left: 6px; font-size: 14px; color: var(--nd-muted); }
+.df-today { min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: transparent; color: color-mix(in oklab, var(--nd-name) 76%, #000); font-size: 14px; font-weight: 600; transition: transform 140ms var(--df-ease), background-color 160ms ease; }
+html[data-mode="dark"] .df-today { color: #ff8a5c; }
+.df-today:active:not(:disabled) { transform: scale(0.97); }
+.df-today:disabled { opacity: 0.35; cursor: default; }
+@media (hover: hover) and (pointer: fine) { .df-today:not(:disabled):hover { background: var(--nd-tint); } }
+
+/* ---------- a bottom sheet on phones ---------- */
+@media (max-width: 699px) {
+  .df-pop { inset: auto 0 0 0; width: auto; max-width: 440px; margin: 0 auto; padding: 8px 14px calc(14px + env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0; border-bottom: 0; transform-origin: 50% 100%; animation: df-sheet 200ms var(--df-ease); }
+  .df-pop::backdrop { background: rgba(30, 20, 30, 0.4); animation: df-fade 200ms ease; }
+  .df-grab { display: block; width: 40px; height: 5px; margin: 0 auto 6px; border-radius: 99px; background: var(--nd-border); }
+  .df-day { width: 100%; max-width: 48px; }
+  .df-grid { min-height: calc(48px * 6 + 32px); }
+  .df-day, .df-nav { height: 48px; }
+}
+@keyframes df-sheet { from { opacity: 0; transform: translateY(32px); } }
+@keyframes df-fade { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .df-pop, .df-pop::backdrop { animation: df-fade 120ms ease; }
+  .df-btn, .df-day, .df-nav, .df-today { transition: none; }
+  .df-btn:active, .df-day:active, .df-nav:active, .df-today:active { transform: none; }
+}
+@media (prefers-contrast: more) { .df-btn, .df-pop { border-color: var(--nd-ink); } }

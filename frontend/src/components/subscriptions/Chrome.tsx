@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import { asset } from "./art";
+import { DateField } from "../DateField";
 import { INTERVALS, IV_LABEL, parseAmount } from "./model";
 import type { SubscriptionActions } from "./useSubscriptionActions";
 import type { Interval, SubscriptionInput } from "../../api/subscriptions";
@@ -103,7 +104,7 @@ export function AddDialog({ actions, onClose, onAdded }: { actions: Subscription
               <select name="interval" value={interval} onChange={(e) => setInterval(e.target.value as Interval)}>{INTERVALS.map((k) => <option key={k} value={k}>{IV_LABEL[k]}</option>)}</select>
             </label>
           </div>
-          <label className="sp-fld"><span>Next charge</span><input name="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+          <div className="sp-fld"><span>Next charge</span><DateField label="Next charge" name="date" value={date} onChange={setDate} /></div>
           <p className="sp-err" role="alert">{err || own}</p>
           <div className="sp-dlg-acts"><button type="button" className="sp-btn" onClick={onClose}>Cancel</button><button type="submit" className="sp-btn sp-primary" disabled={actions.busy === -1}>Add it</button></div>
         </form>

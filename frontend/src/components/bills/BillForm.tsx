@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../api/errors";
+import { DateField } from "../DateField";
 import type { Bill } from "../../types/transaction";
 import type { BillInput } from "./useBillActions";
 import { INTERVAL_SEG, INTERVAL_TEXT, QUICK, kindOf, long, nextDayOfMonth, numText, ord, parseAmount, parts, validDate, type Kind4 } from "./model";
@@ -29,7 +30,7 @@ export function BillForm({ bill, vendor: vendor0 = "", date: date0 = "", hint, t
   const clear = (k: keyof Errors) => setErrors((e) => (e[k] ? { ...e, [k]: undefined } : e));
   const submitting = useRef(false);
   const vendorRef = useRef<HTMLInputElement>(null);
-  const dateRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLButtonElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const otherRef = useRef<HTMLInputElement>(null);
 
@@ -95,10 +96,10 @@ export function BillForm({ bill, vendor: vendor0 = "", date: date0 = "", hint, t
         {kind === "other" && <input ref={otherRef} className="bl-oth" aria-label="Expected interval" name="other" autoComplete="off" placeholder="e.g. every 2 months" value={other} aria-invalid={!!errors.other} onChange={(e) => { setOther(e.target.value); clear("other"); }} />}
         <p className="bl-err" role="alert">{errors.other}</p>
       </fieldset>
-      <label className="bl-fld">
+      <div className="bl-fld">
         <span>Next due date</span>
-        <input ref={dateRef} aria-label="Next due date" type="date" name="date" value={date} aria-invalid={!!errors.date} onChange={(e) => { setDate(e.target.value); setQuickNote(""); clear("date"); }} />
-      </label>
+        <DateField triggerRef={dateRef} label="Next due date" name="date" value={date} invalid={!!errors.date} onChange={(d) => { setDate(d); setQuickNote(""); clear("date"); }} />
+      </div>
       <div className="bl-chips tight" role="group" aria-label="Quick dates">
         <small className="bl-dq">Quick:</small>
         {[1, 5, 10, 15, 20, 25].map((d) => <button key={d} type="button" className="bl-chip" onClick={() => pickDay(d)}>{ord(d)}</button>)}

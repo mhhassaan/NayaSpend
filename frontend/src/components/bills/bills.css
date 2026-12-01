@@ -264,7 +264,7 @@ html[data-mode="dark"] .bl-layer .bl-scrim { background: rgba(0, 0, 0, 0.66); }
 .bl-layer .bl-note { padding: 12px 14px; border-radius: 14px; background: color-mix(in oklab, var(--amber) 10%, var(--surface)); font-size: 14px; margin-bottom: 6px; text-wrap: pretty; }
 .bl-layer .bl-fld { display: grid; gap: 6px; margin: 14px 0 0; border: 0; padding: 0; min-width: 0; }
 .bl-layer .bl-fld > span:first-child, .bl-layer .bl-fld > legend { font-size: 13px; color: var(--muted); font-weight: 500; padding: 0; }
-.bl-layer .bl-fld input[type="text"], .bl-layer .bl-fld input:not([type]), .bl-layer .bl-fld input[type="date"], .bl-layer .bl-money { min-height: 48px; padding: 0 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); font: inherit; font-size: 16px; color: var(--ink); width: 100%; transition: border-color 160ms ease, box-shadow 160ms ease; }
+.bl-layer .bl-fld input[type="text"], .bl-layer .bl-fld input:not([type]), .bl-layer .bl-money { min-height: 48px; padding: 0 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); font: inherit; font-size: 16px; color: var(--ink); width: 100%; transition: border-color 160ms ease, box-shadow 160ms ease; }
 .bl-layer .bl-fld input:focus, .bl-layer .bl-money:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
 .bl-layer .bl-fld input[aria-invalid="true"], .bl-layer .bl-money[data-invalid="true"] { border-color: var(--bad); }
 .bl-layer .bl-money { display: flex; align-items: center; gap: 8px; }
@@ -283,8 +283,6 @@ html[data-mode="dark"] .bl-layer .bl-scrim { background: rgba(0, 0, 0, 0.66); }
 .bl-layer .bl-cfm { padding: 16px; border-radius: 18px; background: color-mix(in oklab, var(--bad) 8%, var(--surface)); border: 1px solid color-mix(in oklab, var(--bad) 28%, var(--border)); display: grid; gap: 6px; }
 .bl-layer .bl-cfm p:first-child { font-size: 17px; }
 .bl-layer .bl-cfm .bl-acts2 { margin-top: 12px; }
-.bl-layer input[type="date"] { color-scheme: light; }
-html[data-mode="dark"] .bl-layer input[type="date"] { color-scheme: dark; }
 
 /* bottom sheet on phones */
 @media (max-width: 699px) {
