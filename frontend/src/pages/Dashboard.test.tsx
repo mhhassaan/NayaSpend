@@ -1,10 +1,15 @@
 import { screen, waitFor, within, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { Dashboard } from "./Dashboard";
 import { renderWithProviders, jsonResponse } from "../../test/helpers";
 import { setSessionUser } from "../lib/session";
 import { currentMonth, shiftMonth, daysIn, elapsed, monthName } from "../components/dashboard/model";
+// The fixtures sit on the 1st-3rd of "this month"; on the 1st of a month the 2nd and 3rd would be in the future
+// and drop out of the feed. Pin the clock mid-month (Date only, so timers and promises stay real).
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date("2026-11-20T10:00:00"));
+afterAll(() => vi.useRealTimers());
 const month = currentMonth();
 const nextMonth = shiftMonth(month, 1);
 function setup(options: { empty?: boolean; fail?: boolean; pending?: boolean; auxiliaryFail?: boolean; review?: number } = {}) {

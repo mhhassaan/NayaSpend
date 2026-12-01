@@ -126,7 +126,7 @@ html[data-mode="dark"] .sp { --late: #ff8a63; --k-stream: #ff7d52; --k-music: #5
 .sp .sp-lp{display:flex;flex-direction:column;min-width:0;min-height:0}
 .sp .sp-lhead{padding:14px 18px 10px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:12px}
 .sp .sp-lhead b{font-weight:600;color:var(--ink)}
-.sp .sp-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;outline:none;padding:4px 0 8px;display:flex;flex-direction:column}
+.sp .sp-list{flex:1;min-height:0;overflow-y:auto;outline:none;padding:4px 0 8px;display:flex;flex-direction:column}
 .sp .sp-list>.sp-r{flex:none}
 .sp .sp-r{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:60px;padding:8px 18px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform 140ms var(--ease-out),background-color 160ms ease}
 .sp .sp-r:active{transform:scale(.985)}
@@ -165,7 +165,7 @@ html[data-mode="dark"] .sp { --late: #ff8a63; --k-stream: #ff7d52; --k-music: #5
 .sp .sp-ring.sp-big circle{stroke-width:3.2}
 .sp .sp-ring.sp-big em{font:500 36px/1 Poppins,sans-serif;font-style:normal;letter-spacing:-.04em}
 .sp .sp-ring.sp-q{color:var(--faint)}
-.sp .sp-detail{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-left:1px solid var(--line);background:var(--surface);container-type:inline-size;container-name:dt}
+.sp .sp-detail{min-width:0;min-height:0;overflow-y:auto;border-left:1px solid var(--line);background:var(--surface);container-type:inline-size;container-name:dt}
 .sp .sp-d-top{display:none}
 .sp .sp-d-in{padding:26px 32px 32px}
 .sp .sp-d-in.sp-in{animation:sp-din 150ms ease-out both}
@@ -532,3 +532,7 @@ body.sp-sheet-open { overflow: hidden; }
 .sp .sp-hero-top > .sp-hc-r > .sp-lede + .sp-lede { margin-top: 6px; }
 .sp .sp-found .sp-r[data-new] { animation: sp-enter 360ms var(--ease-out) both; }
 .sp .sp-eform input:disabled, .sp .sp-eform button:disabled { opacity: .5; }
+/* In-page panes let the wheel carry on to the page when they can't scroll further; only the sheet version (small screens) holds it. */
+@media (max-width:999px){.sp .sp-detail{overscroll-behavior:contain}}
+/* The detail's action row: its own line, with room above it (it had no rule, so Edit touched the line above). */
+.sp .sp-acts2{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}

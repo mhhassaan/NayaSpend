@@ -27,7 +27,7 @@ function Live({ children }: { children: ReactNode }) {
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
   }, []);
-  const pending = pendingQ.data, tx = txQ.data, bills = billsQ.data, health = healthQ.data, status = accountQ.data?.gmail.status;
+  const pending = pendingQ.data, tx = txQ.data, bills = billsQ.data, health = healthQ.data, status = accountQ.data?.gmail?.status;
   const value = useMemo<NavStatus>(() => ({
     pending: typeof pending === "number" ? pending : 0,
     pairs: tx ? groupPairs(tx).length : 0,
