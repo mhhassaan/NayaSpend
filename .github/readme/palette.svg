@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="56" viewBox="0 0 600 56" role="img" aria-label="NayaSpend palette: blackberry, electric orange, vivid violet, bubblegum, silver frost">
+  <rect x="0" y="0" width="120" height="56" rx="12" fill="#381d2a"/>
+  <rect x="120" y="0" width="120" height="56" fill="#ff5018"/>
+  <rect x="240" y="0" width="120" height="56" fill="#c4b8ff"/>
+  <rect x="360" y="0" width="120" height="56" fill="#ffc6d4"/>
+  <rect x="480" y="0" width="120" height="56" rx="12" fill="#f0eaed"/>
+  <rect x="0" y="0" width="24" height="56" fill="#381d2a"/>
+  <rect x="576" y="0" width="24" height="56" fill="#f0eaed"/>
+</svg>
