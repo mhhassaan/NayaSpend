@@ -11,6 +11,26 @@ beforeEach(async () => {
 });
 
 describe("logMissedTransaction", () => {
+  test("direction in stores money in; out (and no direction) stores money out; anything else is rejected", async () => {
+    const db = drizzle(env.DB);
+    await logMissedTransaction(db, { vendorRaw: "Salary", amountCents: 9000000, date: "2026-11-01", direction: "in" }, userId);
+    await logMissedTransaction(db, { vendorRaw: "Chai", amountCents: 15000, date: "2026-11-02", direction: "out" }, userId);
+    const rows = await db.select().from(transactions);
+    expect(rows.find((r) => r.vendorRaw === "Salary")?.amount).toBe(9000000);
+    expect(rows.find((r) => r.vendorRaw === "Chai")?.amount).toBe(-15000);
+    await expect(logMissedTransaction(db, { vendorRaw: "X", amountCents: 100, date: "2026-11-02", direction: "sideways" as "in" }, userId)).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  test("a chosen category is stored instead of the auto-picked one; an unknown category is rejected", async () => {
+    const db = drizzle(env.DB);
+    const res = await logMissedTransaction(db, { vendorRaw: "Corner Store", amountCents: 20000, date: "2026-11-02", category: "Health" }, userId);
+    expect(res.category).toBe("Health");
+    const [row] = await db.select().from(transactions);
+    expect(row.category).toBe("Health");
+    await expect(logMissedTransaction(db, { vendorRaw: "X", amountCents: 100, date: "2026-11-02", category: "Pets" }, userId)).rejects.toBeInstanceOf(ValidationError);
+    expect(await db.select().from(transactions)).toHaveLength(1);
+  });
+
   test("writes a committed, auto-categorized manual_missed row with no provenance beyond the input", async () => {
     const db = drizzle(env.DB);
     const result = await logMissedTransaction(db, { vendorRaw: "Corner Store", amountCents: 50000, date: "2026-10-27" }, userId);

@@ -32,6 +32,28 @@ describe("missedTransactions routes", () => {
     expect(rows).toHaveLength(1);
   });
 
+  test("POST / with a category stores it; an unknown category returns 400 and writes nothing", async () => {
+    const post = (category: unknown) =>
+      missedTransactionsRoutes.request(
+        "/",
+        {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ vendorRaw: "Corner Store", amountCents: 50000, date: "2026-10-27", direction: "in", category }),
+        },
+        env
+      );
+    const ok = await post("Groceries");
+    expect(ok.status).toBe(201);
+    expect(((await ok.json()) as { category: string }).category).toBe("Groceries");
+    const bad = await post("Pets");
+    expect(bad.status).toBe(400);
+    const rows = await drizzle(env.DB).select().from(transactions);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].category).toBe("Groceries");
+    expect(rows[0].amount).toBe(50000);
+  });
+
   test("POST / with an invalid amount returns 400 and writes nothing", async () => {
     const res = await missedTransactionsRoutes.request(
       "/",
