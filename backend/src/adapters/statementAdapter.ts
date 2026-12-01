@@ -2,9 +2,10 @@ import { logError } from "../errors";
 import { queueSuggestions, type SuggestionOptions } from "../services/llmSuggestionService";
 import Papa from "papaparse";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { and, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { transactions } from "../db/schema";
 import { categorize, normalize } from "../services/categorizationEngine";
-import { runDedupCheck } from "../services/dedupEngine";
+import { previewEmailMatches, runDedupCheck } from "../services/dedupEngine";
 
 export type ParsedCsvRow =
   | { rowIndex: number; confidence: "high"; amountCents: number; date: string; vendorRaw: string }
@@ -144,16 +145,128 @@ export function parseStatementCsv(csvText: string, _fileRef: string): ParsedCsvR
   });
 }
 
+// Every row key of one file is "<fileRef>:<rowIndex>". A range, not LIKE: D1 refuses LIKE patterns longer than 50 bytes and a
+// file reference is 64.
+const fromFile = (fileRef: string) => and(gte(transactions.statementRowKey, `${fileRef}:`), lt(transactions.statementRowKey, `${fileRef};`));
+
+function readRawRows(csvText: string): Record<string, string>[] {
+  const tableText = csvText.split(/\r?\n/).slice(Math.max(0, findHeaderLineIndex(csvText))).join("\n");
+  return Papa.parse<Record<string, string>>(tableText, { header: true, skipEmptyLines: true }).data;
+}
+
+/** What the person sees for a row we cannot read: a plain reason, never the parser's internal wording. */
+function plainReason(reason: string, raw: Record<string, string> | undefined): string {
+  const pick = (pattern: RegExp) => {
+    const key = Object.keys(raw ?? {}).find((h) => pattern.test(h));
+    return key ? String(raw?.[key] ?? "").split(/\r?\n/)[0].trim().slice(0, 40) : "";
+  };
+  if (reason === "unparseable amount") return `The amount "${pick(AMOUNT_HEADER_PATTERN)}" isn't a number we can read. Amounts look like -1,250 or 1250.50.`;
+  if (reason === "unparseable date") return `The date "${pick(DATE_HEADER_PATTERN)}" isn't recognised. Use 2026-11-27 or 27 Nov 2026.`;
+  if (reason === "missing vendor/description") return "The description is empty, so we can't tell who it was for.";
+  if (reason.startsWith("malformed")) return "This row has more or fewer values than the heading, usually a stray comma in the description.";
+  return "We couldn't find Date, Description and Amount columns in this file.";
+}
+
+export type StatementRowOutcome = "new" | "matched" | "already" | "unreadable";
+export type StatementPreviewRow = {
+  rowIndex: number;
+  outcome: StatementRowOutcome;
+  date?: string;
+  vendor?: string;
+  amountCents?: number;
+  /** unreadable rows: why, in plain words */
+  reason?: string;
+  /** unreadable rows: the first few raw values, so the row can be found in the file */
+  excerpt?: string;
+  /** matched rows: the email this row would be paired with in Dedup Review */
+  email?: { vendor: string; date: string; logoFileId: string | null };
+};
+export type StatementCounts = {
+  /** rows in the file */
+  total: number;
+  /** saved as real transactions (includes `matched`) */
+  added: number;
+  /** of `added`: paired with an email you already have, waiting in Dedup Review */
+  matched: number;
+  /** skipped: this row key is already in NayaSpend */
+  alreadyThere: number;
+  /** rows we could not read, saved under Needs review */
+  needsReview: number;
+};
+
+function excerptOf(raw: Record<string, string> | undefined): string {
+  return Object.entries(raw ?? {})
+    .filter(([k]) => !/balance|type/i.test(k))
+    .map(([k, v]) => `${k}: ${String(v ?? "").split(/\r?\n/)[0].slice(0, 40) || "empty"}`)
+    .join(" · ")
+    .slice(0, 240);
+}
+
+/**
+ * Dry run: the same parse and the same matching as importStatementCsv, writing nothing. Per row it says whether the upload would
+ * add it (new), add it and pair it with an email (matched), skip it because its row key exists (already) or save it under Needs
+ * review (unreadable). Reads only this user's emails; a row key held by anyone counts as "already", exactly as the insert would skip it.
+ */
+export async function previewStatementCsv(
+  db: DrizzleD1Database,
+  csvText: string,
+  fileRef: string,
+  userId: number
+): Promise<{ counts: StatementCounts; rows: StatementPreviewRow[] }> {
+  const parsed = parseStatementCsv(csvText, fileRef);
+  const rawRows = readRawRows(csvText);
+  const existing = new Set(
+    (
+      await db
+        .select({ key: transactions.statementRowKey })
+        .from(transactions)
+        .where(fromFile(fileRef))
+    ).map((r) => r.key)
+  );
+
+  const fresh = parsed.filter((r) => !existing.has(`${fileRef}:${r.rowIndex}`));
+  const matches = await previewEmailMatches(
+    db,
+    userId,
+    fresh.flatMap((r) => (r.confidence === "high" ? [{ key: r.rowIndex, date: r.date, amount: r.amountCents, vendorNormalized: normalize(r.vendorRaw) }] : []))
+  );
+
+  const counts: StatementCounts = { total: parsed.length, added: 0, matched: 0, alreadyThere: 0, needsReview: 0 };
+  const rows = parsed.map((r): StatementPreviewRow => {
+    const known = r.confidence === "high" ? { date: r.date, vendor: r.vendorRaw, amountCents: r.amountCents } : {};
+    if (existing.has(`${fileRef}:${r.rowIndex}`)) {
+      counts.alreadyThere++;
+      return r.confidence === "high"
+        ? { rowIndex: r.rowIndex, outcome: "already", ...known }
+        : { rowIndex: r.rowIndex, outcome: "already", reason: plainReason(r.reason, rawRows[r.rowIndex]), excerpt: excerptOf(rawRows[r.rowIndex]) };
+    }
+    if (r.confidence === "low") {
+      counts.needsReview++;
+      return { rowIndex: r.rowIndex, outcome: "unreadable", reason: plainReason(r.reason, rawRows[r.rowIndex]), excerpt: excerptOf(rawRows[r.rowIndex]) };
+    }
+    counts.added++;
+    const match = matches.get(r.rowIndex);
+    if (match) {
+      counts.matched++;
+      return { rowIndex: r.rowIndex, outcome: "matched", ...known, email: { vendor: match.vendor, date: match.date, logoFileId: match.logoFileId } };
+    }
+    return { rowIndex: r.rowIndex, outcome: "new", ...known };
+  });
+  return { counts, rows };
+}
+
 export async function importStatementCsv(
   db: DrizzleD1Database,
   csvText: string,
   fileRef: string,
   userId: number,
   suggestions?: SuggestionOptions
-): Promise<{ imported: number; inserted: number }> {
+): Promise<{ imported: number; inserted: number } & StatementCounts> {
   const rows = parseStatementCsv(csvText, fileRef);
   const insertedIds: number[] = [];
-  const rawRows = Papa.parse<Record<string, string>>(csvText.split(/\r?\n/).slice(Math.max(0, findHeaderLineIndex(csvText))).join("\n"), { header: true, skipEmptyLines: true }).data;
+  const rawRows = readRawRows(csvText);
+  let matched = 0;
+  let needsReview = 0;
 
   for (const row of rows) {
     // Idempotent on (fileRef, rowIndex): re-importing the same file (a
@@ -174,7 +287,8 @@ export async function importStatementCsv(
           category,
           source: "statement_import",
           reviewStatus: "committed",
-          provenance: JSON.stringify({ fileRef, rowIndex: row.rowIndex }),
+          // `original` is what this upload wrote. Undo (undoStatementImport) only removes a row that still equals it.
+          provenance: JSON.stringify({ fileRef, rowIndex: row.rowIndex, original: { amount: row.amountCents, date: row.date, vendorRaw: row.vendorRaw, category } }),
           statementRowKey,
         })
         .onConflictDoNothing({ target: transactions.statementRowKey })
@@ -182,7 +296,8 @@ export async function importStatementCsv(
       if (inserted) {
         insertedIds.push(inserted.id);
         try {
-          await runDedupCheck(db, inserted.id);
+          const outcome = await runDedupCheck(db, inserted.id);
+          if (outcome.matched) matched++;
         } catch (err) {
           logError("statement.dedup", err, { userId });
         }
@@ -209,10 +324,84 @@ export async function importStatementCsv(
         })
         .onConflictDoNothing({ target: transactions.statementRowKey })
         .returning({ id: transactions.id });
-      if (inserted) insertedIds.push(inserted.id);
+      if (inserted) {
+        insertedIds.push(inserted.id);
+        needsReview++;
+      }
     }
   }
 
   await queueSuggestions(db, userId, insertedIds, suggestions);
-  return { imported: rows.length, inserted: insertedIds.length };
+  return {
+    imported: rows.length,
+    inserted: insertedIds.length,
+    total: rows.length,
+    added: insertedIds.length - needsReview,
+    matched,
+    alreadyThere: rows.length - insertedIds.length,
+    needsReview,
+  };
+}
+
+export type UndoResult = {
+  /** rows taken out of the ledger */
+  removed: number;
+  /** rows from this upload left alone because they were changed since (see the rule below) */
+  kept: number;
+  /** emails whose Dedup Review pairing was cleared because their statement row was removed */
+  pairsReset: number;
+};
+
+/**
+ * Undo an upload: soft-delete the rows it added, but only the ones nobody has touched since. The safe rule, per row of this
+ * user's statement_import rows whose key starts with `fileRef:` and that are not already deleted:
+ *   - a committed row is removed only if its amount, date, vendor and category still equal what the upload wrote (kept in
+ *     provenance.original) and Dedup Review has not resolved it (dedupResolution is null or "pending");
+ *   - an unreadable row (pending_review) is removed only if it is still pending_review with amount 0 and "(unrecognized)", i.e. not fixed yet;
+ *   - a row from an upload made before provenance.original existed cannot be checked, so it is kept.
+ * Everything else is kept and counted. A removed row is soft-deleted (deletedAt) and its row key is cleared, so the same file can be
+ * uploaded again; provenance still records the file and row. A removed row that was paired with an email in Dedup Review
+ * (still pending) clears the email's pairing too, so the email does not wait for a partner that is gone.
+ * Returns null when this user has no rows from that file at all.
+ */
+export async function undoStatementImport(db: DrizzleD1Database, fileRef: string, userId: number): Promise<UndoResult | null> {
+  const rows = await db
+    .select()
+    .from(transactions)
+    .where(and(eq(transactions.userId, userId), eq(transactions.source, "statement_import"), fromFile(fileRef)));
+  if (rows.length === 0) return null;
+
+  const removable = rows.filter((row) => {
+    if (row.deletedAt !== null) return false;
+    if (row.dedupResolution !== null && row.dedupResolution !== "pending") return false;
+    let provenance: { original?: { amount: number; date: string; vendorRaw: string; category: string } } = {};
+    try { provenance = JSON.parse(row.provenance); } catch { /* unreadable provenance: cannot be checked */ }
+    if (row.reviewStatus === "pending_review") return row.amount === 0 && row.vendorRaw === "(unrecognized)";
+    const o = provenance.original;
+    return !!o && o.amount === row.amount && o.date === row.date && o.vendorRaw === row.vendorRaw && o.category === row.category;
+  });
+  const kept = rows.filter((r) => r.deletedAt === null).length - removable.length;
+  if (removable.length === 0) return { removed: 0, kept, pairsReset: 0 };
+
+  const groups = [...new Set(removable.flatMap((r) => (r.dedupGroupId ? [r.dedupGroupId] : [])))];
+  const ids = removable.map((r) => r.id);
+  const now = new Date().toISOString();
+  // D1 allows 100 bound parameters per statement, so work in slices.
+  const slices = <T,>(list: T[]) => Array.from({ length: Math.ceil(list.length / 80) }, (_, i) => list.slice(i * 80, i * 80 + 80));
+  let pairsReset = 0;
+  for (const chunk of slices(groups)) {
+    const partners = await db
+      .update(transactions)
+      .set({ dedupGroupId: null, dedupResolution: null })
+      .where(and(eq(transactions.userId, userId), inArray(transactions.dedupGroupId, chunk), eq(transactions.dedupResolution, "pending"), isNull(transactions.deletedAt), eq(transactions.source, "gmail_email")))
+      .returning({ id: transactions.id });
+    pairsReset += partners.length;
+  }
+  for (const chunk of slices(ids)) {
+    await db
+      .update(transactions)
+      .set({ deletedAt: now, statementRowKey: null, dedupGroupId: null, dedupResolution: null, suggestion: null, suggestionStatus: "dismissed" })
+      .where(and(eq(transactions.userId, userId), inArray(transactions.id, chunk)));
+  }
+  return { removed: ids.length, kept, pairsReset };
 }

@@ -1,206 +1,78 @@
-import { ApiError, errorText } from "../api/errors";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useReducedMotion } from "motion/react";
-import { apiClient } from "../api/client";
-import { showError, showSuccess } from "../components";
-import { Art, Stepper } from "../components/draft";
-import { CheckIcon, SpinnerIcon } from "../components/icons";
+import { toast } from "sonner";
+import { DoneView, Guide } from "../components/statement/Done";
+import { DropCard, Importing, ProblemCard, Reading } from "../components/statement/Parts";
+import { PreviewView } from "../components/statement/Preview";
+import { outcomeSentence } from "../components/statement/model";
+import { useStatementUpload } from "../components/statement/useStatementUpload";
+import "../components/dashboard/month-dashboard.css";
+import "../components/statement/statement.css";
 
-const ACCEPTED_CONTENT_TYPES = new Set(["text/csv", "text/plain", "application/vnd.ms-excel"]);
+// The Upload a statement page, built from draft U1 "Split preview" (with U3's one-line outcome sentence in the header).
+// Drop a file anywhere on the page or choose it; it is checked in the browser, then the server's dry run says what adding it
+// would do (new / already from an email / already added / problems). One Add button, two-part progress, then Undo.
 
-// Mirrors the backend's own looksLikeCsv check (statements.ts) so the user
-// gets instant feedback instead of waiting on a round trip for the same
-// rejection.
-function looksLikeCsv(file: File): boolean {
-  if (file.name.toLowerCase().endsWith(".csv")) return true;
-  return ACCEPTED_CONTENT_TYPES.has(file.type);
-}
+const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes("Files");
 
-type Result = { imported: number; message?: string; outcome?: string };
-
-function resultLabel(result: Result): string {
-  if (result.outcome === "statement_all_duplicates") return "No new transactions";
-  if (result.outcome === "statement_zero_parsed" || result.outcome === "statement_unrecognised") return "Rows need review";
-  return `Imported ${result.imported} row${result.imported === 1 ? "" : "s"}`;
-}
-
-// "Upload a statement": the draft's two-page Add flow, second page. The server parses and
-// imports in one request, so the "Check" step is the import itself (no row preview to confirm).
 export function StatementUpload() {
-  const reduceMotion = useReducedMotion();
-  const queryClient = useQueryClient();
-  const [activeStep, setActiveStep] = useState(0);
-  const [file, setFile] = useState<File | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [clientError, setClientError] = useState<string | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
-  const [serverError, setServerError] = useState<string | null>(null);
+  const up = useStatementUpload();
+  const input = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const ingest = useRef(up.ingest);
+  ingest.current = up.ingest;
+  const choose = () => input.current?.click();
 
-  const mutation = useMutation({
-    mutationFn: async () => {
-      // Hono's RPC client builds the FormData itself from a plain object
-      // (args.form, via Object.entries) -- it does not accept an
-      // already-constructed FormData instance here. Passing one silently
-      // produces an empty body, since FormData's entries aren't
-      // enumerable own properties: Object.entries(aFormData) is [].
-      const args = { form: { file: file! } };
-      const res = await apiClient.statements.$post(args);
-      if (!res.ok) throw await ApiError.fromResponse(res);
-      return (await res.json()) as Result;
-    },
-    onSuccess: (data) => {
-      setResult(data);
-      setServerError(null);
-      showSuccess(data.message ?? `Imported ${data.imported} row${data.imported === 1 ? "" : "s"}`);
-      queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    },
-    onError: (err: Error) => {
-      setServerError(errorText(err));
-      showError(errorText(err));
-    },
-  });
-
+  // Drop anywhere on the page. A counter, because dragenter and dragleave fire for every element the file passes over.
   useEffect(() => {
-    if (!mutation.isPending) return;
-    setActiveStep(0);
-    // Illustrative activity only: the RPC exposes no per-stage progress.
-    const interval = window.setInterval(() => setActiveStep((step) => Math.min(step + 1, 2)), 700);
-    return () => window.clearInterval(interval);
-  }, [mutation.isPending]);
+    let depth = 0;
+    const enter = (e: DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; setDragging(true); };
+    const over = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
+    const leave = () => { depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); depth = 0; setDragging(false);
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (!files.length) return;
+      if (files.length > 1) toast(`One file at a time. Using ${files[0].name}.`);
+      void ingest.current(files[0]);
+    };
+    window.addEventListener("dragenter", enter); window.addEventListener("dragover", over); window.addEventListener("dragleave", leave); window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragenter", enter); window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", drop); };
+  }, []);
 
-  function handleUpload() {
-    if (mutation.isPending) return;
-    setResult(null);
-    setServerError(null);
-    if (!file) {
-      setClientError("Choose a file first.");
-      return;
-    }
-    if (!looksLikeCsv(file)) {
-      setClientError("File must be a CSV (.csv extension or a CSV content type).");
-      return;
-    }
-    if (file.size === 0 || file.size > 5 * 1024 * 1024) {
-      setClientError(file.size === 0 ? "This file is empty. Export a CSV from NayaPay and try again." : "The statement is too large. The limit is 5 MiB; export a shorter date range.");
-      return;
-    }
-    setClientError(null);
-    mutation.mutate();
-  }
-
-  function chooseAnother() {
-    setResult(null);
-    setServerError(null);
-    setClientError(null);
-    setFile(null);
-    if (inputRef.current) inputRef.current.value = "";
-  }
-
-  const stage = result ? 2 : mutation.isPending ? 1 : 0;
+  const { phase, file, problem, preview, result } = up;
+  const sentence = phase === "preview" && preview ? outcomeSentence(preview.counts) : null;
+  const say =
+    phase === "reading" && file ? `Checking ${file.name}. Nothing is added yet.`
+    : phase === "importing" && file ? `Adding ${file.name}. Keep this tab open.`
+    : phase === "done" ? "All done."
+    : phase === "idle" ? "Add what the emails missed. You see everything first."
+    : phase === "error" ? "Nothing was added."
+    : "";
 
   return (
-    <div className="dp dpB">
-      <header className="page-header">
-        <div>
-          <h1>Upload a statement</h1>
-          <p>For bank statements, missed emails and cash purchases.</p>
-        </div>
-        <div className="header-actions" />
+    <div className="nd su" data-drag={dragging}>
+      <header className="su-head">
+        <h1>Upload a statement</h1>
+        <p className="su-say" aria-live="polite">
+          {sentence ? (
+            <>
+              {sentence.lead && <>{sentence.lead} </>}<mark data-tone={sentence.tone}>{sentence.mark}</mark>{sentence.tail && <> {sentence.tail}</>}
+            </>
+          ) : say}
+        </p>
       </header>
 
-      <Stepper active={stage} label="Upload progress" />
+      <input ref={input} className="su-sr" type="file" tabIndex={-1} aria-label="Choose statement file" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up.ingest(f); e.target.value = ""; }} />
 
-      <div className="workspace">
-        <section aria-label="Upload a statement">
+      {phase === "idle" && <div className="su-grid"><DropCard onChoose={choose} over={dragging} /><Guide /></div>}
+      {phase === "reading" && file && <div className="su-grid"><Reading file={file} /><Guide /></div>}
+      {phase === "error" && problem && <div className="su-grid"><ProblemCard problem={problem} file={file} onChoose={choose} onRetry={up.retry} onRemove={up.reset} /><Guide /></div>}
+      {phase === "preview" && file && preview && <PreviewView file={file} preview={preview} filter={up.filter} onFilter={up.setFilter} onAdd={() => void up.commit()} onAnother={up.reset} />}
+      {phase === "importing" && file && preview && <Importing file={file} counts={preview.counts} stage={up.stage} />}
+      {phase === "done" && file && result && <DoneView file={file} result={result} preview={preview} undoing={up.undoing} onUndo={() => void up.undo(result.fileRef, file.name)} onAnother={up.reset} />}
 
-          {stage === 2 && result ? (
-            <div className="answer" role="status">
-              <h2>Your statement is checked.</h2>
-              <p><span className="chip ok">{resultLabel(result)}</span></p>
-              {result.message && <p>{result.message}</p>}
-              <div className="actions">
-                <button type="button" onClick={chooseAnother}>Choose another statement</button>
-                <Link className="btn primary" to="/transactions">See transactions</Link>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div
-                role="region"
-                aria-label="Statement file drop zone"
-                className={`drop-zone ${isDragging ? "dragging" : ""}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragging(false);
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                  setFile(e.dataTransfer.files[0] ?? null);
-                  if (inputRef.current) inputRef.current.value = "";
-                }}
-              >
-                <div>
-                  <Art name="statement-upload" />
-                  <h3>Bring in a bank statement.</h3>
-                  <p>Drop a CSV here or choose a file below.</p>
-                  {/* No `accept` filter: our own validation (mirroring the backend's looksLikeCsv)
-                      is the one source of truth for what's rejected and why, rather than relying on
-                      the OS file picker's inconsistent-across-browsers accept-attribute enforcement. */}
-                  <input ref={inputRef} className="file-control" aria-label="Choose statement file" type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-                </div>
-              </div>
-
-              {file && (
-                <div className="file-line">
-                  <span>{file.name}</span>
-                  <button type="button" onClick={() => { setFile(null); if (inputRef.current) inputRef.current.value = ""; }}>Remove</button>
-                </div>
-              )}
-
-              <p className="support">CSV with Date, Description and Amount columns. Money out uses a negative amount. Files are limited to 5 MiB.</p>
-              <p className="form-error" role="alert">{clientError ?? serverError}</p>
-
-              {mutation.isPending && (
-                <div className="upload-status">
-                  <p>Import activity</p>
-                  <ol aria-label="Import activity" className="steps">
-                    {["Uploading", "Parsing rows", "Importing"].map((label, index) => (
-                      <li key={label} aria-current={activeStep === index ? "step" : undefined} className={index <= activeStep ? "done" : ""}>
-                        {index < activeStep && <CheckIcon data-testid="step-complete-icon" aria-hidden="true" width={14} height={14} />} {label}
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-
-              <div className="actions">
-                <button type="button" className="primary" onClick={handleUpload} disabled={mutation.isPending}>
-                  {mutation.isPending && <SpinnerIcon data-testid="pending-icon" aria-hidden="true" className={reduceMotion ? "" : "animate-spin"} />}
-                  {mutation.isPending ? "Importing..." : "Import statement"}
-                </button>
-              </div>
-            </>
-          )}
-        </section>
-
-        <aside className="quiet-panel" aria-label="What happens next">
-          <Art name="statement-upload" />
-          <h2>Check once, count once.</h2>
-          <p>We read Date, Description and Amount. Possible duplicates wait in review and do not count twice.</p>
-          <p>Everything stays in your own account, and nothing is shared with anyone else.</p>
-          <div className="support-box">
-            <p>Prefer to type a transaction?</p>
-            <Link className="text-link" to="/log-transaction">Log a transaction</Link>
-          </div>
-        </aside>
-      </div>
+      {dragging && phase !== "idle" && phase !== "importing" && <p className="su-dropnote" role="status">Drop to use this file instead</p>}
     </div>
   );
 }

@@ -86,3 +86,61 @@ export async function runDedupCheck(
 
   return { matched: true, dedupGroupId };
 }
+
+export type PreviewSubject = { key: number; date: string; vendorNormalized: string; amount: number };
+export type PreviewMatch = { emailId: number; vendor: string; date: string; logoFileId: string | null };
+
+/**
+ * What runDedupCheck would pair, without writing anything. Used by the statement upload dry run, so the preview and the real
+ * import follow the same rule: another source (gmail_email), committed, not deleted, not already grouped, the same signed amount,
+ * dates within 3 days, vendor similarity at least 0.5, the closest date first. Subjects are taken in order and an email is used
+ * at most once, which is what happens for real (the first pairing gives the email a group, so the next row cannot take it).
+ * Scoped to one user. Returns a map from the subject's key to the email it would be paired with.
+ */
+export async function previewEmailMatches(
+  db: DrizzleD1Database,
+  userId: number,
+  subjects: PreviewSubject[]
+): Promise<Map<number, PreviewMatch>> {
+  const result = new Map<number, PreviewMatch>();
+  if (subjects.length === 0) return result;
+  const dates = subjects.map((s) => s.date).sort();
+  const candidates = await db
+    .select()
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        eq(transactions.source, "gmail_email"),
+        eq(transactions.reviewStatus, "committed"),
+        gte(transactions.date, shiftIsoDate(dates[0], -DATE_TOLERANCE_DAYS)),
+        lte(transactions.date, shiftIsoDate(dates[dates.length - 1], DATE_TOLERANCE_DAYS)),
+        isNull(transactions.dedupGroupId),
+        isNull(transactions.deletedAt)
+      )
+    )
+    .orderBy(transactions.id);
+
+  const used = new Set<number>();
+  const dayNumber = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+  for (const subject of subjects) {
+    const near = candidates
+      .filter(
+        (c) =>
+          !used.has(c.id) &&
+          c.amount === subject.amount &&
+          Math.abs(dayNumber(c.date) - dayNumber(subject.date)) <= DATE_TOLERANCE_DAYS
+      )
+      .sort(
+        (a, b) =>
+          Math.abs(dayNumber(a.date) - dayNumber(subject.date)) - Math.abs(dayNumber(b.date) - dayNumber(subject.date)) || a.id - b.id
+      )
+      .slice(0, CANDIDATE_LIMIT);
+    const match = near.find((c) => diceCoefficient(subject.vendorNormalized, c.vendorNormalized) >= VENDOR_SIMILARITY_THRESHOLD);
+    if (match) {
+      used.add(match.id);
+      result.set(subject.key, { emailId: match.id, vendor: match.vendorRaw, date: match.date, logoFileId: match.logoFileId ?? null });
+    }
+  }
+  return result;
+}
