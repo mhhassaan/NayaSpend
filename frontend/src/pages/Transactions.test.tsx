@@ -6,6 +6,7 @@ import { Transactions } from "./Transactions";
 import { renderWithProviders, jsonResponse } from "../../test/helpers";
 import { showError } from "../components";
 import type { Budget, Transaction } from "../types/transaction";
+import { resetLogoCache } from "../components/MerchantLogo";
 import { setSessionUser } from "../lib/session";
 
 vi.mock("../components", async (importOriginal) => {
@@ -53,6 +54,7 @@ function installApi(initial: Transaction[], options: ApiOptions = {}) {
   const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "GET" && url.includes("/api/logos")) return new Response(new Blob(["png"], { type: "image/png" }), { status: 200 });
     if (method === "GET" && url.includes("/api/budgets")) return options.budgets === "fail" ? jsonResponse({ error: { code: "bad", message: "Plans broke" } }, 400) : jsonResponse(options.budgets ?? []);
     if (method === "GET" && url.includes("/api/transactions")) return options.list ? options.list() : jsonResponse(db);
     const call: Call = { url, method, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined };
@@ -97,6 +99,18 @@ const openSection = (panel: HTMLElement, name: RegExp) => userEvent.click(within
 const strip = () => screen.getByRole("button", { name: /need you|needs you/ });
 
 describe("Transactions", () => {
+  test("a row with a logo shows the proxied image, a row without keeps its category icon", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:logo", revokeObjectURL: () => {} }));
+    resetLogoCache();
+    installApi([tx({ logoFileId: "UPLOAD_DIRECTORY/THIRDPARTY/ROUND/starbucks.png" }), CARREFOUR]);
+    await ready();
+    const starbucks = await screen.findByRole("button", { name: /Starbucks/ });
+    await waitFor(() => expect(starbucks.querySelector(".ml img")).toHaveAttribute("src", "blob:logo"));
+    const carrefour = screen.getByRole("button", { name: /Carrefour/ });
+    expect(carrefour.querySelector(".ml")).toBeNull();
+    expect(carrefour.querySelector(".tx-rart img")).not.toBeNull();
+  });
+
   /* ---------- loading, error, first run ---------- */
   test("shows a skeleton shaped like the page while loading, then the ledger", async () => {
     installApi(BASE);

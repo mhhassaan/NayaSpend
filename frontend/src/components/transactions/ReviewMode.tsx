@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Fragment } from "react";
 import { Link } from "react-router-dom";
 import { Art } from "../draft";
+import { MerchantLogo } from "../MerchantLogo";
 import { amountPattern, datePattern, highlight, merchantPattern } from "../capture/model";
 import { maskAccountNumbers } from "../../utils/mask";
 import { categoryArt, monthName } from "../dashboard/model";
@@ -355,7 +356,7 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
     <article className={`tx-rv${dir ? ` out-${dir}` : ""}`} data-type={type} aria-label={type === "dup" ? "Possible duplicate" : "Needs you"}>
       <div className="tx-rv-l">
         <div className="tx-rv-top">
-          <span className="tx-rv-art"><Art name={categoryArt(isForm ? category : t.category)} /></span>
+          <span className="tx-rv-art"><MerchantLogo fileId={t.logoFileId}><Art name={categoryArt(isForm ? category : t.category)} /></MerchantLogo></span>
           <div className="tx-rv-id"><b>{title}</b><small>{dshort(t.date)} · {SOURCE_LABEL[t.source]}</small></div>
           <span className={`tx-rv-amt ${d}`}>{preview}</span>
         </div>

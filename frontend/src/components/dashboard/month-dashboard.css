@@ -156,7 +156,7 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd-feed-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .nd-feed-rows li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--nd-line); }
 .nd-feed-rows li:last-child { border-bottom: 0; }
-.nd-feed-rows img { width: 40px; height: 40px; border-radius: 12px; object-fit: cover; }
+.nd-feed-rows li > img { width: 40px; height: 40px; border-radius: 12px; object-fit: cover; }
 .nd-feed-rows b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nd-feed-rows small { display: block; font-size: 13px; color: var(--nd-muted); }
 .nd-feed-rows strong { font-weight: 600; white-space: nowrap; }

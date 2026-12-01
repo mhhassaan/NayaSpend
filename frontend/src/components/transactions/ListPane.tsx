@@ -2,6 +2,7 @@ import { useMemo, useState, type KeyboardEvent, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import { categoryArt, monthName, shiftMonth } from "../dashboard/model";
 import { Art } from "../draft";
+import { MerchantLogo } from "../MerchantLogo";
 import {
   absMonth, byNewest, catVar, counted, dayLabel, dayTotal, dirOf, isDup, monthYear, nameOf, needsReview, nearestMonth, plural, rs, rsWhole, signed, sumIn, sumOut, suggest,
   MINUS, type Token,
@@ -167,7 +168,7 @@ function Row({ t, current, onSelect }: { t: Transaction; current: boolean; onSel
       data-id={t.id}
       onClick={() => onSelect(t.id)}
     >
-      <span className="tx-rart"><Art name={categoryArt(t.category)} /></span>
+      <span className="tx-rart"><MerchantLogo fileId={t.logoFileId}><Art name={categoryArt(t.category)} /></MerchantLogo></span>
       <span className="tx-rm">
         <b>{nameOf(t)}</b>
         <small style={{ ["--cc" as string]: catVar(t.category) }}>{t.category}</small>

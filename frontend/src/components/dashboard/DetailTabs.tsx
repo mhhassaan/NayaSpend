@@ -1,3 +1,4 @@
+import { MerchantLogo } from "../MerchantLogo";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { SummaryStrip, type TabSummary } from "./TabStrip";
 import type { Transaction } from "../../types/transaction";
@@ -90,7 +91,7 @@ export function EverydayFeed({ transactions, error, loading, onRetry }: { transa
             <ul className="nd-feed-rows">
               {g.rows.map((t) => (
                 <li key={t.id} className={t.id === newest ? "ns-newest" : ""}>
-                  <img src={artSrc(categoryArt(t.category))} alt="" />
+                  <MerchantLogo fileId={t.logoFileId}><img src={artSrc(categoryArt(t.category))} alt="" /></MerchantLogo>
                   <span>
                     <b>{shownVendor(t)}</b>
                     <small>

@@ -18,6 +18,7 @@ export type Transaction = {
   deletedAt: string | null;
   gmailMessageId: string | null;
   statementRowKey: string | null;
+  logoFileId?: string | null;
   suggestion?: TransactionSuggestion | null;
   suggestionStatus?: "pending" | "dismissed" | null;
 };

@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Art } from "../draft";
+import { MerchantLogo } from "../MerchantLogo";
 import { categoryArt, monthName } from "../dashboard/model";
 import { maskAccountNumbers } from "../../utils/mask";
 import type { Budget, Transaction } from "../../types/transaction";
@@ -71,7 +72,7 @@ export function PurchaseDetail({ t, rows, categories, budgets, actions, onJump, 
       )}
 
       <div className="tx-dhead">
-        <span className="tx-dart"><Art name={categoryArt(t.category)} /></span>
+        <span className="tx-dart"><MerchantLogo fileId={t.logoFileId}><Art name={categoryArt(t.category)} /></MerchantLogo></span>
         <div className="tx-dmeta">
           <span className="tx-label">{t.category}</span>
           <h2 className="tx-dm">{nameOf(t)}</h2>
