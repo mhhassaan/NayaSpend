@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { seedUserAndSession } from "./helpers/authedRequest";
 import { captureRuns, transactions, categoryRules } from "../src/db/schema";
-import { runBackfill, runOngoingPoll } from "../src/adapters/gmailAdapter";
+import { runBackfill, runCaptureSweep } from "../src/adapters/gmailAdapter";
 import { runDedupCheck } from "../src/services/dedupEngine";
 import { emailKindFixtures, cleanTransactionEmail } from "./fixtures/nayapayEmails";
 import type { GmailClient, GmailMessage } from "../src/adapters/gmailClient";
@@ -55,7 +55,7 @@ describe("expanded NayaPay capture", () => {
     const sent = { ...emailKindFixtures[1].email, id: "failed-send", subject: "You sent Rs. 1,100 to MCB Islamic-0001",
       bodyText: "11 Nov 2026, 08:43 PM AMOUNT DETAILS Amount Sent Rs. 1,100" };
     const broken = { ...emailKindFixtures[7].email, id: "broken-incoming", bodyText: "A changed receipt template" };
-    await runOngoingPoll(db, clientFor([sent, reversal, broken]), userId);
+    await runCaptureSweep(db, clientFor([sent, reversal, broken]), userId);
     const rows = await db.select().from(transactions);
     expect(rows).toHaveLength(3);
     expect(rows.filter(row => row.reviewStatus === "committed").map(row => row.amount).sort((a, b) => a - b)).toEqual([-110000, 110000]);

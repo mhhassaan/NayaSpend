@@ -67,6 +67,6 @@ export const captureRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
     const result = await runBackfill(db, client, c.get("user").id, suggestionContext(c));
     const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, userId));
     // Only a failure recorded by this very call counts; an older one is not this call's news.
-    const failedNow = run?.runStatus === "api_call_failed" && !!run.lastAttemptedRun && Date.parse(run.lastAttemptedRun) >= requestStartedAt;
+    const failedNow = (run?.runStatus === "api_call_failed" || run?.runStatus === "partial") && !!run.lastAttemptedRun && Date.parse(run.lastAttemptedRun) >= requestStartedAt;
     return c.json({ ...result, ...(failedNow && run ? { failure: { code: run.errorType ?? "unknown", message: "Gmail capture could not finish. Check Capture health for the next step." } } : {}) });
   });

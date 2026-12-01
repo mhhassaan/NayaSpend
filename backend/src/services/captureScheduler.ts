@@ -3,7 +3,7 @@ import type { SuggestionOptions } from "./llmSuggestionService";
 import { and, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { captureRuns } from "../db/schema";
-import { runBackfill, runOngoingPoll } from "../adapters/gmailAdapter";
+import { runBackfill, runCaptureSweep } from "../adapters/gmailAdapter";
 import { safeGoogleDetail, type GmailClient } from "../adapters/gmailClient";
 
 export type QueueSender = {
@@ -17,13 +17,12 @@ const MAX_RETRIES = 3; // 3 retries on top of the original attempt -- 4 total ru
 const RETRY_DELAYS_SECONDS = [60, 300, 900]; // 1 min, 5 min, 15 min
 
 /**
- * Hourly cron entrypoint. Chooses backfill-vs-ongoing-poll based on
- * whether backfill has completed, then calls the matching gmailAdapter
- * function (which already updates capture_runs itself). On a Gmail API
- * failure, retries via a Cloudflare Queue message with exponential
- * backoff -- never an in-process sleep -- up to 3 attempts; beyond that,
- * the already-recorded api_call_failed state is left for the Watchdog's
- * own cron to find.
+ * Hourly cron entrypoint. Runs the live sweep, then a backfill chunk while
+ * backfill is unfinished (each gmailAdapter function updates capture_runs
+ * itself). On a Gmail API failure (or a partial run), retries via a Cloudflare
+ * Queue message with exponential backoff -- never an in-process sleep -- up to
+ * 3 attempts; beyond that, the already-recorded state is left for the
+ * Watchdog's own cron to find.
  */
 export async function runCaptureScheduler(
   db: DrizzleD1Database,
@@ -36,17 +35,19 @@ export async function runCaptureScheduler(
   const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, userId));
 
   try {
-    if (run?.backfillCompletedAt) {
-      await runOngoingPoll(db, client, userId, suggestions);
-    } else {
+    // Live capture first, every tick, whether or not backfill has finished.
+    // Backfill (older mail) then runs only if the sweep ended cleanly, so its
+    // status write can never hide a failed or partial sweep.
+    const sweep = await runCaptureSweep(db, client, userId, suggestions);
+    if (sweep.outcome === "success" && !run?.backfillCompletedAt) {
       await runBackfill(db, client, userId, suggestions);
     }
   } catch (err) {
     logError("capture.scheduler", err, { userId });
-    // runBackfill/runOngoingPoll already catch and record every Gmail API
+    // runBackfill/runCaptureSweep already catch and record every Gmail API
     // failure internally (per Phase 2/Task 3) rather than throwing -- this
-    // catch is for the genuinely unexpected case (e.g. getCurrentHistoryId
-    // throwing while seeding, a D1 error, a bug in categorize/parse). Those
+    // catch is for the genuinely unexpected case (e.g. a transient D1 error
+    // or a bug in categorize/parse). Those
     // must still be recorded here: left unrecorded, run_status keeps its
     // previous value, so neither the retry below nor the Watchdog's own
     // staleness check would ever see this run as having failed.

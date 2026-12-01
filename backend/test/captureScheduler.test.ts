@@ -60,33 +60,30 @@ describe("runCaptureScheduler", () => {
     expect(queue.sent).toHaveLength(0);
   });
 
-  test("chooses runOngoingPoll once backfill is complete", async () => {
+  test("the live sweep runs every tick, before and after backfill completes; backfill only while unfinished", async () => {
     const db = drizzle(env.DB);
-    const completedAt = new Date().toISOString();
-    await db.insert(captureRuns).values({ userId,
-      runStatus: "success",
-      backfillCompletedAt: completedAt,
-      pollingHistoryId: "100",
-    });
-    let listHistoryCalled = false;
-    const client: GmailClient = {
-      listMessages: async () => {
-        throw new Error("must not call listMessages once backfill is complete");
-      },
-      getMessage: async () => {
-        throw new Error("unused");
-      },
-      listHistory: async () => {
-        listHistoryCalled = true;
-        return { addedMessageIds: [], newHistoryId: "200" };
-      },
-      getCurrentHistoryId: async () => "unused",
-    };
-    const queue = fakeQueue();
+    const queries: (string | undefined)[] = [];
+    const client = (): GmailClient => ({ ...failingClient(), listMessages: async (_token, _max, query) => { queries.push(query); return { messages: [] }; } });
 
-    await runCaptureScheduler(db, client, queue, userId);
+    await runCaptureScheduler(db, client(), fakeQueue(), userId); // backfill not done: sweep, then backfill chunk
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toMatch(/^from:nayapay\.com after:\d+$/);
+    expect(queries[1]).toContain("subject:");
 
-    expect(listHistoryCalled).toBe(true);
+    queries.length = 0;
+    await runCaptureScheduler(db, client(), fakeQueue(), userId); // backfill finished by the empty page above
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/^from:nayapay\.com after:\d+$/);
+  });
+
+  test("a failed sweep stops the tick: backfill does not run and cannot overwrite the failure", async () => {
+    const db = drizzle(env.DB);
+    let calls = 0;
+    const client: GmailClient = { ...failingClient(), listMessages: async () => { calls++; throw new GmailApiError(503, "google_unavailable", "down"); } };
+    await runCaptureScheduler(db, client, fakeQueue(), userId);
+    expect(calls).toBe(1);
+    const [run] = await db.select().from(captureRuns);
+    expect(run).toMatchObject({ runStatus: "api_call_failed", errorType: "google_unavailable" });
   });
 
   test("on an API-call failure, enqueues a retry at 1 minute for attempt 1", async () => {

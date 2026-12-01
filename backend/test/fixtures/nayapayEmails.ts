@@ -3,7 +3,7 @@ import type { GmailMessage } from "../../src/adapters/gmailClient";
 export const cleanTransactionEmail: GmailMessage = {
   id: "m-clean",
   threadId: "t-clean",
-  internalDate: "1730000000000",
+  internalDate: String(Date.parse("2026-10-27T10:00:00Z")),
   subject: "You spent Rs. 1,250.00",
   from: "NayaPay <noreply@nayapay.com>",
   bodyText: "You spent Rs. 1,250.00 at Starbucks on 2026-10-27. Your available balance is Rs. 5,000.00.",
@@ -12,7 +12,7 @@ export const cleanTransactionEmail: GmailMessage = {
 export const pkrFormatEmail: GmailMessage = {
   id: "m-pkr",
   threadId: "t-pkr",
-  internalDate: "1730000000000",
+  internalDate: String(Date.parse("2026-10-27T10:00:00Z")),
   subject: "You spent PKR 500",
   from: "NayaPay <noreply@nayapay.com>",
   bodyText: "You spent PKR 500 to Daraz Online Store on 2026-10-27.",
@@ -21,7 +21,7 @@ export const pkrFormatEmail: GmailMessage = {
 export const promoEmailNoAmount: GmailMessage = {
   id: "m-promo",
   threadId: "t-promo",
-  internalDate: "1730000000000",
+  internalDate: String(Date.parse("2026-10-27T10:00:00Z")),
   subject: "You spent less time waiting - new NayaPay feature!",
   from: "NayaPay <noreply@nayapay.com>",
   bodyText: "Check out our new instant transfer feature, now live in the app!",
@@ -36,7 +36,7 @@ export const promoEmailNoAmount: GmailMessage = {
 export const realWorldSpendEmail: GmailMessage = {
   id: "m-real",
   threadId: "t-real",
-  internalDate: "1762277160000",
+  internalDate: String(Date.parse("2026-11-04T14:30:00Z")),
   subject: "You spent Rs. 2,471 at KHAYABAN PHARMACYY Lahore PK",
   from: "NayaPay <service@nayapay.com>",
   bodyText: [
@@ -66,17 +66,17 @@ export const realWorldSpendEmail: GmailMessage = {
 export const malformedLayoutEmail: GmailMessage = {
   id: "m-malformed",
   threadId: "t-malformed",
-  internalDate: "1730000000000",
+  internalDate: String(Date.parse("2026-10-27T10:00:00Z")),
   subject: "You spent money",
   from: "NayaPay <noreply@nayapay.com>",
   bodyText: "Transaction notice: see attached statement for details.",
 };
 
 // Fictional names and IDs; receipt wording follows the supplied inbox snippets.
-function receipt(id: string, subject: string, bodyText: string): GmailMessage {
+function receipt(id: string, subject: string, bodyText: string, received = "2026-11-10T20:30:00Z"): GmailMessage {
   return { id, threadId: `thread-${id}`, subject, bodyText,
     from: "NayaPay <service@nayapay.com>",
-    internalDate: String(Date.parse("2026-11-10T20:30:00Z")) };
+    internalDate: String(Date.parse(received)) };
 }
 
 export const emailKindFixtures = [
@@ -93,7 +93,7 @@ export const emailKindFixtures = [
   { kind: "topup", direction: "out", amountCents: 10000, vendorRaw: "Jazz Mobile Top-Up", date: "2026-11-11",
     email: receipt("topup", "You topped up your mobile balance with Rs. 100", "Your Mobile Top-Up was successful Jazz Mobile Top-Up 03001234567 11 Nov 2026, 11:55 PM AMOUNT DETAILS Amount Paid Rs. 100 Total Amount Rs. 100") },
   { kind: "mtag", direction: "out", amountCents: 50000, vendorRaw: "M-Tag Recharge", date: "2026-10-30",
-    email: receipt("mtag", "You recharged your M-Tag with Rs. 500", "Your M-Tag recharge was successful M-Tag Recharge LExxxxxx5 30 Oct 2026, 09:22 PM AMOUNT DETAILS Amount Paid Rs. 500 Service Fee (Incl. Tax) Rs. 0 Total Amount Rs. 500") },
+    email: receipt("mtag", "You recharged your M-Tag with Rs. 500", "Your M-Tag recharge was successful M-Tag Recharge LExxxxxx5 30 Oct 2026, 09:22 PM AMOUNT DETAILS Amount Paid Rs. 500 Service Fee (Incl. Tax) Rs. 0 Total Amount Rs. 500", "2026-10-30T16:30:00Z") },
   { kind: "got", direction: "in", amountCents: 196999, vendorRaw: "Ayesha Noor", date: "2026-11-10",
     email: receipt("got-wallet", "You got Rs. 1,969.99 from Ayesha Noor", "Cha-Ching! Ayesha Noor ayeshanoor@nayapay 10 Nov 2026, 08:20 PM Rs. 1,969.99 AMOUNT DETAILS Principal Amount Rs. 1,969.99 Service Fee (Incl. Tax) Rs. 0 Amount Received Rs. 1,969.99 TRANSACTION DETAILS Transaction ID fictional-203") },
   { kind: "got", direction: "in", amountCents: 300000, vendorRaw: "Bank Alfalah-1234", date: "2026-11-09",

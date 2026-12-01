@@ -70,6 +70,8 @@ export const transactions = sqliteTable("transactions", {
   statementRowKey: text("statement_row_key").unique(),
   suggestion: text("suggestion", { mode: "json" }).$type<TransactionSuggestion>(),
   suggestionStatus: text("suggestion_status", { enum: ["pending", "dismissed"] }),
+  // NayaPay's merchant/service logo fileId for gmail_email rows (migration 0012), served via /logos.
+  logoFileId: text("logo_file_id"),
 }, (table) => ({
   amountIsInteger: check(
     "amount_is_integer",
@@ -82,7 +84,7 @@ export const captureRuns = sqliteTable("capture_runs", {
   userId: integer("user_id").notNull().references(() => users.id),
   lastAttemptedRun: text("last_attempted_run"),
   lastSuccessfulRun: text("last_successful_run"),
-  // One of: success | job_did_not_run | api_call_failed
+  // One of: success | job_did_not_run | api_call_failed | partial (stopped on an error after handling some mail)
   runStatus: text("run_status").notNull(),
   // GmailErrorType from adapters/gmailClient.ts; retained as text for existing rows.
   errorType: text("error_type"),
@@ -98,7 +100,40 @@ export const captureRuns = sqliteTable("capture_runs", {
   // emailed and when, so a broken connection is not re-announced every hour.
   lastAlertKey: text("last_alert_key"),
   lastAlertedAt: text("last_alerted_at"),
+  // Live sweep (migration 0012). Gmail `after:` lower bound for the next sweep; it only
+  // moves forward once a sweep listed and handled everything in its window.
+  sweepAfter: text("sweep_after"),
+  // When the newest receipt-like NayaPay mail (row or card authorization) was received.
+  lastReceiptAt: text("last_receipt_at"),
+  // Counters of the most recent sweep, so "nothing found" and "all quarantined" are visible.
+  lastRunScanned: integer("last_run_scanned"),
+  lastRunCommitted: integer("last_run_committed"),
+  lastRunQuarantined: integer("last_run_quarantined"),
+  lastRunSkipped: integer("last_run_skipped"),
+  lastRunFetchFailed: integer("last_run_fetch_failed"),
+  // JSON {ruleKey: lastAlertedAtIso} for the owner-only drift rules (review ratio, silence).
+  driftAlerts: text("drift_alerts"),
 });
+
+// Every Gmail message capture looked at and deliberately turned into no row:
+// out-of-scope sender, unrecognised subject (the census of new templates),
+// failed attempts, bill notices, promo-with-no-amount, unparsable authorizations
+// and permanently missing (404) mail. One row per user and message, so a swept
+// message is never fetched again, and nothing is dropped without a trace.
+export const captureSkippedMessages = sqliteTable("capture_skipped_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().references(() => users.id),
+  gmailMessageId: text("gmail_message_id").notNull(),
+  reason: text("reason").notNull(),
+  subject: text("subject").notNull(),
+  subjectKey: text("subject_key").notNull(),
+  seenAt: text("seen_at").notNull(),
+  // Set once the owner was told about this unrecognised subject.
+  ownerNotifiedAt: text("owner_notified_at"),
+}, (table) => ({
+  userMessageUnique: unique("capture_skipped_user_message").on(table.userId, table.gmailMessageId),
+  userReasonSubject: index("capture_skipped_user_reason_subject").on(table.userId, table.reason, table.subjectKey),
+}));
 
 export const gmailCredentials = sqliteTable("gmail_credentials", {
   id: integer("id").primaryKey({ autoIncrement: true }),

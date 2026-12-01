@@ -1,7 +1,7 @@
 import { buildSuggestionsForUser, generateSuggestion } from "../src/services/llmSuggestionService";
 import { categorize } from "../src/services/categorizationEngine";
 import { importStatementCsv } from "../src/adapters/statementAdapter";
-import { runBackfill, runOngoingPoll } from "../src/adapters/gmailAdapter";
+import { runBackfill, runCaptureSweep } from "../src/adapters/gmailAdapter";
 import type { GmailClient } from "../src/adapters/gmailClient";
 import { cleanTransactionEmail } from "./fixtures/nayapayEmails";
 import { env } from "cloudflare:test";
@@ -149,7 +149,7 @@ test("Gmail backfill and poll remain successful when the model fails", async () 
   vi.stubGlobal("fetch", fetcher);
   expect((await runBackfill(db, client, userId, { env: config })).committed).toBe(1);
   messageId = "poll";
-  expect((await runOngoingPoll(db, client, userId, { env: config })).processed).toBe(1);
+  expect((await runCaptureSweep(db, client, userId, { env: config })).processed).toBe(1);
   const saved = await db.select().from(transactions);
   expect(saved).toHaveLength(2);
   expect(saved.every(row => row.reviewStatus === "committed" && row.suggestion === null)).toBe(true);

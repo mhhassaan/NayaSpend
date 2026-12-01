@@ -1,31 +1,52 @@
 import { captureErrorDetail, captureErrorType, logError } from "../errors";
-import { parseCardAuthorization, karachiToday } from "./parseCardAuthorization";
+import { parseCardAuthorization } from "./parseCardAuthorization";
 import { refreshSubscriptions } from "../services/subscriptionService";
 import { queueSuggestions, type SuggestionOptions } from "../services/llmSuggestionService";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { captureRuns, transactions, cardAuthorizations } from "../db/schema";
+import type { BatchItem } from "drizzle-orm/batch";
+import { captureRuns, captureSkippedMessages, transactions, cardAuthorizations } from "../db/schema";
 import { categorize, normalize } from "../services/categorizationEngine";
 import { runDedupCheck } from "../services/dedupEngine";
-import { GmailApiError, NAYAPAY_QUERY } from "./gmailClient";
+import { GmailApiError, NAYAPAY_QUERY, NAYAPAY_SENDER_QUERY } from "./gmailClient";
 import type { GmailClient, GmailMessage } from "./gmailClient";
-import { classifyNayaPaySubject, parseNayaPayEmail, type ParsedTransaction } from "./parseNayaPayEmail";
+import { parseNayaPayEmail, type ParsedTransaction } from "./parseNayaPayEmail";
+import { decideScope, matchesNayaPayScope, subjectKey } from "./nayapayScope";
+import { karachiDateFromInternalDate, karachiToday } from "../utils/karachiDate";
 
-const DEFAULT_MAX_MESSAGES_PER_CHUNK = 50;
+// Re-exported so existing callers keep one import path; the rule itself lives in nayapayScope.ts.
+export { matchesNayaPayScope };
+
+// Live sweep: messages fetched per run. A Worker invocation is limited in
+// subrequests (50 on the free plan), and a sweep also pays list calls, so the
+// per-run fetch budget is deliberately small; whatever is left over is picked up
+// by the next hourly tick (the sweep window only moves forward once it is empty).
+const DEFAULT_SWEEP_FETCH_BUDGET = 20;
+const SWEEP_LIST_PAGE_SIZE = 100;
+const SWEEP_MAX_LIST_PAGES = 5;
+const SWEEP_FIRST_WINDOW_MS = 7 * 24 * 3_600_000;
+// The window start trails the last complete sweep by a day so mail that Gmail
+// indexed late is still listed; ids already stored are skipped without a fetch.
+const SWEEP_OVERLAP_MS = 24 * 3_600_000;
+// D1 allows 100 bound variables per statement; one is the user id.
+const KNOWN_ID_CHUNK = 50;
+
 // Backfill pages. Each message costs one sequential messages.get (about 0.7-0.8 s
 // each on the measured local run: 50 messages took 35-39 s), so page size is
 // really "seconds until the user sees numbers". The first page is kept small so
-// the Capture Health card shows real totals within ~10 s; later pages are 25
-// (~20 s) because each page also pays fixed costs (list call, token refresh, D1
-// batch) and because a Worker invocation is limited in subrequests (50 on the
-// free plan): 25 gets + list + history seed + refresh stays well under it, where
-// 50 sat right on the limit. Gmail's per-user quota (250 units/s; list and get
-// cost 5 units each) is never the constraint at sequential speed.
+// the Capture Health card shows real totals within ~10 s; later pages are 25.
 const FIRST_BACKFILL_PAGE_SIZE = 10;
 const LATER_BACKFILL_PAGE_SIZE = 25;
 const BODY_EXCERPT_LENGTH = 500;
+const SUBJECT_STORE_LENGTH = 200;
+const PARSER_VERSION = 2;
 
 type TransactionInsert = typeof transactions.$inferInsert;
+type SkipInsert = typeof captureSkippedMessages.$inferInsert;
+type AuthorizationInsert = typeof cardAuthorizations.$inferInsert;
+
+/** How a capture run ended. `partial`: some mail was handled but the run stopped on an error before the end. */
+export type RunOutcome = "success" | "partial" | "failed";
 
 async function getOrCreateCaptureRun(db: DrizzleD1Database, userId: number) {
   const [existing] = await db.select().from(captureRuns).where(eq(captureRuns.userId, userId));
@@ -46,41 +67,33 @@ function buildCommittedRow(message: GmailMessage, category: string, parsed: Pars
     source: "gmail_email",
     reviewStatus: "committed",
     gmailMessageId: message.id,
+    logoFileId: message.logoFileId ?? null,
     provenance: JSON.stringify({
       gmailMessageId: message.id,
       threadId: message.threadId,
-      parserVersion: 1,
+      parserVersion: PARSER_VERSION,
+      kind: parsed.kind,
       subject: message.subject,
       bodyExcerpt: message.bodyText.slice(0, BODY_EXCERPT_LENGTH),
     }),
   };
 }
 
-// Ongoing polling's history.list has no `q` filter (unlike listMessages,
-// which already scopes server-side via NAYAPAY_QUERY) -- this re-checks
-// the same sender/subject condition per-message so a poll never stores a
-// row for unrelated mail that happens to land in the inbox.
-export function matchesNayaPayScope(message: GmailMessage): boolean {
-  return (
-    /(?:^|[<\s])[^<>\s@]+@nayapay\.com(?:>|\s|$)/i.test(message.from) &&
-    classifyNayaPaySubject(message.subject) !== null
-  );
-}
-
 function buildQuarantinedRow(message: GmailMessage, reason: string): Omit<TransactionInsert, "userId"> {
   return {
     amount: 0,
-    date: Number.isFinite(Number(message.internalDate)) && Math.abs(Number(message.internalDate)) <= 8.64e15 ? new Date(Number(message.internalDate)).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
+    date: karachiDateFromInternalDate(message.internalDate) ?? karachiToday(),
     vendorRaw: message.from,
     vendorNormalized: normalize(message.from),
     category: "Uncategorized",
     source: "gmail_email",
     reviewStatus: "pending_review",
     gmailMessageId: message.id,
+    logoFileId: message.logoFileId ?? null,
     provenance: JSON.stringify({
       gmailMessageId: message.id,
       threadId: message.threadId,
-      parserVersion: 1,
+      parserVersion: PARSER_VERSION,
       quarantineReason: reason,
       subject: message.subject,
       bodyExcerpt: message.bodyText.slice(0, BODY_EXCERPT_LENGTH),
@@ -88,85 +101,179 @@ function buildQuarantinedRow(message: GmailMessage, reason: string): Omit<Transa
   };
 }
 
-type FetchAndBuildResult = {
+function skipRow(userId: number, message: Pick<GmailMessage, "id" | "subject">, reason: string): SkipInsert {
+  return {
+    userId, gmailMessageId: message.id, reason,
+    subject: message.subject.slice(0, SUBJECT_STORE_LENGTH), subjectKey: subjectKey(message.subject),
+    seenAt: new Date().toISOString(),
+  };
+}
+
+type BuildResult = {
   rows: TransactionInsert[];
-  authorizations: (typeof cardAuthorizations.$inferInsert)[];
+  authorizations: AuthorizationInsert[];
+  skips: SkipInsert[];
   committedCount: number;
   quarantinedCount: number;
+  /** Messages fetched and examined (not 404s, not the one that aborted the run). */
+  scannedCount: number;
+  /** Transient fetch failures: 0 or 1, because the first one aborts the chunk. */
   fetchFailedCount: number;
-  skippedCount: number;
-  fetchError?: unknown;
+  notFoundCount: number;
+  /** Set when a non-404 fetch error stopped the chunk early. */
+  abortError?: unknown;
+  /** Newest receive time (ms) among messages that became a row or authorization. */
+  newestReceiptMs: number | null;
 };
 
-// Shared by runBackfill and runOngoingPoll: fetch each message id, parse
-// it, and build the row it should become. Never writes to D1 itself --
-// callers insert `rows` as part of their own atomic checkpoint batch.
-async function fetchAndBuildRows(
-  db: DrizzleD1Database,
-  client: GmailClient,
-  userId: number,
-  ids: string[],
-  options?: { enforceScope?: boolean }
-): Promise<FetchAndBuildResult> {
-  const rows: TransactionInsert[] = [];
-  const authorizations: (typeof cardAuthorizations.$inferInsert)[] = [];
-  let committedCount = 0;
-  let quarantinedCount = 0;
-  let fetchFailedCount = 0;
-  let skippedCount = 0;
-  let fetchError: unknown;
+// Shared by backfill and the sweep: fetch each message id, apply the one scope
+// rule, parse it, and build what it should become. Never writes to D1 itself --
+// callers insert the result as part of their own atomic checkpoint batch.
+//
+// Error classes (the audit's B1/B2): a 404 means the message is gone for good, so
+// it is recorded as skipped and the chunk goes on. Anything else (429, 5xx,
+// network, expired token) says Gmail may well have the mail, so the chunk stops
+// here and the caller keeps its checkpoint where it was.
+async function fetchAndBuildRows(db: DrizzleD1Database, client: GmailClient, userId: number, ids: string[]): Promise<BuildResult> {
+  const result: BuildResult = { rows: [], authorizations: [], skips: [], committedCount: 0, quarantinedCount: 0, scannedCount: 0, fetchFailedCount: 0, notFoundCount: 0, newestReceiptMs: null };
+  const noteReceipt = (message: GmailMessage) => {
+    const ms = Number(message.internalDate);
+    if (Number.isFinite(ms)) result.newestReceiptMs = Math.max(result.newestReceiptMs ?? ms, ms);
+  };
 
   for (const id of ids) {
     let message: GmailMessage;
     try {
       message = await client.getMessage(id);
     } catch (err) {
+      if (err instanceof GmailApiError && err.status === 404) {
+        logError("capture.message_gone", err, { userId });
+        result.skips.push(skipRow(userId, { id, subject: "" }, "message_not_found"));
+        result.notFoundCount++;
+        continue;
+      }
       logError("capture.message_fetch", err, { userId });
-      fetchError ??= err instanceof GmailApiError ? err : new GmailApiError(0, "message_fetch_failed", "An email could not be fetched. Retry the backfill.", "Email fetch failed");
-      // A single message failing to fetch (deleted, transient error) must
-      // not abort the rest of the chunk. No row is written for it -- it
-      // was never fetched, so there is nothing yet to quarantine.
-      fetchFailedCount++;
+      result.abortError = err;
+      result.fetchFailedCount++;
+      break;
+    }
+    result.scannedCount++;
+
+    const scope = decideScope(message);
+    if (!scope.inScope) {
+      result.skips.push(skipRow(userId, message, scope.reason));
       continue;
     }
 
-    if (options?.enforceScope && !matchesNayaPayScope(message)) {
-      // Ongoing polling's history.list returns every added message in
-      // the inbox, not just NayaPay mail -- skip anything else outright,
-      // write no row, so the review queue never fills with unrelated mail.
-      skippedCount++;
+    if (scope.kind === "authorization") {
+      const authorization = parseCardAuthorization(message);
+      if (authorization) {
+        result.authorizations.push({ ...authorization, userId, gmailMessageId: message.id, createdAt: new Date().toISOString() });
+        noteReceipt(message);
+      } else {
+        // Amountless authorizations can never enter transactions/review, but an
+        // unparsable one is recorded so a template change shows up in the census.
+        result.skips.push(skipRow(userId, message, "authorization_unparsed"));
+      }
       continue;
     }
 
-    if (classifyNayaPaySubject(message.subject) === "authorization") {
-      const authorization = matchesNayaPayScope(message) ? parseCardAuthorization(message) : null;
-      if (authorization) authorizations.push({ ...authorization, userId, gmailMessageId: message.id, createdAt: new Date().toISOString() });
-      else skippedCount++;
-      continue; // Amountless authorizations can never enter transactions/review.
-    }
     const parsed = parseNayaPayEmail(message);
-
-    if (parsed.confidence === "high") {
-      const kind = classifyNayaPaySubject(message.subject);
-      const transfer = kind === "sent" || kind === "got" || kind === "reversal";
+    if (parsed.confidence === "skip") {
+      result.skips.push(skipRow(userId, message, parsed.code));
+    } else if (parsed.confidence === "high") {
+      const transfer = parsed.kind === "sent" || parsed.kind === "got" || parsed.kind === "reversal" || parsed.kind === "withdrawal";
       const category = await categorize(db, parsed.vendorRaw, userId, transfer ? "Transfers" : undefined);
-      rows.push({ ...buildCommittedRow(message, category, parsed), userId });
-      committedCount++;
+      result.rows.push({ ...buildCommittedRow(message, category, parsed), userId });
+      result.committedCount++;
+      noteReceipt(message);
     } else {
-      rows.push({ ...buildQuarantinedRow(message, parsed.reason), userId });
-      quarantinedCount++;
+      result.rows.push({ ...buildQuarantinedRow(message, parsed.reason), userId });
+      result.quarantinedCount++;
+      noteReceipt(message);
     }
   }
-
-  return { rows, authorizations, committedCount, quarantinedCount, fetchFailedCount, skippedCount, fetchError };
+  return result;
 }
+
+/** Ids this user already has a row, authorization or skip record for: swept mail is never fetched twice. */
+async function loadKnownIds(db: DrizzleD1Database, userId: number, ids: string[]): Promise<Set<string>> {
+  const known = new Set<string>();
+  for (let i = 0; i < ids.length; i += KNOWN_ID_CHUNK) {
+    const chunk = ids.slice(i, i + KNOWN_ID_CHUNK);
+    const [rows, authorizations, skipped] = await Promise.all([
+      db.select({ id: transactions.gmailMessageId }).from(transactions).where(and(eq(transactions.userId, userId), inArray(transactions.gmailMessageId, chunk))),
+      db.select({ id: cardAuthorizations.gmailMessageId }).from(cardAuthorizations).where(and(eq(cardAuthorizations.userId, userId), inArray(cardAuthorizations.gmailMessageId, chunk))),
+      db.select({ id: captureSkippedMessages.gmailMessageId }).from(captureSkippedMessages).where(and(eq(captureSkippedMessages.userId, userId), inArray(captureSkippedMessages.gmailMessageId, chunk))),
+    ]);
+    for (const row of [...rows, ...authorizations, ...skipped]) if (row.id) known.add(row.id);
+  }
+  return known;
+}
+
+type CheckpointValues = Partial<typeof captureRuns.$inferInsert>;
+
+/** Newest of the stored last-receipt time and this chunk's newest receipt. */
+function mergeLastReceipt(existing: string | null, newestMs: number | null): string | undefined {
+  if (newestMs === null) return undefined;
+  const current = existing ? Date.parse(existing) : NaN;
+  return !Number.isNaN(current) && current >= newestMs ? undefined : new Date(newestMs).toISOString();
+}
+
+// One atomic D1 batch: every row, authorization and skip record built for this
+// chunk plus the checkpoint update. A crash leaves zero partial writes and an
+// unmoved checkpoint; a retry redoes the chunk, and the idempotent inserts
+// absorb whatever was already stored. Dedup, LLM suggestions and subscription
+// refresh run after the batch commits and can never undo the capture.
+async function commitChunk(
+  db: DrizzleD1Database, userId: number, runId: number, built: BuildResult, checkpoint: CheckpointValues, options?: SuggestionOptions
+): Promise<void> {
+  const insertStatements = built.rows.map((values) =>
+    db.insert(transactions).values(values).onConflictDoNothing({ target: transactions.gmailMessageId })
+      .returning({ id: transactions.id, reviewStatus: transactions.reviewStatus })
+  );
+  const authorizationStatements = built.authorizations.map((values) =>
+    db.insert(cardAuthorizations).values(values).onConflictDoNothing({ target: cardAuthorizations.gmailMessageId }).returning({ id: cardAuthorizations.id })
+  );
+  const skipStatements = built.skips.map((values) =>
+    db.insert(captureSkippedMessages).values(values).onConflictDoNothing({ target: [captureSkippedMessages.userId, captureSkippedMessages.gmailMessageId] })
+  );
+  const checkpointUpdate = db.update(captureRuns).set(checkpoint).where(and(eq(captureRuns.id, runId), eq(captureRuns.userId, userId)));
+
+  const statements = [...insertStatements, ...authorizationStatements, ...skipStatements, checkpointUpdate] as BatchItem<"sqlite">[];
+  const batchResults = await db.batch(statements as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+  const insertResults = batchResults.slice(0, insertStatements.length) as { id: number; reviewStatus: string }[][];
+  await queueSuggestions(db, userId, insertResults.flat().map((row) => row.id), options);
+
+  // Dedup-checking reads already-durable committed rows, only for rows this
+  // call actually inserted. A failure here is logged, not thrown.
+  for (const rows of insertResults) {
+    for (const row of rows) {
+      if (row.reviewStatus !== "committed") continue;
+      try { await runDedupCheck(db, row.id); }
+      catch (err) { logError("capture.dedup", err, { userId }); }
+    }
+  }
+  if (built.committedCount || built.authorizations.length) {
+    try { await refreshSubscriptions(db, userId, karachiToday()); }
+    catch (error) { logError("capture.subscriptions", error, { userId }); }
+  }
+}
+
+/** What a run that stopped on a fetch error records: `partial` if it still handled some mail, else a plain failure. */
+function abortStatus(built: BuildResult): { runStatus: "partial" | "api_call_failed"; errorType: string; errorDetail: string } {
+  const handled = built.rows.length + built.authorizations.length + built.skips.length;
+  return { runStatus: handled > 0 ? "partial" : "api_call_failed", errorType: captureErrorType(built.abortError), errorDetail: captureErrorDetail(built.abortError) };
+}
+
+export type BackfillResult = { processed: number; nextPageToken: string | null; committed: number; quarantined: number; fetchFailed: number; skipped?: number; authorizationCount?: number };
 
 export async function runBackfill(
   db: DrizzleD1Database,
   client: GmailClient,
   userId: number,
   options?: { maxMessagesPerChunk?: number } & SuggestionOptions
-): Promise<{ processed: number; nextPageToken: string | null; committed: number; quarantined: number; fetchFailed: number; authorizationCount?: number }> {
+): Promise<BackfillResult> {
   const run = await getOrCreateCaptureRun(db, userId);
   const maxMessagesPerChunk = options?.maxMessagesPerChunk ?? (run.backfillPageToken ? LATER_BACKFILL_PAGE_SIZE : FIRST_BACKFILL_PAGE_SIZE);
 
@@ -180,304 +287,163 @@ export async function runBackfill(
   const currentToken = run.backfillPageToken ?? undefined;
   const attemptedAt = new Date().toISOString();
 
-  async function recordFailure(err: unknown, resumeToken: string | null) {
+  async function recordFailure(err: unknown, resumeToken: string | null): Promise<BackfillResult> {
     logError("capture.backfill", err, { userId });
     await db
       .update(captureRuns)
-      .set({
-        lastAttemptedRun: attemptedAt,
-        runStatus: "api_call_failed",
-        errorType: captureErrorType(err),
-        errorDetail: captureErrorDetail(err),
-      })
+      .set({ lastAttemptedRun: attemptedAt, runStatus: "api_call_failed", errorType: captureErrorType(err), errorDetail: captureErrorDetail(err) })
       .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
     return { processed: 0, nextPageToken: resumeToken, committed: 0, quarantined: 0, fetchFailed: 0 };
   }
 
-  // Seeded once, on this row's very first-ever call, *before* the first
-  // page is listed -- not at backfill completion. Backfill can span many
-  // hourly chunks; seeding only at the end would miss any mail that
-  // arrived during those chunks (the gap this historyId is supposed to
-  // close). Seeding up front means ongoing polling, once it takes over,
-  // naturally re-covers that whole window -- overlap, never a gap, and
-  // the gmail_message_id idempotency key absorbs the overlap for free.
-  let seededPollingHistoryId: string | undefined;
-  if (run.pollingHistoryId == null) {
-    try {
-      seededPollingHistoryId = await client.getCurrentHistoryId();
-    } catch (err) {
-      // Checkpoint is left untouched -- a retry resumes from the same page
-      // rather than silently treating an auth/rate-limit failure as "no
-      // more mail, backfill done".
-      return recordFailure(err, currentToken ?? null);
-    }
-  }
-
   let listResult: { messages: { id: string }[]; nextPageToken?: string };
   try {
-    listResult = await client.listMessages(currentToken, maxMessagesPerChunk);
+    listResult = await client.listMessages(currentToken, maxMessagesPerChunk, NAYAPAY_QUERY);
   } catch (err) {
     return recordFailure(err, currentToken ?? null);
   }
-
   const { messages, nextPageToken } = listResult;
 
-  // Build every row to write entirely in memory first; nothing is written
-  // to D1 until the single batch call below, so a Worker crash partway
-  // through this loop leaves zero partial writes and an unmoved checkpoint
-  // -- a retry simply redoes this chunk from scratch, not from a
-  // half-written state.
-  const { rows: rowsToInsert, authorizations, committedCount, quarantinedCount, fetchFailedCount } = await fetchAndBuildRows(
-    db,
-    client,
-    userId,
-    messages.map((m) => m.id)
-  );
+  const built = await fetchAndBuildRows(db, client, userId, messages.map((m) => m.id));
+  const lastReceiptAt = mergeLastReceipt(run.lastReceiptAt, built.newestReceiptMs);
 
-  const backfillFinished = !nextPageToken;
-  const resolvedNextPageToken = nextPageToken ?? null;
+  // A fetch error other than 404 stops the chunk: rows already built are stored
+  // (idempotent), but the page token stays put so the unfetched mail is listed
+  // again, and the run is recorded with the real error type.
+  const aborted = built.abortError !== undefined;
+  const resolvedNextPageToken = aborted ? (currentToken ?? null) : (nextPageToken ?? null);
+  const backfillFinished = !aborted && !nextPageToken;
 
-  const checkpointUpdate = db
-    .update(captureRuns)
-    .set({
-      backfillPageToken: resolvedNextPageToken,
-      backfillCompletedAt: backfillFinished ? attemptedAt : null,
-      lastAttemptedRun: attemptedAt,
-      lastSuccessfulRun: attemptedAt,
-      runStatus: "success",
-      errorDetail: null,
-      errorType: null,
-      ...(seededPollingHistoryId !== undefined ? { pollingHistoryId: seededPollingHistoryId } : {}),
-    })
-    .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
+  const checkpoint: CheckpointValues = aborted
+    ? { lastAttemptedRun: attemptedAt, ...abortStatus(built), ...(lastReceiptAt ? { lastReceiptAt } : {}) }
+    : {
+        backfillPageToken: resolvedNextPageToken,
+        backfillCompletedAt: backfillFinished ? attemptedAt : null,
+        lastAttemptedRun: attemptedAt,
+        lastSuccessfulRun: attemptedAt,
+        runStatus: "success",
+        errorDetail: null,
+        errorType: null,
+        ...(lastReceiptAt ? { lastReceiptAt } : {}),
+      };
+  await commitChunk(db, userId, run.id, built, checkpoint, options);
 
-  // Idempotent on gmail_message_id: a retried chunk that re-inserts an
-  // already-committed message is a no-op, never a duplicate transaction.
-  // .returning() lets us dedup-check exactly the rows actually inserted
-  // (onConflictDoNothing means a given statement may insert nothing).
-  const insertStatements = rowsToInsert.map((values) =>
-    db
-      .insert(transactions)
-      .values(values)
-      .onConflictDoNothing({ target: transactions.gmailMessageId })
-      .returning({ id: transactions.id, reviewStatus: transactions.reviewStatus })
-  );
-
-  const authorizationStatements = authorizations.map(values => db.insert(cardAuthorizations).values(values)
-    .onConflictDoNothing({ target: cardAuthorizations.gmailMessageId }).returning({ id: cardAuthorizations.id }));
-  const writes = [...insertStatements, ...authorizationStatements];
-  if (writes.length > 0) {
-    const batchResults = await db.batch([writes[0], ...writes.slice(1), checkpointUpdate]);
-    const insertResults = batchResults.slice(0, insertStatements.length) as { id: number; reviewStatus: string }[][];
-    await queueSuggestions(db, userId, insertResults.flat().map(row => row.id), options);
-
-    // Dedup-checking happens after the batch commits (it reads already-
-    // durable committed rows, per the spec's "only compares committed
-    // against committed" rule) and only for rows this call actually
-    // inserted, never for a quarantined row or one skipped as a duplicate.
-    // A failure here (e.g. a transient D1 error) must not undo or lose
-    // the capture itself -- the transaction rows and checkpoint are
-    // already durably committed above, so a dedup-check failure is
-    // logged and skipped, not thrown.
-    for (const rows of insertResults) {
-      for (const row of rows) {
-        if (row.reviewStatus === "committed") {
-          try {
-            await runDedupCheck(db, row.id);
-          } catch (err) {
-            logError("capture.dedup", err, { userId });
-          }
-        }
-      }
-    }
-  } else {
-    await checkpointUpdate;
-  }
-
-  // Diagnostic trail only (not an automated alert) -- lets a developer
-  // later tell a NayaPay template/sender change from normal inactivity.
-  if (committedCount || authorizations.length) {
-    try { await refreshSubscriptions(db, userId, karachiToday()); }
-    catch (error) { logError("capture.subscriptions", error, { userId }); }
-  }
-  console.log(
-    JSON.stringify({
-      query: NAYAPAY_QUERY,
-      scanned: messages.length,
-      committed: committedCount,
-      quarantined: quarantinedCount,
-      authorizationCount: authorizations.length,
-      fetchFailed: fetchFailedCount,
-    })
-  );
+  console.log(JSON.stringify({
+    path: "backfill", scanned: messages.length, committed: built.committedCount, quarantined: built.quarantinedCount,
+    authorizationCount: built.authorizations.length, skipped: built.skips.length, notFound: built.notFoundCount, fetchFailed: built.fetchFailedCount,
+  }));
 
   return {
-    processed: committedCount + quarantinedCount + authorizations.length,
-    ...(authorizations.length ? { authorizationCount: authorizations.length } : {}),
+    processed: built.committedCount + built.quarantinedCount + built.authorizations.length,
+    ...(built.authorizations.length ? { authorizationCount: built.authorizations.length } : {}),
+    skipped: built.skips.length,
     nextPageToken: resolvedNextPageToken,
-    committed: committedCount,
-    quarantined: quarantinedCount,
-    fetchFailed: fetchFailedCount,
+    committed: built.committedCount,
+    quarantined: built.quarantinedCount,
+    fetchFailed: built.fetchFailedCount,
   };
 }
 
+export type SweepResult = {
+  outcome: RunOutcome;
+  processed: number;
+  scanned: number;
+  committed: number;
+  quarantined: number;
+  skipped: number;
+  fetchFailed: number;
+  /** True when the sweep listed and handled everything in its window, so the window moved forward. */
+  complete: boolean;
+  authorizationCount?: number;
+};
+
+const EMPTY_SWEEP: Omit<SweepResult, "outcome" | "complete"> = { processed: 0, scanned: 0, committed: 0, quarantined: 0, skipped: 0, fetchFailed: 0 };
+
 /**
- * Forward (ongoing) polling via Gmail's historyId watermark -- a
- * completely separate mechanism from runBackfill's backward pageToken
- * paging. Shares the same row-building, idempotency (gmail_message_id),
- * batching, and dedup-check-after-batch structure.
+ * Live capture. Every tick lists NayaPay mail received since the sweep window
+ * start (`from:nayapay.com after:<epoch>`), skips every id already stored (as a
+ * row, authorization or skip record) without fetching it, and fetches the rest
+ * under a small budget. Unlike the history cursor it replaced, it finds mail
+ * regardless of labels, heals a long gap or a reconnect by itself (the window
+ * simply starts earlier), never pins on one unfetchable message, and does not
+ * wait for backfill to finish. Shares the scope rule, row building, idempotency
+ * and post-commit steps with backfill.
  */
-export async function runOngoingPoll(
+export async function runCaptureSweep(
   db: DrizzleD1Database,
   client: GmailClient,
   userId: number,
   options?: { maxMessagesPerChunk?: number } & SuggestionOptions
-): Promise<{ processed: number; authorizationCount?: number }> {
-  const maxMessagesPerChunk = options?.maxMessagesPerChunk ?? DEFAULT_MAX_MESSAGES_PER_CHUNK;
-
+): Promise<SweepResult> {
+  const fetchBudget = options?.maxMessagesPerChunk ?? DEFAULT_SWEEP_FETCH_BUDGET;
   const run = await getOrCreateCaptureRun(db, userId);
-  const attemptedAt = new Date().toISOString();
+  const attemptedAtMs = Date.now();
+  const attemptedAt = new Date(attemptedAtMs).toISOString();
 
-  async function recordFailure(err: unknown) {
-    logError("capture.poll", err, { userId });
-    await db
-      .update(captureRuns)
-      .set({
-        lastAttemptedRun: attemptedAt,
-        runStatus: "api_call_failed",
-        errorType: captureErrorType(err),
-        errorDetail: captureErrorDetail(err),
-      })
+  const storedWindow = run.sweepAfter ? Date.parse(run.sweepAfter) : NaN;
+  const lastSuccess = run.lastSuccessfulRun ? Date.parse(run.lastSuccessfulRun) : NaN;
+  const windowStartMs = !Number.isNaN(storedWindow) ? storedWindow
+    : !Number.isNaN(lastSuccess) ? lastSuccess - SWEEP_OVERLAP_MS : attemptedAtMs - SWEEP_FIRST_WINDOW_MS;
+  const query = `${NAYAPAY_SENDER_QUERY} after:${Math.floor(windowStartMs / 1000)}`;
+
+  async function recordFailure(err: unknown): Promise<SweepResult> {
+    logError("capture.sweep", err, { userId });
+    await db.update(captureRuns)
+      .set({ lastAttemptedRun: attemptedAt, runStatus: "api_call_failed", errorType: captureErrorType(err), errorDetail: captureErrorDetail(err) })
       .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
-    return { processed: 0 };
+    return { ...EMPTY_SWEEP, outcome: "failed", complete: false };
   }
 
-  if (!run.pollingHistoryId) {
-    // Self-heal: a pre-existing row from before this watermark column
-    // existed can have backfillCompletedAt set with pollingHistoryId
-    // still null. Seed it now rather than silently never polling again
-    // -- lastAttemptedRun is still updated either way, so the Watchdog's
-    // staleness check always has a fresh timestamp to look at.
-    try {
-      const pollingHistoryId = await client.getCurrentHistoryId();
-      await db
-        .update(captureRuns)
-        .set({ pollingHistoryId, lastAttemptedRun: attemptedAt, runStatus: "success", errorDetail: null, errorType: null })
-        .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
-      return { processed: 0 };
-    } catch (err) {
-      return recordFailure(err);
-    }
-  }
-
-  // Page through every history record, not just the first maxResults --
-  // a gap of more than one page would otherwise be skipped permanently
-  // the moment the watermark jumps to the response's historyId.
-  let addedMessageIds: string[] = [];
-  let newHistoryId = run.pollingHistoryId;
+  const listed: string[] = [];
+  let pageToken: string | undefined;
+  let listingComplete = false;
   try {
-    let pageToken: string | undefined;
-    do {
-      const page = await client.listHistory(run.pollingHistoryId, maxMessagesPerChunk, pageToken);
-      addedMessageIds = addedMessageIds.concat(page.addedMessageIds);
-      newHistoryId = page.newHistoryId;
-      pageToken = page.nextPageToken;
-    } while (pageToken);
-  } catch (err) {
-    if (err instanceof GmailApiError && err.errorType === "history_expired") {
-      // The watermark is too old for Gmail to resolve (a long outage).
-      // Reseed to the current historyId so polling isn't stuck forever;
-      // anything from the gap is not recoverable via history and relies
-      // on the statement-import backstop (a CSV import of the same
-      // period will dedup-match anything Gmail already captured).
-      try {
-        const reseededHistoryId = await client.getCurrentHistoryId();
-        await db
-          .update(captureRuns)
-          .set({
-            pollingHistoryId: reseededHistoryId,
-            lastAttemptedRun: attemptedAt,
-            runStatus: "api_call_failed",
-            errorType: "history_expired",
-            errorDetail: "Gmail history expired; catching up from the last backfill",
-          })
-          .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
-        return { processed: 0 };
-      } catch (reseedErr) {
-        return recordFailure(reseedErr);
-      }
+    for (let page = 0; page < SWEEP_MAX_LIST_PAGES; page++) {
+      const result = await client.listMessages(pageToken, SWEEP_LIST_PAGE_SIZE, query);
+      listed.push(...result.messages.map((m) => m.id));
+      pageToken = result.nextPageToken;
+      if (!pageToken) { listingComplete = true; break; }
     }
+  } catch (err) {
     return recordFailure(err);
   }
 
-  const { rows: rowsToInsert, authorizations, committedCount, quarantinedCount, fetchFailedCount, skippedCount } =
-    await fetchAndBuildRows(db, client, userId, addedMessageIds, { enforceScope: true });
+  const known = await loadKnownIds(db, userId, listed);
+  const fresh = [...new Set(listed)].filter((id) => !known.has(id));
+  const batch = fresh.slice(0, fetchBudget);
+  const leftover = fresh.length - batch.length;
 
-  // If any message in this batch failed to fetch, do not advance the
-  // watermark past it -- Gmail has no later page to bring it back on,
-  // unlike backfill. Leaving the watermark unchanged means the next poll
-  // asks for the same history range again; gmail_message_id idempotency
-  // absorbs the messages already committed this run.
-  const nextPollingHistoryId = fetchFailedCount > 0 ? run.pollingHistoryId : newHistoryId;
+  const built = await fetchAndBuildRows(db, client, userId, batch);
+  const aborted = built.abortError !== undefined;
+  const complete = listingComplete && leftover === 0 && !aborted;
+  // Persist the window start the first time it is computed, so an unfinished
+  // sweep keeps its lower bound even though lastSuccessfulRun keeps moving.
+  const nextSweepAfter = complete ? new Date(attemptedAtMs - SWEEP_OVERLAP_MS).toISOString() : new Date(windowStartMs).toISOString();
+  const lastReceiptAt = mergeLastReceipt(run.lastReceiptAt, built.newestReceiptMs);
 
-  const checkpointUpdate = db
-    .update(captureRuns)
-    .set({
-      pollingHistoryId: nextPollingHistoryId,
-      lastAttemptedRun: attemptedAt,
-      lastSuccessfulRun: attemptedAt,
-      runStatus: "success",
-      errorDetail: null,
-      errorType: null,
-    })
-    .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
+  const counters = {
+    sweepAfter: nextSweepAfter,
+    lastRunScanned: built.scannedCount, lastRunCommitted: built.committedCount, lastRunQuarantined: built.quarantinedCount,
+    lastRunSkipped: built.skips.length, lastRunFetchFailed: built.fetchFailedCount,
+    ...(lastReceiptAt ? { lastReceiptAt } : {}),
+  };
+  const abort = aborted ? abortStatus(built) : null;
+  const checkpoint: CheckpointValues = abort
+    ? { ...counters, lastAttemptedRun: attemptedAt, ...abort }
+    : { ...counters, lastAttemptedRun: attemptedAt, lastSuccessfulRun: attemptedAt, runStatus: "success", errorDetail: null, errorType: null };
+  await commitChunk(db, userId, run.id, built, checkpoint, options);
 
-  const insertStatements = rowsToInsert.map((values) =>
-    db
-      .insert(transactions)
-      .values(values)
-      .onConflictDoNothing({ target: transactions.gmailMessageId })
-      .returning({ id: transactions.id, reviewStatus: transactions.reviewStatus })
-  );
+  console.log(JSON.stringify({
+    path: "sweep", query, listed: listed.length, alreadyKnown: listed.length - fresh.length, leftover, scanned: built.scannedCount,
+    committed: built.committedCount, quarantined: built.quarantinedCount, authorizationCount: built.authorizations.length,
+    skipped: built.skips.length, notFound: built.notFoundCount, fetchFailed: built.fetchFailedCount, complete,
+  }));
 
-  const authorizationStatements = authorizations.map(values => db.insert(cardAuthorizations).values(values)
-    .onConflictDoNothing({ target: cardAuthorizations.gmailMessageId }).returning({ id: cardAuthorizations.id }));
-  const writes = [...insertStatements, ...authorizationStatements];
-  if (writes.length > 0) {
-    const batchResults = await db.batch([writes[0], ...writes.slice(1), checkpointUpdate]);
-    const insertResults = batchResults.slice(0, insertStatements.length) as { id: number; reviewStatus: string }[][];
-    await queueSuggestions(db, userId, insertResults.flat().map(row => row.id), options);
-
-    for (const rows of insertResults) {
-      for (const row of rows) {
-        if (row.reviewStatus === "committed") {
-          try {
-            await runDedupCheck(db, row.id);
-          } catch (err) {
-            logError("capture.dedup", err, { userId });
-          }
-        }
-      }
-    }
-  } else {
-    await checkpointUpdate;
-  }
-
-  if (committedCount || authorizations.length) {
-    try { await refreshSubscriptions(db, userId, karachiToday()); }
-    catch (error) { logError("capture.subscriptions", error, { userId }); }
-  }
-  console.log(
-    JSON.stringify({
-      query: NAYAPAY_QUERY,
-      scanned: addedMessageIds.length,
-      committed: committedCount,
-      quarantined: quarantinedCount,
-      authorizationCount: authorizations.length,
-      fetchFailed: fetchFailedCount,
-      skipped: skippedCount,
-    })
-  );
-
-  return { processed: committedCount + quarantinedCount + authorizations.length, ...(authorizations.length ? { authorizationCount: authorizations.length } : {}) };
+  return {
+    outcome: abort ? (abort.runStatus === "partial" ? "partial" : "failed") : "success",
+    processed: built.committedCount + built.quarantinedCount + built.authorizations.length,
+    scanned: built.scannedCount, committed: built.committedCount, quarantined: built.quarantinedCount,
+    skipped: built.skips.length, fetchFailed: built.fetchFailedCount, complete,
+    ...(built.authorizations.length ? { authorizationCount: built.authorizations.length } : {}),
+  };
 }

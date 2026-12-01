@@ -7,6 +7,7 @@ import { captureRuns, gmailCredentials, users } from "../db/schema";
 import { sendTemplate } from "./notificationEngine";
 import { alertKeyFor, describeCapture } from "./captureAlert";
 import { isStaleAuthError } from "./captureState";
+import { checkCaptureDrift } from "./captureDrift";
 import { agoText, formatWhen, maskEmail } from "../emails/format";
 import { appUrl, envLabel } from "../emails/context";
 import type { ConfigEnv } from "../config";
@@ -227,6 +228,8 @@ export async function checkCaptureHealth(
       return { escalated: true, notified };
     }
     if (run?.lastAlertKey) await sendRecovery(db, env, userId, run);
+    // Capture is running; now check the mail itself (owner-only, never throws).
+    if (run) await checkCaptureDrift(db, env, userId, now);
     return { escalated: false };
   }
 

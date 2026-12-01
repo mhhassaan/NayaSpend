@@ -129,3 +129,10 @@ describe("reconnecting Gmail after an auth failure", () => {
     vi.unstubAllGlobals();
   });
 });
+
+test("GET /health exposes the partial status, last receipt seen and the last sweep's counters", async () => {
+  const db = drizzle(env.DB);
+  await db.insert(captureRuns).values({ userId, runStatus: "partial", errorType: "rate_limit", lastReceiptAt: "2026-11-29T08:00:00.000Z", lastRunScanned: 4, lastRunCommitted: 2, lastRunQuarantined: 1, lastRunSkipped: 1, lastRunFetchFailed: 1 });
+  const res = await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv);
+  expect(await res.json()).toMatchObject({ runStatus: "partial", errorType: "rate_limit", lastReceiptAt: "2026-11-29T08:00:00.000Z", lastRunScanned: 4, lastRunCommitted: 2, lastRunQuarantined: 1, lastRunSkipped: 1, lastRunFetchFailed: 1 });
+});

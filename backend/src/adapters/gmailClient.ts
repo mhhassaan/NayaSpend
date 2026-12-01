@@ -1,5 +1,15 @@
-// Sender/subject scope shared by backfill and expired-history recovery.
-export const NAYAPAY_QUERY = 'from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"reversed" OR subject:"Card Authorization")';
+import { extractLogoFileId } from "./nayapayLogo";
+
+// Gmail searches used by backfill and the live sweep. The scope RULE is one
+// predicate (nayapayScope.ts) applied to every message either path fetches;
+// these strings only decide what Gmail lists.
+//
+// Backfill walks the whole mailbox, so it lists only subjects that can become
+// a row (a promo per page would slow it down for nothing). The live sweep lists
+// all NayaPay mail in a short window so an unrecognised subject is seen, counted
+// and reported instead of never being listed at all.
+export const NAYAPAY_SENDER_QUERY = "from:nayapay.com";
+export const NAYAPAY_QUERY = 'from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"Cash withdrawal" OR subject:"reversed" OR subject:"Card Authorization")';
 
 export type GmailErrorType =
   | "token_revoked"
@@ -85,7 +95,7 @@ export async function googleResponseError(response: Response, tokenEndpoint = fa
   } else if (!tokenEndpoint && response.status === 401) {
     type = "auth_failure"; message = "Gmail could not verify the saved login. Reconnect Gmail to resume capturing.";
   } else if (!tokenEndpoint && response.status === 404) {
-    type = "message_fetch_failed"; message = "This email could not be fetched; it may have been deleted. Retry the backfill to check again.";
+    type = "message_fetch_failed"; message = "This email could not be fetched; it was probably deleted, so it is skipped.";
   }
   return new GmailApiError(response.status, type, message, detail);
 }
@@ -120,6 +130,10 @@ export type GmailMessage = {
   from: string;
   bodyText: string;
   internalDate: string;
+  /** First Authentication-Results header (Gmail's own SPF/DKIM/DMARC verdict); absent on fakes. */
+  authenticationResults?: string;
+  /** Validated NayaPay merchant-logo fileId found in the HTML body, or null. */
+  logoFileId?: string | null;
 };
 
 export type GmailClient = {
@@ -137,12 +151,34 @@ export type GmailClient = {
   getCurrentHistoryId(): Promise<string>;
 };
 
-function base64UrlToText(data: string): string {
-  const padded = data.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(padded);
+function base64UrlToBytes(data: string): Uint8Array {
+  // atob tolerates missing padding; Gmail's base64url omits it.
+  const binary = atob(data.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, ""));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
+  return bytes;
+}
+
+// workerd's TextDecoder treats windows-1252 as plain Latin-1 (0x80-0x9F stay control
+// characters), unlike browsers. The WHATWG mapping for that block is applied by hand,
+// because the curly quotes and euro sign live there. Browsers also decode
+// iso-8859-1 / us-ascii labels as windows-1252, so the same table serves them.
+const CP1252_HIGH = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ";
+const CP1252_LABELS = new Set(["windows-1252", "cp1252", "x-cp1252", "iso-8859-1", "latin1", "l1", "us-ascii", "ascii", "iso_8859-1"]);
+
+function decodeBytes(bytes: Uint8Array, charset: string | undefined): string {
+  const label = (charset ?? "utf-8").trim().replace(/^["']|["']$/g, "").toLowerCase() || "utf-8";
+  if (CP1252_LABELS.has(label)) {
+    let out = "";
+    for (const byte of bytes) out += byte >= 0x80 && byte <= 0x9f ? CP1252_HIGH[byte - 0x80] : String.fromCharCode(byte);
+    return out;
+  }
+  try {
+    return new TextDecoder(label).decode(bytes);
+  } catch {
+    // Unknown or unsupported charset label: UTF-8 is the best remaining guess.
+    return new TextDecoder().decode(bytes);
+  }
 }
 
 function findHeader(headers: { name: string; value: string }[], name: string): string {
@@ -151,66 +187,112 @@ function findHeader(headers: { name: string; value: string }[], name: string): s
 
 type GmailMessagePart = {
   mimeType?: string;
-  body?: { data?: string };
+  headers?: { name: string; value: string }[];
+  body?: { data?: string; attachmentId?: string; size?: number };
   parts?: GmailMessagePart[];
 };
 
-function stripHtmlToText(html: string): string {
-  return html
+function partCharset(part: GmailMessagePart): string | undefined {
+  const contentType = findHeader(part.headers ?? [], "Content-Type");
+  return contentType.match(/charset\s*=\s*"?([^";\s]+)"?/i)?.[1];
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
+  lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„",
+  ndash: "–", mdash: "—", hellip: "…", bull: "•", middot: "·",
+  copy: "©", reg: "®", trade: "™", euro: "€", pound: "£", yen: "¥", cent: "¢",
+  deg: "°", times: "×", laquo: "«", raquo: "»", shy: "", zwnj: "", zwj: "",
+};
+
+/** Decodes numeric and the common named entities in ONE pass, so `&amp;lt;` stays `&lt;` and is never double-decoded. */
+export function decodeHtmlEntities(text: string): string {
+  return text.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,9}));/g, (whole, dec: string | undefined, hex: string | undefined, name: string | undefined) => {
+    if (name) return NAMED_ENTITIES[name] ?? NAMED_ENTITIES[name.toLowerCase()] ?? whole;
+    const code = dec ? Number(dec) : parseInt(hex as string, 16);
+    if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return whole;
+    return String.fromCodePoint(code);
+  });
+}
+
+/**
+ * HTML to receipt text. Every block, row and cell boundary becomes whitespace
+ * (cells a space, blocks a newline) so label/value pairs never glue together
+ * ("Amount PaidRs. 301"). Comments, including Outlook's `<!--[if mso]>...<![endif]-->`
+ * wrappers, are removed whole before tags are touched.
+ */
+export function stripHtmlToText(html: string): string {
+  const withoutComments = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<!\[[^\]]*\]>/g, "")
+    .replace(/<head[\s\S]*?<\/head>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<(br|\/p|\/div|\/tr|\/li|\/h[1-6])\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n[ \t]+/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
+    .replace(/<script[\s\S]*?<\/script>/gi, "");
+  const text = withoutComments
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\/?\s*(?:p|div|tr|li|ul|ol|table|tbody|thead|tfoot|section|article|header|footer|h[1-6]|blockquote|hr)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, " ");
+  return decodeHtmlEntities(text)
+    .replace(/[ ​‌‍⁠﻿]/g, " ")
+    .replace(/[ \t\r\f\v]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .replace(/\n{2,}/g, "\n")
     .trim();
 }
 
-// Real-world transactional emails (NayaPay's included) commonly nest the
-// actual content below extra multipart wrappers -- a multipart/mixed or
-// multipart/related layer (added the moment the template embeds an inline
-// image, like a branded banner) sits above the multipart/alternative that
-// holds the real text/plain and text/html parts. The previous version of
-// this function only ever looked one level into payload.parts, so any
-// such wrapper made it silently return "". This walks the whole MIME
-// tree, collecting every text/plain and text/html part at any depth, and
-// prefers a true text/plain body but falls back to HTML-stripped-to-text
-// when no plain part exists anywhere (also a real case: a purely
-// HTML-templated transactional email with no plain-text alternative).
+// Real-world transactional emails (NayaPay's included) nest the actual content
+// below extra multipart wrappers (mixed > related > alternative), so this walks
+// the whole MIME tree, collecting every text/plain and text/html part at any
+// depth, each decoded with its own declared charset. Gmail already removes the
+// base64/quoted-printable transfer encoding from `body.data`.
 function collectBodyParts(part: GmailMessagePart, plain: string[], html: string[]): void {
   if (part.body?.data) {
+    const text = decodeBytes(base64UrlToBytes(part.body.data), partCharset(part));
     if (part.mimeType === "text/html") {
-      html.push(base64UrlToText(part.body.data));
+      html.push(text);
     } else if (part.mimeType === "text/plain" || part.mimeType === undefined) {
-      // No mimeType at all only happens for a simple, non-multipart
-      // message (the whole payload IS the body, nothing to
-      // disambiguate against) -- treat that the same as text/plain.
-      // Any other explicit mimeType (image/*, application/* …) is an
-      // attachment or inline image, never body text -- skip it rather
-      // than mixing its decoded bytes into the parsed body.
-      plain.push(base64UrlToText(part.body.data));
+      // No mimeType only happens for a simple, non-multipart message (the
+      // whole payload IS the body). Any other explicit type (image/*,
+      // application/*) is an attachment or inline image, never body text.
+      plain.push(text);
     }
   }
-  for (const child of part.parts ?? []) {
-    collectBodyParts(child, plain, html);
-  }
+  for (const child of part.parts ?? []) collectBodyParts(child, plain, html);
 }
 
+// Receipt vocabulary used to tell a real body from a "view this email in your
+// browser" stub: labels NayaPay's templates carry, plus money tokens.
+const RECEIPT_SIGNALS = [
+  /\bAmount\s+(?:Paid|Sent|Received|Withdrawn|Details)\b/gi, /\bTotal\s+Amount\b/gi, /\bMerchant\s+Details\b/gi,
+  /\bTransaction\s+(?:ID|Amount|Details)\b/gi, /\byou have authorized\b/gi,
+  /\b(?:Rs\.?|PKR)\s*\d/gi, /\bwas unsuccessful\b/gi, /\breversed\b/gi, /\bfailed\b/gi, /\bBilling Details\b/gi,
+];
+
+function receiptScore(text: string): number {
+  return RECEIPT_SIGNALS.reduce((sum, pattern) => sum + (text.match(pattern)?.length ?? 0), 0);
+}
+
+function findLogoFileId(payload: GmailMessagePart): string | null {
+  const plain: string[] = [];
+  const html: string[] = [];
+  collectBodyParts(payload, plain, html);
+  return extractLogoFileId(html.join(" "));
+}
+
+/** Prefers the body that actually carries the receipt; on a tie, the longer one. */
 function findPlainTextBody(payload: GmailMessagePart): string {
   const plain: string[] = [];
   const html: string[] = [];
   collectBodyParts(payload, plain, html);
 
-  if (plain.join("\n").trim().length > 0) return plain.join("\n");
-  if (html.length > 0) return stripHtmlToText(html.join("\n"));
-  return "";
+  const plainText = plain.join("\n").trim();
+  const htmlText = html.length > 0 ? stripHtmlToText(html.join("\n")) : "";
+  if (!htmlText) return plainText;
+  if (!plainText) return htmlText;
+  const plainScore = receiptScore(plainText);
+  const htmlScore = receiptScore(htmlText);
+  if (htmlScore !== plainScore) return htmlScore > plainScore ? htmlText : plainText;
+  return htmlText.length > plainText.length ? htmlText : plainText;
 }
 
 export function createGmailClient(accessToken: string): GmailClient {
@@ -251,7 +333,7 @@ export function createGmailClient(accessToken: string): GmailClient {
           parts?: GmailMessagePart[];
         };
       }>(response));
-      if (!json.payload || !Array.isArray(json.payload.headers) || typeof json.id !== "string") throw new GmailApiError(response.status, "unknown", "Google returned an incomplete email response. Retry the backfill.", "Google email response missing required fields");
+      if (!json.payload || !Array.isArray(json.payload.headers) || typeof json.id !== "string") throw new GmailApiError(response.status, "unknown", "Google returned an incomplete email response. Capture will retry automatically.", "Google email response missing required fields");
 
       return {
         id: json.id,
@@ -260,6 +342,8 @@ export function createGmailClient(accessToken: string): GmailClient {
         subject: findHeader(json.payload.headers, "Subject"),
         from: findHeader(json.payload.headers, "From"),
         bodyText: findPlainTextBody(json.payload),
+        logoFileId: findLogoFileId(json.payload),
+        authenticationResults: findHeader(json.payload.headers, "Authentication-Results") || undefined,
       };
     },
 

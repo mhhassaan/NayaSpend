@@ -17,7 +17,7 @@ const REVOKED_DETAIL = /invalid_grant|token refresh failed with status 400/i;
 
 /** True for errors the user fixes by reconnecting Gmail. */
 export function isReconnectError(run: Pick<RunLike, "runStatus" | "errorType" | "errorDetail">): boolean {
-  if (run.runStatus !== "api_call_failed") return false;
+  if (run.runStatus !== "api_call_failed" && run.runStatus !== "partial") return false;
   if (run.errorType === "token_revoked" || run.errorType === "auth_failure" || run.errorType === "insufficient_permissions") return true;
   return run.errorType !== "client_misconfigured" && !!run.errorDetail && REVOKED_DETAIL.test(run.errorDetail);
 }
