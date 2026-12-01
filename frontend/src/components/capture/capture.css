@@ -143,7 +143,7 @@ html[data-mode="dark"] .cap .cp-pn.warn { border-color: var(--amber); } html[dat
 @media (hover: hover) and (pointer: fine) { .cap .cp-qx:hover { background: var(--tint); } }
 .cap .cp-count { margin: 9px 0 0; font-size: 13px; color: var(--muted); padding: 0 2px; }
 
-.cap .cp-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; padding-bottom: 12px; }
+.cap .cp-list { flex: 1; min-height: 0; overflow-y: auto; outline: none; padding-bottom: 12px; }
 .cap .cp-sech { display: flex; align-items: center; gap: 8px; padding: 14px 16px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
 .cap .cp-sech .n { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--tint); color: var(--warn); font-size: 12px; }
 .cap .cp-sech.all { padding-top: 18px; }
@@ -208,7 +208,7 @@ html[data-mode="dark"] .cap .cp-pn.warn { border-color: var(--amber); } html[dat
 .cap .cp-skrow { display: grid; grid-template-columns: 34px 1fr 70px; gap: 12px; align-items: center; padding: 12px 16px; }
 
 /* ---------- detail ---------- */
-.cap .cp-detail { container-type: inline-size; container-name: dt; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--line); background: var(--surface); }
+.cap .cp-detail { container-type: inline-size; container-name: dt; min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); background: var(--surface); }
 .cap .cp-dtop { display: none; }
 .cap .cp-dwrap { position: relative; }
 .cap .cp-din { padding: 26px 32px 40px; }
@@ -376,3 +376,16 @@ body.cp-sheet-open { overflow: hidden; }
 .cap .cp-bfp-bar i { position: absolute; inset: 0 auto 0 0; width: 38%; border-radius: inherit; background: var(--accent, #6d5ce8); animation: cp-indeterminate 1.4s ease-in-out infinite; }
 @keyframes cp-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(270%); } }
 @media (prefers-reduced-motion: reduce) { .cap .cp-bfp-bar i { animation: none; width: 100%; opacity: 0.5; } }
+
+/* ---------- last email read ---------- */
+/* One line under the band: what was read last on the left; when Gmail was checked, what that check found and Check now on the right. */
+.cap .cp-last { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; margin: -4px 4px 14px; font-size: 13px; line-height: 1.4; color: color-mix(in oklab, var(--muted) 50%, var(--ink)); }
+.cap .cp-last p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cap .cp-last-r { display: flex; align-items: center; gap: 8px 12px; margin-left: auto; }
+.cap .cp-last .cp-checknow { flex: none; min-height: 32px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+@media (max-width: 719px) {
+  .cap .cp-last { flex-direction: column; align-items: stretch; gap: 8px; margin: -2px 4px 12px; }
+  .cap .cp-last-r { margin-left: 0; justify-content: space-between; }
+}
+/* In-page panes let the wheel carry on to the page when they can't scroll further; only the sheet version (small screens) holds it. */
+@media (max-width: 999px) { .cap .cp-detail { overscroll-behavior: contain; } }

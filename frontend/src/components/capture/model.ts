@@ -2,7 +2,8 @@ import type { GmailErrorType } from "../../../../backend/src/adapters/gmailClien
 import type { GmailStatus } from "../../api/account";
 import type { Transaction } from "../../types/transaction";
 import { categoryArt } from "../dashboard/model";
-import { dshort, live, nameOf, parseProvenance, plural, weekday } from "../transactions/model";
+import { dshort, live, nameOf, parseProvenance, plural, rs, weekday } from "../transactions/model";
+import { maskAccountNumbers } from "../../utils/mask";
 
 // Pure helpers for the Capture Health page (draft C3 "Split, like Transactions"). No React in here.
 
@@ -17,6 +18,12 @@ export type CaptureHealthData = {
   connectedAt?: string | null;
   /** The server's verdict: nothing has checked Gmail since it was (re)connected, so any old error is history. */
   awaitingFirstCheck?: boolean;
+  /** The newest NayaPay email read, null if none yet; absent from older servers. */
+  lastEmail?: LastEmail | null;
+  /** The last check's counters; absent from older servers. */
+  lastRunScanned?: number | null;
+  lastRunCommitted?: number | null;
+  lastRunQuarantined?: number | null;
 };
 export type BackfillTotals = { processed: number; committed: number; quarantined: number; fetchFailed: number };
 export type BfStatus = "idle" | "running" | "pausing" | "paused" | "done" | "error";
@@ -433,3 +440,41 @@ export const KIND_LABEL: Record<Kind, string> = { a: "Amount", m: "Merchant", d:
 
 /** Where "Review in Transactions" / "Open in Transactions" goes: the purchase, in its month. */
 export const txLink = (e: Pick<Email, "id" | "date">) => `/transactions?id=${e.id}&month=${e.date.slice(0, 7)}`;
+
+/* ---------- "last email read" line ---------- */
+/** The newest email the server read. `receivedAt` is when Gmail got it (null for mail captured before that was stored; then `date` is all there is). Amount is in paisa, always positive. */
+export type LastEmail = { receivedAt: string | null; date: string; vendor: string; amount: number; kind: "spend" | "income"; transfer?: boolean };
+
+const clock = (d: Date) => `${d.getHours() % 12 || 12}:${pad(d.getMinutes())} ${d.getHours() < 12 ? "am" : "pm"}`;
+/** "today, 1:14 pm", "yesterday, 5:42 pm", "27 Nov, 5:42 pm", in the person's own day. */
+export function receivedTxt(at: number, now: number): string {
+  const d = new Date(at), day = isoLocal(d);
+  const when = day === isoLocal(new Date(now)) ? "today" : day === daysBefore(now, 1) ? "yesterday" : `${d.getDate()} ${d.toLocaleString("en", { month: "short" })}`;
+  return `${when}, ${clock(d)}`;
+}
+
+/** Direction first, so it can't be misread: "Rs. 2,000 sent to Hamna Batool", "Rs. 2,170 at Foodpanda", "Rs. 2,500 from Sara Malik". */
+function emailPhrase(le: LastEmail): string {
+  const vendor = maskAccountNumbers(le.vendor), amount = rs(le.amount);
+  return le.kind === "income" ? `${amount} from ${vendor}` : le.transfer ? `${amount} sent to ${vendor}` : `${amount} at ${vendor}`;
+}
+/** "today, 1:14 pm" / "26 Nov, 2:35 pm"; just "26 Nov" for mail captured before arrival times were kept. */
+function emailWhen(le: LastEmail, now: number): string {
+  const at = ms(le.receivedAt);
+  if (at != null) return receivedTxt(at, now);
+  const [y, m, d] = le.date.split("-").map(Number);
+  return y && m && d ? `${d} ${new Date(y, m - 1, d).toLocaleString("en", { month: "short" })}` : le.date;
+}
+
+/** The lines under the band. Every field is optional on the wire, so an older server just yields the plain fallbacks. */
+export function lastReadLines(health: CaptureHealthData, now: number): { email: string; checked: string | null; run: string | null } {
+  const le = health.lastEmail;
+  const email = le && le.vendor ? `Last email read: ${emailPhrase(le)} · ${emailWhen(le, now)}` : "No NayaPay email read yet";
+  const att = ms(health.lastAttemptedRun);
+  const checked = att != null ? `Last checked Gmail: ${agoTxt(att, now)}` : null;
+  const read = (health.lastRunCommitted ?? 0) + (health.lastRunQuarantined ?? 0), needs = health.lastRunQuarantined ?? 0;
+  const run = att == null || health.lastRunScanned == null ? null
+    : read === 0 ? "Last check found no new emails"
+    : `Last check read ${plural(read, "email", "emails")}${needs ? `, ${needs} ${needs === 1 ? "needs" : "need"} you` : ""}`;
+  return { email, checked, run };
+}

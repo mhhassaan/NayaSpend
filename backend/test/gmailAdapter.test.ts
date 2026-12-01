@@ -577,6 +577,7 @@ describe("runCaptureSweep", () => {
     const rows = await db.select().from(transactions);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ reviewStatus: "committed", amount: -125000 });
+    expect(JSON.parse(rows[0].provenance).receivedAt).toBe(new Date(Number(cleanTransactionEmail.internalDate)).toISOString());
     const run = await runRow();
     expect(run).toMatchObject({ runStatus: "success", errorType: null, lastRunScanned: 1, lastRunCommitted: 1, lastRunQuarantined: 0, lastRunSkipped: 0, lastRunFetchFailed: 0 });
     expect(run.lastReceiptAt).toBe(new Date(Number(cleanTransactionEmail.internalDate)).toISOString());

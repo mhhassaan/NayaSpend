@@ -9,6 +9,7 @@ import { showError, showSuccess } from "../components";
 import { Band } from "../components/capture/Band";
 import { Evidence, Overview } from "../components/capture/DetailPane";
 import { CaptureHeader } from "../components/capture/Header";
+import { LastRead } from "../components/capture/LastRead";
 import { ListPane } from "../components/capture/ListPane";
 import { CaptureSkeleton } from "../components/capture/Skeleton";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../components/capture/model";
 import { fetchCaptureHealth, fetchTransactions } from "../components/nav/queries";
 import { useBackfill, type Backfill } from "../components/capture/useBackfill";
+import { useCheckNow, type CheckNow } from "../components/capture/useCheckNow";
 import type { Greeting as GreetingText } from "../components/dashboard/greetingText";
 import { sentence } from "../components/transactions/model";
 import { useTransactionActions } from "../components/transactions/useTransactionActions";
@@ -74,6 +76,7 @@ export function CaptureHealth() {
     queryFn: fetchTransactions,
   });
 
+  const checkNow = useCheckNow();
   const backfill = useBackfill(() => { void healthQuery.refetch(); void transactionsQuery.refetch(); });
 
   // "Refresh status" cannot run a Gmail check from the browser: it re-reads what the server last recorded and says what it found.
@@ -156,6 +159,7 @@ export function CaptureHealth() {
       transactionsFailed={transactionsQuery.isError}
       retryTransactions={() => void transactionsQuery.refetch()}
       backfill={backfill}
+      checkNow={checkNow}
       justConnected={justConnected}
       checking={checkMutation.isPending}
       onRefresh={() => checkMutation.mutate()}
@@ -173,6 +177,7 @@ type WorkspaceProps = {
   transactionsFailed: boolean;
   retryTransactions: () => void;
   backfill: Backfill;
+  checkNow: CheckNow;
   justConnected: boolean;
   checking: boolean;
   onRefresh: () => void;
@@ -181,7 +186,7 @@ type WorkspaceProps = {
   displayName?: string;
 };
 
-function Workspace({ health, account, transactions, transactionsFailed, retryTransactions, backfill, justConnected, checking, onRefresh, notices, hour, displayName }: WorkspaceProps) {
+function Workspace({ health, account, transactions, transactionsFailed, retryTransactions, backfill, checkNow, justConnected, checking, onRefresh, notices, hour, displayName }: WorkspaceProps) {
   const wide = useWide();
   const actions = useTransactionActions();
   const now = Date.now();
@@ -201,7 +206,7 @@ function Workspace({ health, account, transactions, transactionsFailed, retryTra
   /* ---------- the connection, in one sentence ---------- */
   const emails = useMemo(() => emailsOf(transactions ?? []), [transactions]);
   const waiting = useMemo(() => emails.filter((e) => e.waiting), [emails]);
-  const sit = situationOf(health, { accountStatus: account?.gmail.status, justConnected, bf: backfill.status, now });
+  const sit = situationOf(health, { accountStatus: account?.gmail?.status, justConnected, bf: backfill.status, now });
   const showAll = backfill.status !== "idle" || sit.key === "connecting";
   const since = daysBefore(now, WINDOW_DAYS - 1);
   const shown = useMemo(() => (showAll ? emails : emails.filter((e) => e.date >= since)), [emails, showAll, since]);
@@ -371,6 +376,8 @@ function Workspace({ health, account, transactions, transactionsFailed, retryTra
       <CaptureHeader greeting={greeting} gkey={gkey} display={display} checking={checking} onAct={onAct} reviewTo={reviewTo} onPast={readOlder} />
       {notices}
       <Band display={display} stateKey={sit.key} emails={emails} loading={loading} now={now} bf={{ status: backfill.status, totals: backfill.totals, pages: backfill.pages }} mail={mail} onPipe={() => { if (selId != null) select(null, "ptr"); if (!wide) { opener.current = document.activeElement as HTMLElement | null; setSheet(true); } }} />
+
+      <LastRead health={health} now={now} check={checkNow} canCheck={sit.key !== "never" && account?.gmail?.status !== "not_connected" && account?.gmail?.status !== "needs_reconnect"} />
 
       <section className="cp-card cp-split" ref={splitRef} aria-label="Emails we read">
         <ListPane

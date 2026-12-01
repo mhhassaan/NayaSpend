@@ -57,6 +57,12 @@ async function getOrCreateCaptureRun(db: DrizzleD1Database, userId: number) {
   return created;
 }
 
+/** When Gmail received the message (ISO), from its internalDate; omitted when Gmail gave no usable value. */
+function receivedAtOf(message: GmailMessage): { receivedAt?: string } {
+  const ms = Number(message.internalDate);
+  return Number.isFinite(ms) && ms > 0 ? { receivedAt: new Date(ms).toISOString() } : {};
+}
+
 function buildCommittedRow(message: GmailMessage, category: string, parsed: ParsedTransaction): Omit<TransactionInsert, "userId"> {
   return {
     amount: parsed.direction === "out" ? -parsed.amountCents : parsed.amountCents,
@@ -71,6 +77,7 @@ function buildCommittedRow(message: GmailMessage, category: string, parsed: Pars
     provenance: JSON.stringify({
       gmailMessageId: message.id,
       threadId: message.threadId,
+      ...receivedAtOf(message),
       parserVersion: PARSER_VERSION,
       kind: parsed.kind,
       subject: message.subject,
@@ -93,6 +100,7 @@ function buildQuarantinedRow(message: GmailMessage, reason: string): Omit<Transa
     provenance: JSON.stringify({
       gmailMessageId: message.id,
       threadId: message.threadId,
+      ...receivedAtOf(message),
       parserVersion: PARSER_VERSION,
       quarantineReason: reason,
       subject: message.subject,

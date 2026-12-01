@@ -53,7 +53,7 @@ const FRESH = { runStatus: "job_did_not_run", lastAttemptedRun: null, lastSucces
 const account = (status: string) => ({ profile: { id: 1, email: "hassaan@gmail.com", displayName: "Hassaan Z", avatarUrl: null, createdAt: "2026-11-01T00:00:00Z" }, gmail: { status, lastSuccessfulRun: null, errorType: null, errorDetail: null }, notifications: {}, sessions: [], rules: [] });
 
 type Call = { url: string; method: string; body?: Record<string, unknown> };
-type Opts = { account?: string; rows?: Transaction[] | "fail"; backfill?: () => Response | Promise<Response>; health?: () => Response | Promise<Response> };
+type Opts = { account?: string; rows?: Transaction[] | "fail"; backfill?: () => Response | Promise<Response>; check?: () => Response | Promise<Response>; health?: () => Response | Promise<Response> };
 function api(health: Record<string, unknown>, o: Opts = {}) {
   const db = (o.rows === "fail" ? [] : o.rows ?? ROWS).map((t) => ({ ...t }));
   const calls: Call[] = [];
@@ -65,6 +65,7 @@ function api(health: Record<string, unknown>, o: Opts = {}) {
     if (method === "GET" && url.includes("/api/account")) return jsonResponse(account(o.account ?? "connected"));
     if (method === "GET" && url.includes("/api/transactions")) return o.rows === "fail" ? new Response("x", { status: 500 }) : jsonResponse(db);
     if (method === "POST" && url.includes("/api/capture/backfill")) return o.backfill ? o.backfill() : jsonResponse({ processed: 0, committed: 0, quarantined: 0, fetchFailed: 0, nextPageToken: null });
+    if (method === "POST" && url.includes("/api/capture/check")) return o.check ? o.check() : jsonResponse({ status: "success", scanned: 0, committed: 0, quarantined: 0, skipped: 0, fetchFailed: 0 });
     const m = url.match(/\/api\/transactions\/(\d+)\/resolve-review/);
     if (method === "POST" && m) { db.splice(db.findIndex((t) => t.id === Number(m[1])), 1); return jsonResponse({ resolved: "reject", matched: false }); }
     throw new Error(`unhandled ${method} ${url}`);
@@ -564,5 +565,104 @@ describe("right after reconnecting Gmail", () => {
     api({ ...RECONNECTED, connectedAt: "2026-11-28T09:56:00" }, { rows: OK_ROWS });
     await open();
     expect(h1()).not.toHaveTextContent("Checking your inbox now");
+  });
+});
+
+describe("last email read", () => {
+  const spend = { receivedAt: "2026-11-28T07:14:00", date: "2026-11-28", vendor: "Foodpanda", amount: 217000, kind: "spend", transfer: false };
+  const withEmail = { ...HEALTHY, lastEmail: spend, lastRunScanned: 4, lastRunCommitted: 2, lastRunQuarantined: 1 };
+  const lines = () => screen.getByLabelText("Last sync");
+
+  test("shows the newest email with its direction, when Gmail was checked, and what the last check did", async () => {
+    api(withEmail);
+    await open();
+    expect(lines()).toHaveTextContent("Last email read: Rs. 2,170 at Foodpanda · today, 7:14 am");
+    expect(lines()).not.toHaveTextContent("received");
+    expect(lines()).toHaveTextContent("Last checked Gmail: 38 min ago");
+    expect(lines()).toHaveTextContent("Last check read 3 emails, 1 needs you");
+  });
+
+  test("money sent to a person says sent to, never received", async () => {
+    api({ ...withEmail, lastEmail: { ...spend, receivedAt: "2026-11-26T14:35:00", date: "2026-11-26", vendor: "Hamna Batool", amount: 200000, transfer: true } });
+    await open();
+    expect(lines()).toHaveTextContent("Last email read: Rs. 2,000 sent to Hamna Batool · 26 Nov, 2:35 pm");
+    expect(lines()).not.toHaveTextContent("received");
+  });
+
+  test("with no stored arrival time only the date is shown", async () => {
+    api({ ...withEmail, lastEmail: { ...spend, receivedAt: null, date: "2026-11-26", vendor: "Hamna Batool", amount: 200000, transfer: true } });
+    await open();
+    expect(lines()).toHaveTextContent("Last email read: Rs. 2,000 sent to Hamna Batool · 26 Nov");
+    expect(lines()).not.toHaveTextContent(/26 Nov, /);
+  });
+
+  test("says so plainly when no NayaPay email has been read", async () => {
+    api({ ...HEALTHY, lastEmail: null });
+    await open();
+    expect(lines()).toHaveTextContent("No NayaPay email read yet");
+    expect(lines()).not.toHaveTextContent("Last email read");
+  });
+
+  test("an older server without the new fields still renders the page", async () => {
+    api(HEALTHY);
+    await open();
+    expect(lines()).toHaveTextContent("No NayaPay email read yet");
+    expect(lines()).toHaveTextContent("Last checked Gmail: 38 min ago");
+    expect(lines()).not.toHaveTextContent("Last check read");
+    expect(h1()).toHaveTextContent("Capture is working");
+  });
+
+  test("a day-old email says yesterday, money in says from, and a quiet check says nothing new", async () => {
+    api({ ...withEmail, lastEmail: { ...spend, receivedAt: "2026-11-27T17:42:00", date: "2026-11-27", kind: "income", vendor: "Sara Malik", amount: 250000, transfer: true }, lastRunCommitted: 0, lastRunQuarantined: 0 });
+    await open();
+    expect(lines()).toHaveTextContent("Last email read: Rs. 2,500 from Sara Malik · yesterday, 5:42 pm");
+    expect(lines()).toHaveTextContent("Last check found no new emails");
+  });
+});
+
+describe("Check now", () => {
+  const checkBtn = () => screen.getByRole("button", { name: /Check now|Checking/ });
+
+  test("runs a check, shows Checking… meanwhile, refreshes the page data and toasts the count", async () => {
+    const a = api(HEALTHY, { check: () => jsonResponse({ status: "success", scanned: 5, committed: 2, quarantined: 1, skipped: 2, fetchFailed: 0 }) });
+    await open();
+    const healthBefore = a.count("GET", "/api/capture/health");
+    await userEvent.click(checkBtn());
+    expect(checkBtn()).toHaveTextContent("Checking…");
+    expect(checkBtn()).toBeDisabled();
+    await waitFor(() => expect(showSuccess).toHaveBeenCalledWith("Checked Gmail · 3 new"), { timeout: 3000 });
+    expect(a.count("POST", "/api/capture/check")).toBe(1);
+    await waitFor(() => expect(a.count("GET", "/api/capture/health")).toBeGreaterThan(healthBefore));
+    expect(a.count("GET", "/api/transactions")).toBeGreaterThan(1);
+    expect(checkBtn()).toHaveTextContent("Check now");
+    expect(checkBtn()).toBeEnabled();
+  });
+
+  test("says nothing new when nothing came in", async () => {
+    api(HEALTHY);
+    await open();
+    await userEvent.click(checkBtn());
+    await waitFor(() => expect(showSuccess).toHaveBeenCalledWith("Checked Gmail · nothing new"), { timeout: 3000 });
+  });
+
+  test("a check Gmail could not finish shows its message", async () => {
+    api(HEALTHY, { check: () => jsonResponse({ status: "failed", scanned: 0, committed: 0, quarantined: 0, skipped: 0, fetchFailed: 0, failure: { code: "rate_limit", message: "Gmail could not be fully checked. Check Capture health for the next step." } }) });
+    await open();
+    await userEvent.click(checkBtn());
+    await waitFor(() => expect(showError).toHaveBeenCalledWith("Gmail could not be fully checked. Check Capture health for the next step."), { timeout: 3000 });
+  });
+
+  test("a 429 shows the server's friendly message", async () => {
+    api(HEALTHY, { check: () => jsonResponse({ error: { code: "check_too_soon", message: "Gmail was only just checked. Give it a minute, then try again." } }, 429) });
+    await open();
+    await userEvent.click(checkBtn());
+    await waitFor(() => expect(showError).toHaveBeenCalledWith("Gmail was only just checked. Give it a minute, then try again."), { timeout: 3000 });
+    expect(checkBtn()).toBeEnabled();
+  });
+
+  test("is disabled while Gmail isn't connected", async () => {
+    api(FRESH, { account: "not_connected", rows: [] });
+    await open();
+    expect(checkBtn()).toBeDisabled();
   });
 });
