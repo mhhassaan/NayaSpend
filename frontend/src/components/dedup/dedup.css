@@ -17,7 +17,8 @@ html[data-mode="dark"] .dd { --good: #6fd3a3; --out: #f58c92; --amber: #f2bd5c; 
 .dd a, .dd button { text-decoration: none; }
 .dd :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dd .dd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.dd h1, .dd h2, .dd h3, .dd p, .dd ul, .dd dl, .dd dd { margin: 0; }
+/* zero-specificity reset, so class rules (headings like .x-sh with margin-bottom) keep their own spacing */
+:where(.dd) :where(h1, h2, h3, p, ul, dl, dd) { margin: 0; }
 .dd h2, .dd h3 { text-wrap: balance; }
 .dd button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 .dd-none { font-size: 14px; color: var(--muted); text-wrap: pretty; }

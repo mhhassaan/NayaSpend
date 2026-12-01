@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { looksText, type Ctx, type Item, looksPaid } from "./model";
+import { looksShort, type Ctx, type Item, looksPaid } from "./model";
 import type { Bill } from "../../types/transaction";
 
 // "Looks paid": a captured payment close to a bill's date. A suggestion, never automatic: one tap to say yes.
@@ -13,7 +13,7 @@ export function LooksPaidCard({ items, ctx, onPay }: { items: Item[]; ctx: Ctx; 
           <ul className="bl-lkl">
             {hits.slice(0, 4).map(({ bill, lp }) => (
               <li key={bill.id}>
-                <div><b>{bill.vendor}</b><small>{looksText(lp)}</small></div>
+                <div><b>{bill.vendor}</b><small title={`Matched: ${lp.tx.vendorRaw}`}>{looksShort(lp)}</small></div>
                 <button type="button" className="bl-btn sm primary" aria-label={`Yes, mark ${bill.vendor} paid`} onClick={() => onPay(bill)}>Yes, mark paid</button>
               </li>
             ))}

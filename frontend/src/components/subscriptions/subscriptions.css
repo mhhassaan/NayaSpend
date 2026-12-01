@@ -16,7 +16,8 @@
 html[data-mode="dark"] .sp { --late: #ff8a63; --k-stream: #ff7d52; --k-music: #58c892; --k-cloud: #6fb3f2; --k-gym: #f2bb4a; --k-phone: #a89cf0; --k-wifi: #4cc7c2; --k-ride: #ff8fb3; --k-wallet: #a08f99; }
 .sp *, .sp *::before, .sp *::after { box-sizing: border-box; }
 .sp [hidden] { display: none !important; }
-.sp h1, .sp h2, .sp h3, .sp p, .sp ul { margin: 0; }
+/* zero-specificity reset, so class rules (headings like .x-sh with margin-bottom) keep their own spacing */
+:where(.sp) :where(h1, h2, h3, p, ul) { margin: 0; }
 .sp h2, .sp h3 { font-family: Poppins, sans-serif; font-weight: 500; }
 .sp img { display: block; max-width: 100%; }
 /* zero-specificity reset, so shared buttons (.nd-btn) keep their own padding and border */

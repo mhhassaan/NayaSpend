@@ -15,7 +15,8 @@ html[data-mode="dark"] .bl, html[data-mode="dark"] .bl-layer { --amber: #f2bd5c;
 .bl a, .bl button, .bl-layer a, .bl-layer button { text-decoration: none; }
 .bl :focus-visible, .bl-layer :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bl .bl-sr, .bl-layer .bl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.bl h1, .bl h2, .bl h3, .bl p, .bl ul, .bl-layer h2, .bl-layer p, .bl-layer ul { margin: 0; }
+/* zero-specificity reset, so class rules (headings like .x-sh with margin-bottom) keep their own spacing */
+:where(.bl) :where(h1, h2, h3, p, ul), :where(.bl-layer) :where(h2, p, ul) { margin: 0; }
 .bl h2, .bl h3, .bl-layer h2 { text-wrap: balance; }
 .bl-none { font-size: 14px; color: var(--muted); text-wrap: pretty; }
 .bl-sh { display: block; margin: 0 0 10px; font: 600 13px/1.2 "DM Sans", sans-serif; color: var(--muted); letter-spacing: 0.01em; }

@@ -281,7 +281,7 @@ describe("Bills: mark as paid", () => {
     const spy = setup({ bills: [bill({ id: 4, vendor: "K-Electric", expectedAmount: 800000, nextDueDate: "2026-06-17" })], transactions: [tx(1, "K-Electric", 8412, "2026-06-13")] });
     show();
     const card = await screen.findByRole("region", { name: "Looks paid" });
-    expect(within(card).getByText(/We saw Rs\. 8,412 to K-Electric on 13.Jun · Rs\. 412 more than usual/)).toBeInTheDocument();
+    expect(within(card).getByText(/^Rs\. 8,412 paid on 13.Jun · Rs\. 412 more than usual$/)).toBeInTheDocument();
     expect(row(/^K-Electric/)).toHaveTextContent("Looks paid · Rs. 8,412 on 13 Jun");
     expect(calls(spy, "PATCH")).toHaveLength(0);
     await user().click(within(card).getByRole("button", { name: "Yes, mark K-Electric paid" }));
