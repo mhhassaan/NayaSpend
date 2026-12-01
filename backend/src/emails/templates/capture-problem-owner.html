@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>Gmail capture problem</title>
+<style>
+  @media (prefers-color-scheme: dark) {
+    .bg { background-color: #1f1319 !important; }
+    .card { background-color: #2b1a23 !important; }
+    .panel { background-color: #38222d !important; }
+    .ink { color: #fbeee8 !important; }
+    .muted { color: #c9aab8 !important; }
+    .brand { color: #ff7a4d !important; }
+  }
+  @media only screen and (max-width: 620px) { .wrap { width: 100% !important; } .pad { padding: 24px 20px !important; } }
+</style>
+</head>
+<body class="bg" style="margin:0;padding:0;background-color:#fff7f3;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="bg" style="background-color:#fff7f3;">
+  <tr>
+    <td align="center" style="padding:24px 12px;">
+      <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;">
+        <tr><td class="brand" style="padding:0 8px 16px 8px;font-size:20px;line-height:24px;font-weight:700;color:#ff5018;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">NayaSpend</td></tr>
+        <tr>
+          <td class="card pad" style="background-color:#ffffff;border-radius:16px;padding:32px;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+              <h1 class="ink" style="margin:0 0 16px 0;font-size:24px;line-height:30px;font-weight:700;color:#381d2a;">[{{{ENV}}}] Gmail capture problem</h1>
+              <p class="ink" style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#381d2a;">{{{CAUSE}}}</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="panel" style="margin:0 0 20px 0;background-color:#fff7f3;border-radius:12px;">
+                <tr><td class="muted" style="padding:10px 16px 0 16px;font-size:12px;line-height:16px;color:#7a5a68;text-transform:uppercase;letter-spacing:0.04em;">Environment</td></tr>
+                <tr><td class="ink" style="padding:2px 16px 10px 16px;font-size:15px;line-height:22px;color:#381d2a;word-break:break-word;">{{{ENV}}}</td></tr>
+                <tr><td class="muted" style="padding:10px 16px 0 16px;font-size:12px;line-height:16px;color:#7a5a68;text-transform:uppercase;letter-spacing:0.04em;">User</td></tr>
+                <tr><td class="ink" style="padding:2px 16px 10px 16px;font-size:15px;line-height:22px;color:#381d2a;word-break:break-word;">#{{{USER_ID}}} &middot; {{{USER_EMAIL_MASKED}}}</td></tr>
+                <tr><td class="muted" style="padding:10px 16px 0 16px;font-size:12px;line-height:16px;color:#7a5a68;text-transform:uppercase;letter-spacing:0.04em;">Error type</td></tr>
+                <tr><td class="ink" style="padding:2px 16px 10px 16px;font-size:15px;line-height:22px;color:#381d2a;word-break:break-word;">{{{ERROR_TYPE}}} (run status: {{{RUN_STATUS}}})</td></tr>
+                <tr><td class="muted" style="padding:10px 16px 0 16px;font-size:12px;line-height:16px;color:#7a5a68;text-transform:uppercase;letter-spacing:0.04em;">Google detail</td></tr>
+                <tr><td class="ink" style="padding:2px 16px 10px 16px;font-size:15px;line-height:22px;color:#381d2a;word-break:break-word;">{{{ERROR_DETAIL}}}</td></tr>
+                <tr><td class="muted" style="padding:10px 16px 0 16px;font-size:12px;line-height:16px;color:#7a5a68;text-transform:uppercase;letter-spacing:0.04em;">Last attempted run</td></tr>
+                <tr><td class="ink" style="padding:2px 16px 10px 16px;font-size:15px;line-height:22px;color:#381d2a;word-break:break-word;">{{{LAST_ATTEMPTED}}}</td></tr>
+                <tr><td class="muted" style="padding:10px 16px 0 16px;font-size:12px;line-height:16px;color:#7a5a68;text-transform:uppercase;letter-spacing:0.04em;">Last successful run</td></tr>
+                <tr><td class="ink" style="padding:2px 16px 10px 16px;font-size:15px;line-height:22px;color:#381d2a;word-break:break-word;">{{{LAST_SUCCESSFUL}}} ({{{LAST_SUCCESSFUL_AGO}}})</td></tr>
+                <tr><td class="muted" style="padding:10px 16px 0 16px;font-size:12px;line-height:16px;color:#7a5a68;text-transform:uppercase;letter-spacing:0.04em;">User also emailed</td></tr>
+                <tr><td class="ink" style="padding:2px 16px 10px 16px;font-size:15px;line-height:22px;color:#381d2a;word-break:break-word;">{{{USER_NOTIFIED}}}</td></tr>
+              </table>
+              <p class="ink" style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#381d2a;"><strong>What to do:</strong> {{{FIX_STEPS}}}</p>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px 0;"><tr><td align="center" bgcolor="#ff5018" style="border-radius:999px;background-color:#ff5018;"><a href="{{{APP_URL}}}/capture-health" style="display:inline-block;padding:14px 28px;font-size:16px;line-height:20px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">Open Capture Health</a></td></tr></table>
+              <p class="muted" style="margin:0;font-size:13px;line-height:20px;color:#7a5a68;">You get this operational email whatever the user's own notification settings are. It repeats at most once every 24 hours while the same problem continues.</p>
+          </td>
+        </tr>
+        <tr>
+          <td class="muted" style="padding:16px 8px 0 8px;font-size:12px;line-height:18px;color:#7a5a68;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+            You get this because of your NayaSpend email settings. <a href="{{{APP_URL}}}/account" style="color:#ff5018;text-decoration:underline;">Manage email settings</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>

@@ -51,7 +51,7 @@ test("Suggest is disabled during a request and reports a friendly failure", asyn
   await userEvent.click(screen.getByRole("button", { name: "Suggest" }));
   expect(screen.getByRole("button", { name: "Suggesting..." })).toBeDisabled();
   resolve(new Response("fail", { status: 500 }));
-  expect(await screen.findByRole("status")).toHaveTextContent("Couldn't get a suggestion. Please try again.");
+  expect(await screen.findByRole("status")).toHaveTextContent("Something broke on our side");
   expect(screen.queryByRole("region", { name: "Suggested" })).not.toBeInTheDocument();
 });
 test("no result explains that manual editing is still available", async () => {

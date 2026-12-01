@@ -10,50 +10,65 @@ vi.mock("../components", async (importOriginal) => {
   return { ...actual, showError: vi.fn(), showSuccess: vi.fn() };
 });
 
+async function fill(vendor: string, amount: string, date = "2026-11-01") {
+  await userEvent.type(screen.getByLabelText(/merchant/i), vendor);
+  await userEvent.type(screen.getByLabelText(/^amount/i), amount);
+  await userEvent.clear(screen.getByLabelText(/date/i));
+  await userEvent.type(screen.getByLabelText(/date/i), date);
+}
+const check = () => userEvent.click(screen.getByRole("button", { name: "Check transaction" }));
+const confirm = () => userEvent.click(screen.getByRole("button", { name: "Confirm transaction" }));
+
 describe("LogMissedTransaction", () => {
-  test("submitting a valid entry posts to missed-transactions and shows a success message", async () => {
-    mockFetch([
-      { test: urlContains("/api/missed-transactions", "POST"), respond: () => jsonResponse({ id: 1, category: "Coffee" }, 201) },
-    ]);
+  test("choose, check, then confirm posts to missed-transactions and shows the category it was logged as", async () => {
+    mockFetch([{ test: urlContains("/api/missed-transactions", "POST"), respond: () => jsonResponse({ id: 1, category: "Coffee" }, 201) }]);
     renderWithProviders(<LogMissedTransaction />);
-    await userEvent.type(screen.getByLabelText(/vendor/i), "Corner store");
-    await userEvent.type(screen.getByLabelText(/amount/i), "10.00");
-    await userEvent.type(screen.getByLabelText(/date/i), "2026-11-01");
-    await userEvent.click(screen.getByRole("button", { name: /log transaction/i }));
-    const panel = await screen.findByRole("status");
-    expect(within(panel).getByText("Coffee")).toHaveClass("text-success");
-    expect(within(panel).getByTestId("success-icon")).toBeInTheDocument();
-    expect(panel).toHaveTextContent("Logged as");
+    expect(screen.getByRole("heading", { name: "Log a transaction", level: 1 })).toBeInTheDocument();
+    await fill("Corner store", "10.00");
+    await check();
+    expect(await screen.findByRole("heading", { name: "Does this look right?" })).toBeInTheDocument();
+    expect(screen.getByText(/Corner store · 1 Nov 2026 · Money out/)).toBeInTheDocument();
+    await confirm();
+    const done = await screen.findByRole("status");
+    expect(within(done).getByRole("heading", { name: "Added to your captured activity." })).toBeInTheDocument();
+    expect(within(done).getByText("Coffee")).toHaveClass("ok");
+    expect(done).toHaveTextContent("Logged as");
     await vi.waitFor(() => expect(showSuccess).toHaveBeenCalledOnce());
   });
 
-  test("a validation failure from the backend shows the error inline", async () => {
-    mockFetch([
-      {
-        test: urlContains("/api/missed-transactions", "POST"),
-        respond: () => new Response("amountCents must be a positive integer", { status: 400 }),
-      },
-    ]);
+  test("a validation failure from the backend shows the error inline and keeps the entry", async () => {
+    mockFetch([{ test: urlContains("/api/missed-transactions", "POST"), respond: () => new Response("amountCents must be a positive integer", { status: 400 }) }]);
     renderWithProviders(<LogMissedTransaction />);
-    await userEvent.type(screen.getByLabelText(/vendor/i), "x");
-    await userEvent.type(screen.getByLabelText(/amount/i), "0");
-    await userEvent.type(screen.getByLabelText(/date/i), "2026-11-01");
-    await userEvent.click(screen.getByRole("button", { name: /log transaction/i }));
+    await fill("x", "0.01");
+    await check();
+    await confirm();
     expect(await screen.findByText(/amountCents must be a positive integer/i)).toBeInTheDocument();
-    const panel = screen.getByRole("alert");
-    expect(within(panel).getByTestId("error-icon")).toBeInTheDocument();
-    expect(within(panel).getByText("Failed")).toHaveClass("text-danger");
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm transaction" })).toBeEnabled();
   });
 
-  test("[break-ui] a non-Latin vendor name and a fractional amount round-trip without NaN", async () => {
-    const spy = mockFetch([
-      { test: urlContains("/api/missed-transactions", "POST"), respond: () => jsonResponse({ id: 1, category: "Uncategorized" }, 201) },
-    ]);
+  test("the check step refuses a missing merchant, a zero amount or a missing date, without any request", async () => {
+    const spy = mockFetch([]);
     renderWithProviders(<LogMissedTransaction />);
-    await userEvent.type(screen.getByLabelText(/vendor/i), "نور الهدى عبد الرحمن");
-    await userEvent.type(screen.getByLabelText(/amount/i), "12345678.9");
-    await userEvent.type(screen.getByLabelText(/date/i), "2026-11-01");
-    await userEvent.click(screen.getByRole("button", { name: /log transaction/i }));
+    await check();
+    expect(await screen.findByText("Enter a merchant name.")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/merchant/i), "Store");
+    await check();
+    expect(await screen.findByText("Enter an amount greater than zero.")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/^amount/i), "10");
+    await userEvent.clear(screen.getByLabelText(/date/i));
+    await check();
+    expect(await screen.findByText("Choose a date.")).toBeInTheDocument();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test("[break-ui] a non-Latin merchant name and a fractional amount round-trip without NaN", async () => {
+    const spy = mockFetch([{ test: urlContains("/api/missed-transactions", "POST"), respond: () => jsonResponse({ id: 1, category: "Uncategorized" }, 201) }]);
+    renderWithProviders(<LogMissedTransaction />);
+    await fill("نور الهدى عبد الرحمن", "12345678.9");
+    await check();
+    await confirm();
     await screen.findByText("Uncategorized");
     const [, init] = spy.mock.calls[0];
     const body = JSON.parse(init!.body as string);
@@ -61,41 +76,46 @@ describe("LogMissedTransaction", () => {
     expect(body.vendorRaw).toBe("نور الهدى عبد الرحمن");
   });
 
-  test("the form resets after a successful submission", async () => {
-    mockFetch([
-      { test: urlContains("/api/missed-transactions", "POST"), respond: () => jsonResponse({ id: 1, category: "Coffee" }, 201) },
-    ]);
+  test("'Add another' starts a clean entry", async () => {
+    mockFetch([{ test: urlContains("/api/missed-transactions", "POST"), respond: () => jsonResponse({ id: 1, category: "Coffee" }, 201) }]);
     renderWithProviders(<LogMissedTransaction />);
-    await userEvent.type(screen.getByLabelText(/vendor/i), "Corner store");
-    await userEvent.type(screen.getByLabelText(/amount/i), "10.00");
-    await userEvent.type(screen.getByLabelText(/date/i), "2026-11-01");
-    await userEvent.click(screen.getByRole("button", { name: /log transaction/i }));
+    await fill("Corner store", "10.00");
+    await check();
+    await confirm();
     await screen.findByText("Coffee");
-    expect(screen.getByLabelText(/vendor/i)).toHaveValue("");
+    await userEvent.click(screen.getByRole("button", { name: "Add another" }));
+    expect(screen.getByLabelText(/merchant/i)).toHaveValue("");
+    expect(screen.getByLabelText(/^amount/i)).toHaveValue("");
+  });
+
+  test("'Edit entry' goes back to the form with the values still there", async () => {
+    mockFetch([]);
+    renderWithProviders(<LogMissedTransaction />);
+    await fill("Corner store", "10");
+    await check();
+    await userEvent.click(await screen.findByRole("button", { name: "Edit entry" }));
+    expect(screen.getByLabelText(/merchant/i)).toHaveValue("Corner store");
+    expect(screen.getByLabelText(/^amount/i)).toHaveValue("10");
   });
 });
 
-
-test("disables the submit button and shows a spinner until logging resolves", async () => {
+test("disables the confirm button and shows a spinner until logging resolves", async () => {
   let resolveRequest!: (response: Response) => void;
   const response = new Promise<Response>((resolve) => { resolveRequest = resolve; });
   const spy = mockFetch([{ test: urlContains("/api/missed-transactions", "POST"), respond: () => response }]);
   renderWithProviders(<LogMissedTransaction />);
-  await userEvent.type(screen.getByLabelText(/vendor/i), "Store");
-  await userEvent.type(screen.getByLabelText(/amount/i), "10");
-  await userEvent.type(screen.getByLabelText(/date/i), "2026-11-01");
-  await userEvent.click(screen.getByRole("button", { name: "Log transaction" }));
+  await fill("Store", "10");
+  await check();
+  await confirm();
   const button = await screen.findByRole("button", { name: "Logging..." });
   expect(button).toBeDisabled();
   expect(within(button).getByTestId("pending-icon")).toHaveClass("animate-spin");
   await userEvent.click(button);
   expect(spy).toHaveBeenCalledTimes(1);
   await act(async () => { resolveRequest(jsonResponse({ id: 1, category: "Coffee" }, 201)); });
-  expect(await screen.findByText("Coffee")).toHaveClass("text-success");
-  expect(screen.getByRole("button", { name: "Log transaction" })).toBeEnabled();
+  expect(await screen.findByText("Coffee")).toHaveClass("ok");
   expect(screen.queryByTestId("pending-icon")).not.toBeInTheDocument();
 });
-
 
 test.each([
   [null, "1559.13", -155913],
@@ -108,10 +128,15 @@ test.each([
   const toggle = within(screen.getByRole("group", { name: "Transaction direction" }));
   expect(toggle.getByRole("button", { name: "Money out" })).toHaveAttribute("aria-pressed", "true");
   if (direction) await userEvent.click(toggle.getByRole("button", { name: direction }));
-  await userEvent.type(screen.getByLabelText("Vendor"), "Store");
-  await userEvent.type(screen.getByLabelText("Amount"), typed);
-  await userEvent.type(screen.getByLabelText("Date"), "2026-11-01");
-  await userEvent.click(screen.getByRole("button", { name: "Log transaction" }));
+  await fill("Store", typed);
+  await check();
+  await confirm();
   await screen.findByText("Coffee");
   expect(JSON.parse(spy.mock.calls[0][1]!.body as string).amountCents).toBe(expected);
+});
+
+test("the side panel points to the statement upload page", () => {
+  mockFetch([]);
+  renderWithProviders(<LogMissedTransaction />);
+  expect(screen.getByRole("link", { name: "Upload a statement" })).toHaveAttribute("href", "/statement-upload");
 });

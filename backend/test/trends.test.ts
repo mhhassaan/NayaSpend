@@ -78,3 +78,34 @@ test("[Review Focus] trends endpoints require authentication and exclude other u
     expect(body.months ? body.months[0].spentCents : body.spentCents).toBe(1000);
   }
 });
+
+
+describe("dashboard daily and historical data", () => {
+  test("daily totals include leap days, signed flows and exclude other users and pending rows", async () => {
+    const db = drizzle(env.DB);
+    const other = await seedUserAndSession(db);
+    for (const row of [
+      { userId, amount: -1000, reviewStatus: "committed" },
+      { userId, amount: 2400, reviewStatus: "committed" },
+      { userId: other.userId, amount: -9000, reviewStatus: "committed" },
+      { userId, amount: -8000, reviewStatus: "pending_review" },
+    ]) await db.insert(transactions).values({ ...row, date: "2024-02-29", vendorRaw: "x", vendorNormalized: "x", category: "Food", source: "manual_missed", provenance: "{}" });
+    const response = await trendsRoutes.request("/daily?month=2024-02", { headers: { Cookie: cookie } }, env);
+    const body = await response.json() as { days: { spentCents: number; receivedCents: number; count: number }[] };
+    expect(body.days).toHaveLength(29);
+    expect(body.days[28]).toMatchObject({ spentCents: 1000, receivedCents: 2400, count: 2 });
+    expect(body.days[0]).toMatchObject({ spentCents: 0, count: 0 });
+    const history = await trendsRoutes.request("/history?months=12&end=2024-12", { headers: { Cookie: cookie } }, env);
+    const past = await history.json() as { months: {month:string;spentCents:number}[] };
+    expect(past.months[0].month).toBe("2024-01");
+    expect(past.months[1].spentCents).toBe(1000);
+    const yearly = await trendsRoutes.request("/years", { headers: { Cookie: cookie } }, env);
+    expect(await yearly.json()).toEqual({ years: [{ year: "2024", spentCents: 1000, receivedCents: 2400 }] });
+  });
+  test("validates calendar months and requires authentication", async () => {
+    for (const path of ["/daily?month=2026-13", "/?month=2026-00", "/history?end=bad"]) {
+      expect((await trendsRoutes.request(path, { headers: { Cookie: cookie } }, env)).status).toBe(400);
+    }
+    for (const path of ["/daily?month=2026-11", "/years"]) expect((await trendsRoutes.request(path, {}, env)).status).toBe(401);
+  });
+});

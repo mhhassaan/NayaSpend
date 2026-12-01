@@ -1,318 +1,244 @@
-import { BillsEmptyIllustration } from "../components/illustrations";
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "../api/client";
-import { Button, Card, EmptyState, ListReveal, Modal, Pill, showError, showSuccess } from "../components";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { errorText } from "../api/errors";
+import { showError, showSuccess } from "../components";
+import { fetchBills, fetchTransactions } from "../components/nav/queries";
+import { BillSheet, type SheetMode } from "../components/bills/BillSheet";
+import { CalendarCard } from "../components/bills/CalendarCard";
+import { ListCard, type ListView } from "../components/bills/ListCard";
+import { LooksPaidCard } from "../components/bills/LooksPaidCard";
+import { BillsSkeleton } from "../components/bills/Skeleton";
+import { FirstRun, LoadError } from "../components/bills/States";
+import { Tiles } from "../components/bills/Tiles";
+import { PlusIcon } from "../components/bills/parts";
+import {
+  MAX_AHEAD, addDays, buildHistory, long, monthItems, monthName, nextAfterPay, parts, shiftMonth, short, suggest, sum, todayIso, windowItems,
+  type Ctx, type Marks, type Suggestion,
+} from "../components/bills/model";
+import { useBillActions, type BillInput } from "../components/bills/useBillActions";
 import type { Bill } from "../types/transaction";
-import { formatCents, parseRupeesToCents } from "../utils/money";
+import "../components/dashboard/month-dashboard.css";
+import "../components/bills/bills.css";
 
-const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+// The Bills page, built from draft L4 "Calm calendar": two totals on top, a small dates-only calendar beside a list that
+// starts as "the next 14 days", and one sheet for a bill's details, changes and delete (?bill=<id> or ?bill=new in the
+// URL, so Esc and the browser's Back both close it).
 
-// Check the due date before submitting by round-tripping through Date --
-// the regex alone accepts calendar-impossible values like "2026-02-31".
-function isValidIsoDate(date: string): boolean {
-  if (!ISO_DATE_PATTERN.test(date)) return false;
-  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
-}
-
-type BillFormState = { vendor: string; expectedAmount: string; expectedInterval: string; nextDueDate: string };
-
-function validateBillForm(form: BillFormState): string | null {
-  if (!form.vendor.trim()) return "Enter a vendor name.";
-  const expectedAmountCents = parseRupeesToCents(form.expectedAmount);
-  if (!Number.isFinite(expectedAmountCents) || expectedAmountCents <= 0) {
-    return "Enter an expected amount greater than zero.";
-  }
-  if (!isValidIsoDate(form.nextDueDate)) {
-    return "Enter a valid due date in YYYY-MM-DD format.";
-  }
-  if (!form.expectedInterval.trim()) return "Enter how often this bill repeats (e.g. monthly).";
-  return null;
-}
-
-function BillFormFields({ form, onChange }: { form: BillFormState; onChange: (form: BillFormState) => void }) {
-  return (
-    <>
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Vendor</span>
-        <input
-          aria-label="Vendor" placeholder="e.g. Netflix"
-          className="rounded-sm border border-mid-grey px-3 py-2"
-          value={form.vendor}
-          onChange={(e) => onChange({ ...form, vendor: e.target.value })}
-        />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Expected amount (Rs.)</span>
-        <input
-          aria-label="Expected amount" placeholder="e.g. 1500"
-          type="text"
-          inputMode="numeric"
-          className="rounded-sm border border-mid-grey px-3 py-2"
-          value={form.expectedAmount}
-          onChange={(e) => onChange({ ...form, expectedAmount: e.target.value })}
-        />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Expected interval</span>
-        <input
-          aria-label="Expected interval" placeholder="e.g. monthly"
-          className="rounded-sm border border-mid-grey px-3 py-2"
-          value={form.expectedInterval}
-          onChange={(e) => onChange({ ...form, expectedInterval: e.target.value })}
-        />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Next due date</span>
-        <input
-          aria-label="Next due date" placeholder="YYYY-MM-DD"
-          className="rounded-sm border border-mid-grey px-3 py-2"
-          value={form.nextDueDate}
-          onChange={(e) => onChange({ ...form, nextDueDate: e.target.value })}
-        />
-      </label>
-    </>
-  );
-}
-
-function CreateBillForm({ onDone }: { onDone: () => void }) {
-  const [form, setForm] = useState<BillFormState>({ vendor: "", expectedAmount: "", expectedInterval: "", nextDueDate: "" });
-  const [clientError, setClientError] = useState<string | null>(null);
-  const queryClient = useQueryClient();
-
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const args = {
-        json: { vendor: form.vendor, expectedAmount: parseRupeesToCents(form.expectedAmount), expectedInterval: form.expectedInterval, nextDueDate: form.nextDueDate },
-      };
-      const res = await apiClient.bills.$post(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to create bill (${res.status})`);
-      return res.json();
-    },
-    onSuccess: () => {
-      showSuccess("Bill added");
-      queryClient.invalidateQueries({ queryKey: ["bills"] });
-      onDone();
-    },
-    onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't add that bill.");
-    },
-  });
-
-  function handleSave() {
-    const error = validateBillForm(form);
-    if (error) {
-      setClientError(error);
-      return;
-    }
-    setClientError(null);
-    mutation.mutate();
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      <BillFormFields form={form} onChange={setForm} />
-      {clientError && <p className="font-body text-[13px] text-danger">{clientError}</p>}
-      <Button variant="primary" onClick={handleSave}>
-        Save
-      </Button>
-    </div>
-  );
-}
-
-function EditBillForm({ bill, onDone }: { bill: Bill; onDone: () => void }) {
-  const [form, setForm] = useState<BillFormState>({
-    vendor: bill.vendor,
-    expectedAmount: String(bill.expectedAmount / 100),
-    expectedInterval: bill.expectedInterval,
-    nextDueDate: bill.nextDueDate,
-  });
-  const [clientError, setClientError] = useState<string | null>(null);
-  const queryClient = useQueryClient();
-
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const args = {
-        param: { id: String(bill.id) },
-        json: { vendor: form.vendor, expectedAmount: parseRupeesToCents(form.expectedAmount), expectedInterval: form.expectedInterval, nextDueDate: form.nextDueDate },
-      };
-      const res = await apiClient.bills[":id"].$patch(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to update bill (${res.status})`);
-      return res.json();
-    },
-    onSuccess: () => {
-      showSuccess("Bill updated");
-      queryClient.invalidateQueries({ queryKey: ["bills"] });
-      onDone();
-    },
-    onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't update that bill.");
-    },
-  });
-
-  function handleSave() {
-    const error = validateBillForm(form);
-    if (error) {
-      setClientError(error);
-      return;
-    }
-    setClientError(null);
-    mutation.mutate();
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      <BillFormFields form={form} onChange={setForm} />
-      {clientError && <p className="font-body text-[13px] text-danger">{clientError}</p>}
-      <Button variant="primary" onClick={handleSave}>
-        Save
-      </Button>
-    </div>
-  );
-}
-
-function BillRow({ bill }: { bill: Bill }) {
-  const [editing, setEditing] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const queryClient = useQueryClient();
-
-  const deleteMutation = useMutation({
-    mutationFn: async () => {
-      const args = { param: { id: String(bill.id) } };
-      const res = await apiClient.bills[":id"].$delete(args);
-      if (!res.ok) throw new Error(`Failed to delete bill (${res.status})`);
-    },
-    onSuccess: () => {
-      showSuccess("Bill deleted");
-      queryClient.invalidateQueries({ queryKey: ["bills"] });
-      setConfirmingDelete(false);
-    },
-    onError: () => showError("Couldn't delete that bill."),
-  });
-
-  if (editing) {
-    return (
-      <Card>
-        <EditBillForm bill={bill} onDone={() => setEditing(false)} />
-      </Card>
-    );
-  }
-
-  return (
-    <Card>
-      <div className="flex items-center justify-between">
-        <div className="flex flex-col gap-1">
-          <span className="font-body font-semibold">{bill.vendor}</span>
-          <span className="font-body text-[15px] text-text-secondary">{formatCents(bill.expectedAmount)}</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <Pill>{bill.nextDueDate}</Pill>
-          <button type="button" className="rounded-sm border border-mid-grey px-3 py-1 text-[13px]" onClick={() => setEditing(true)}>
-            Edit
-          </button>
-          <button
-            type="button"
-            className="rounded-sm border border-mid-grey px-3 py-1 text-[13px]"
-            onClick={() => setConfirmingDelete(true)}
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-      <Modal open={confirmingDelete} onClose={() => setConfirmingDelete(false)}>
-        <div className="flex flex-col gap-4">
-          <p className="font-body text-[15px]">Delete the {bill.vendor} bill?</p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="rounded-sm bg-hot-red px-4 py-2 text-[13px] font-semibold text-hyper-white"
-              onClick={() => deleteMutation.mutate()}
-            >
-              Confirm
-            </button>
-            <button
-              type="button"
-              className="rounded-sm border border-mid-grey px-4 py-2 text-[13px]"
-              onClick={() => setConfirmingDelete(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </Modal>
-    </Card>
-  );
-}
+const WINDOW = 14;
+const reduced = () => typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+type Start = { start: SheetMode; vendor?: string; date?: string; hint?: "pay" };
 
 export function Bills() {
-  const [creating, setCreating] = useState(false);
+  const [today] = useState(todayIso);
+  const nowP = parts(today);
+  const [cursor, setCursor] = useState({ y: nowP.y, m: nowP.m });
+  const [sel, setSel] = useState<string | null>(null);
+  const [hov, setHov] = useState<string | null>(null);
+  const [marks, setMarks] = useState<Marks>({});
+  const [paying, setPaying] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const actions = useBillActions();
 
-  const billsQuery = useQuery({
-    queryKey: ["bills"],
-    queryFn: async () => {
-      const res = await apiClient.bills.$get();
-      if (!res.ok) throw new Error(`Failed to load bills (${res.status})`);
-      return (await res.json()) as Bill[];
-    },
-  });
+  const billsQuery = useQuery({ queryKey: ["bills"], queryFn: fetchBills });
+  const txQuery = useQuery({ queryKey: ["transactions"], queryFn: fetchTransactions });
+  useEffect(() => { if (billsQuery.isError) showError(errorText(billsQuery.error)); }, [billsQuery.isError, billsQuery.error]);
 
+  const bills = useMemo(() => [...(billsQuery.data ?? [])].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate) || a.id - b.id), [billsQuery.data]);
+  const history = useMemo(() => buildHistory(bills, txQuery.data), [bills, txQuery.data]);
+  const ctx: Ctx = useMemo(() => ({ today, marks, history, ready: !txQuery.isPending }), [today, marks, history, txQuery.isPending]);
+
+  /* ---------- the sheet: ?bill=<id> | new ---------- */
+  const raw = params.get("bill");
+  const billId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
+  const isNew = raw === "new";
+  const activeBill = billId != null ? bills.find((b) => b.id === billId) ?? null : null;
+  const wanted = isNew || activeBill != null;
+  const [mounted, setMounted] = useState(false);
+  const [skey, setSkey] = useState(0);
+  const last = useRef<Bill | null>(null);
+  if (activeBill) last.current = activeBill;
+  const startRef = useRef<Start>({ start: "detail" });
+  const pushed = useRef(false);
+  const trigger = useRef<HTMLElement | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { if (wanted) setMounted(true); }, [wanted]);
+  useEffect(() => { if (raw == null) pushed.current = false; }, [raw]);
+  // A ?bill that matches nothing is dropped once the bills are known.
   useEffect(() => {
-    if (billsQuery.isError) showError("Couldn't load your bills.");
-  }, [billsQuery.isError]);
+    if (billsQuery.data && raw != null && !wanted && !mounted) setParams((p) => { const n = new URLSearchParams(p); n.delete("bill"); return n; }, { replace: true });
+  }, [billsQuery.data, raw, wanted, mounted, setParams]);
+  useEffect(() => {
+    pageRef.current?.toggleAttribute("inert", mounted);
+    document.documentElement.classList.toggle("bl-sheet-open", mounted);
+    return () => document.documentElement.classList.remove("bl-sheet-open");
+  }, [mounted]);
 
+  const openWith = (value: string, s: Start, el?: HTMLElement | null) => {
+    startRef.current = s;
+    trigger.current = el ?? (document.activeElement as HTMLElement | null);
+    setSkey((k) => k + 1);
+    const replace = pushed.current;
+    pushed.current = true;
+    setParams((p) => { const n = new URLSearchParams(p); n.set("bill", value); return n; }, { replace });
+  };
+  const openBill = (b: Bill, el?: HTMLElement | null, s: Start = { start: "detail" }) => openWith(String(b.id), s, el);
+  const openNew = (vendor?: string, date?: string, el?: HTMLElement | null) => openWith("new", { start: "add", vendor, date }, el);
+  const closeSheet = useCallback(() => {
+    if (pushed.current) { pushed.current = false; navigate(-1); }
+    else setParams((p) => { const n = new URLSearchParams(p); n.delete("bill"); return n; }, { replace: true });
+  }, [navigate, setParams]);
+  const exited = useCallback(() => {
+    setMounted(false);
+    const t = trigger.current, id = last.current?.id;
+    requestAnimationFrame(() => {
+      const el = t && t.isConnected ? t : document.querySelector<HTMLElement>(`[data-bill-id="${id}"]`) ?? document.querySelector<HTMLElement>("[data-add-bill]");
+      el?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  /* ---------- changes ---------- */
+  const undoPay = async (b: Bill, from: string) => {
+    try {
+      await actions.change(b.id, { nextDueDate: from });
+      setMarks((m) => { const n = { ...m }; delete n[b.id]; return n; });
+    } catch (err) { showError(errorText(err)); }
+  };
+  // Mark as paid moves the saved date to the next one (a PATCH), with an Undo. A date we can't work out is asked for.
+  const pay = (b: Bill) => {
+    if (paying != null) return;
+    const next = nextAfterPay(b, today);
+    if (!next) { openBill(b, null, { start: "edit", hint: "pay" }); return; }
+    const from = b.nextDueDate;
+    const go = async () => {
+      try {
+        await actions.change(b.id, { nextDueDate: next }, () => setMarks((m) => ({ ...m, [b.id]: { for: from, on: today } })));
+        toast(`${b.vendor} paid · next due ${short(next)}`, { duration: 8000, action: { label: "Undo", onClick: () => { void undoPay(b, from); } } });
+      } catch (err) { showError(errorText(err)); }
+      finally { setPaying(null); }
+    };
+    setPaying(b.id);
+    if (reduced()) void go(); else setTimeout(() => { void go(); }, 420);
+  };
+  const save = async (bill: Bill | null, patch: Partial<BillInput>) => {
+    if (bill) {
+      if (!Object.keys(patch).length) return;
+      await actions.change(bill.id, patch);
+      showSuccess(`Saved ${patch.vendor ?? bill.vendor}`);
+      return;
+    }
+    const made = await actions.create(patch as BillInput);
+    showSuccess(`Added ${made.vendor} · next due ${short(made.nextDueDate)}`);
+    closeSheet();
+  };
+  const remove = async (bill: Bill) => {
+    await actions.remove(bill.id);
+    showSuccess(`Deleted ${bill.vendor}`);
+    closeSheet();
+  };
+  const suggestions = useMemo(() => suggest(txQuery.data, bills, today), [txQuery.data, bills, today]);
+  const addSuggested = async (s: Suggestion) => {
+    setAdding(true);
+    try {
+      const made = await actions.create({ vendor: s.vendor, expectedAmount: s.amount, expectedInterval: "monthly", nextDueDate: s.nextDueDate });
+      showSuccess(`Added ${made.vendor} · next due ${short(made.nextDueDate)}`);
+    } catch (err) { showError(errorText(err)); }
+    finally { setAdding(false); }
+  };
+
+  /* ---------- the month on screen ---------- */
+  const { y, m } = cursor;
+  const isCur = y === nowP.y && m === nowP.m;
+  const aheadNow = (y * 12 + m) - (nowP.y * 12 + nowP.m);
+  const items = useMemo(() => monthItems(bills, y, m, ctx), [bills, y, m, ctx]);
+  const curItems = useMemo(() => (isCur ? items : monthItems(bills, nowP.y, nowP.m, ctx)), [isCur, items, bills, nowP.y, nowP.m, ctx]);
+  const win = useMemo(() => windowItems(bills, WINDOW, ctx), [bills, ctx]);
+  const winEnd = addDays(today, WINDOW - 1);
+  const s = sum(items);
+  const winTotal = win.reduce((n, i) => n + i.bill.expectedAmount, 0);
+  const mon = monthName(m);
+
+  const viewFor = (d: string | null): ListView => (d ? { kind: "day", date: d, items: items.filter((i) => i.date === d) } : isCur ? { kind: "win", items: win } : { kind: "month", items });
+  const view = viewFor(hov ?? sel);
+  const settled = viewFor(sel);
+  const nextBeyond = bills.map((b) => b.nextDueDate).filter((d) => d > winEnd).sort()[0] ?? null;
+  const hits = [...new Map([...win, ...curItems].filter((i) => i.kind !== "paid" && !i.projected).map((i) => [i.bill.id, i])).values()];
+
+  const goMonth = (delta: number) => {
+    const t = shiftMonth(y, m, delta), ahead = (t.y * 12 + t.m) - (nowP.y * 12 + nowP.m);
+    if (ahead < 0 || ahead > MAX_AHEAD) return;
+    setCursor(t); setSel(null); setHov(null);
+  };
+  const pick = (date: string) => { setSel((cur) => (cur === date ? null : date)); setHov(null); };
+
+  /* ---------- the page ---------- */
+  const head = (add: boolean) => (
+    <header className="bl-head">
+      <h1 className="bl-title">Bills <span>· by date</span></h1>
+      {add && <button type="button" className="bl-btn primary" data-add-bill onClick={(e) => openNew(undefined, sel ?? undefined, e.currentTarget)}><PlusIcon /> Add a bill</button>}
+    </header>
+  );
+
+  let body: React.ReactNode;
   if (billsQuery.isPending) {
-    return (
-      <div data-testid="bills-skeleton" className="flex flex-col gap-3">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="h-16 animate-pulse rounded-xl bg-mid-grey" />
-        ))}
-      </div>
+    return <div className="nd bl"><BillsSkeleton /></div>;
+  } else if (billsQuery.isError) {
+    body = <>{head(false)}<LoadError message={errorText(billsQuery.error)} onRetry={() => void billsQuery.refetch()} /></>;
+  } else if (!bills.length) {
+    body = (
+      <>
+        {head(true)}
+        <FirstRun suggestions={suggestions} busy={adding} onQuick={(v) => openNew(v)} onAdd={() => openNew()} onSuggest={(x) => void addSuggested(x)} />
+      </>
     );
-  }
-
-  if (billsQuery.isError) {
-    return (
-      <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load your bills.</p>
-        <button
-          type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
-          onClick={() => billsQuery.refetch()}
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
-  const billsList = billsQuery.data!;
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="font-body text-[20px] font-semibold">Bills</h1>
-        <Button variant="primary" onClick={() => setCreating(true)}>
-          Add bill
-        </Button>
-      </div>
-
-      {creating && (
-        <Card>
-          <CreateBillForm onDone={() => setCreating(false)} />
-        </Card>
-      )}
-
-      {billsList.length === 0 ? (
-        <div className="flex min-h-[55vh] items-center justify-center">
-          <EmptyState icon={<BillsEmptyIllustration />} message="No bills yet." />
+  } else {
+    body = (
+      <>
+        {head(true)}
+        <Tiles month={mon} isCur={isCur} paid={s.paid} toPay={s.toPay} total={s.total} toPayN={s.toPayN} winTotal={winTotal} winN={win.length} from={today} to={winEnd} windowDays={WINDOW} />
+        <p className="bl-sr" role="status">{settled.kind === "day" ? long(settled.date!) : settled.kind === "win" ? `Next ${WINDOW} days` : `All of ${mon}`}: {settled.items.length} {settled.items.length === 1 ? "bill" : "bills"}</p>
+        <div className="bl-g">
+          <div className="bl-l">
+            <CalendarCard y={y} m={m} today={today} isCur={isCur} windowDays={WINDOW} items={items} sel={sel} canPrev={aheadNow > 0} canNext={aheadNow < MAX_AHEAD} onPick={pick} onHover={setHov} onMonth={goMonth} />
+            <LooksPaidCard items={hits} ctx={ctx} onPay={pay} />
+          </div>
+          <ListCard view={view} ctx={ctx} monthLabel={mon} windowDays={WINDOW} isCur={isCur} pinned={sel != null} paying={paying} nextBeyond={nextBeyond} onUnpick={() => { setSel(null); setHov(null); }} onOpen={(b, el) => openBill(b, el)} onPay={pay} />
         </div>
-      ) : (
-        <ListReveal items={billsList.map((b) => (
-            <BillRow key={b.id} bill={b} />
-          ))} />
+      </>
+    );
+  }
+
+  const shownBill = activeBill ?? last.current;
+  return (
+    <>
+      <div className="nd bl" ref={pageRef}>{body}</div>
+      {createPortal(
+        <div className="nd bl-layer">
+          {mounted && (isNew || shownBill) && (
+            <BillSheet
+              key={skey}
+              bill={isNew ? null : shownBill}
+              start={startRef.current.start}
+              vendor={startRef.current.vendor}
+              date={startRef.current.date}
+              hint={startRef.current.hint}
+              open={wanted}
+              ctx={ctx}
+              onClose={closeSheet}
+              onExited={exited}
+              onPay={pay}
+              onSave={save}
+              onDelete={remove}
+            />
+          )}
+        </div>,
+        document.body,
       )}
-    </div>
+    </>
   );
 }

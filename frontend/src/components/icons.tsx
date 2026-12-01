@@ -2,6 +2,12 @@
 // recolored through `currentColor` to match the design system's tokens.
 import type { SVGProps } from "react";
 
+export function SubscriptionsIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <rect x="3" y="5" width="18" height="14" rx="3" /><path d="M3 10h18M7 15h3" />
+  </svg>;
+}
+
 export function SpinnerIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" {...props}>
@@ -144,4 +150,43 @@ export function PlusIcon(props: SVGProps<SVGSVGElement>) {
       />
     </svg>
   );
+}
+
+function iconProps(props: SVGProps<SVGSVGElement>) {
+  return { "aria-hidden": true, width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", ...props } as SVGProps<SVGSVGElement>;
+}
+export function MoreIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><circle cx="5" cy="12" r="1.5" fill="currentColor" /><circle cx="12" cy="12" r="1.5" fill="currentColor" /><circle cx="19" cy="12" r="1.5" fill="currentColor" /></svg>;
+}
+export function SignOutIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5M21 12H9" /></svg>;
+}
+export function UserIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>;
+}
+export function MailIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m3 8 9 6 9-6" /></svg>;
+}
+export function BellIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7" /><path d="M10 20a2 2 0 0 0 4 0" /></svg>;
+}
+export function SunIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>;
+}
+export function DeviceIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>;
+}
+export function PhoneIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><rect x="7" y="2" width="10" height="20" rx="3" /><path d="M11 18h2" /></svg>;
+}
+export function TagIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><path d="M3 12V4h8l10 10-8 8z" /><circle cx="8" cy="9" r="1.2" /></svg>;
+}
+export function LockIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><rect x="5" y="11" width="14" height="10" rx="3" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>;
+}export function PanelIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M9 3v18" /></svg>;
+}
+export function CloseIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg {...iconProps(props)}><path d="M6 6l12 12M18 6L6 18" /></svg>;
 }

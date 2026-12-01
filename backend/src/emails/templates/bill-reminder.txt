@@ -1,0 +1,9 @@
+{{{VENDOR}}} is due soon
+
+Hi {{{DISPLAY_NAME}}},
+
+Your {{{VENDOR}}} bill of about {{{AMOUNT}}} is due {{{DUE_TEXT}}}.
+
+Open bills: {{{APP_URL}}}/bills
+
+Manage email settings: {{{APP_URL}}}/account

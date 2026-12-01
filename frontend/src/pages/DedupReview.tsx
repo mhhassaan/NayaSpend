@@ -1,207 +1,160 @@
-import { DedupEmptyIllustration } from "../components/illustrations";
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "../api/client";
-import { Button, Card, EmptyState, Pill, showError, showSuccess } from "../components";
-import type { Transaction } from "../types/transaction";
-import { formatCents } from "../utils/money";
-import { maskAccountNumbers } from "../utils/mask";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { errorText } from "../api/errors";
+import { showError } from "../components";
+import { fetchTransactions } from "../components/nav/queries";
+import { PairRow } from "../components/dedup/PairRow";
+import { PlanBar } from "../components/dedup/PlanBar";
+import { SettledGroup } from "../components/dedup/SettledGroup";
+import { AllClear, DedupSkeleton, HowWeFind, LoadError } from "../components/dedup/States";
+import { useDedupDecisions } from "../components/dedup/useDedupDecisions";
+import {
+  GROUPS, PREFILL, analyse, buildPairs, byNewest, impact, plural, rs, settledRows, toDecision,
+  type Analysis, type Out, type Pair, type Settled,
+} from "../components/dedup/model";
+import "../components/dashboard/month-dashboard.css";
+import "../components/dedup/dedup.css";
 
-function displayVendor(transaction: Transaction): string {
-  return transaction.source === "statement_import" ? maskAccountNumbers(transaction.vendorRaw) : transaction.vendorRaw;
-}
+// The Dedup Review page, built from draft R2A "Plan bar": pairs in three confidence groups, sure and probable pairs already
+// set to keep the NayaPay email, an Email / Statement / Both control and an in-place compare on every row, a sticky bar with
+// the live "no longer double-counted" figures and one Apply button, and the settled pairs folded away at the end.
+// Decisions are saved after a short Undo window (see useDedupDecisions).
 
-type DedupAction = "kept" | "discarded" | "confirmed_distinct";
+const reduced = () => typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const LEAVE_MS = 210;
 
-function groupPairs(transactions: Transaction[]): [Transaction, Transaction][] {
-  const byGroup = new Map<string, Transaction[]>();
-  for (const t of transactions) {
-    if (t.dedupResolution !== "pending" || !t.dedupGroupId) continue;
-    const list = byGroup.get(t.dedupGroupId) ?? [];
-    list.push(t);
-    byGroup.set(t.dedupGroupId, list);
-  }
-  const pairs: [Transaction, Transaction][] = [];
-  for (const list of byGroup.values()) {
-    if (list.length === 2) pairs.push([list[0], list[1]]);
-  }
-  return pairs;
+/** A value that follows `value` after `ms`, so a screen reader hears the plan settle instead of every digit. */
+function useSettled<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
 }
 
 export function DedupReview() {
-  const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const query = useQuery({ queryKey: ["transactions"], queryFn: fetchTransactions });
+  const decisions = useDedupDecisions();
+  const [choice, setChoice] = useState<Record<string, Out | null>>({});
+  const [openGid, setOpenGid] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<string[]>([]);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => { if (query.isError) showError(errorText(query.error)); }, [query.isError, query.error]);
 
-  const query = useQuery({
-    queryKey: ["transactions"],
-    queryFn: async () => {
-      const res = await apiClient.transactions.$get({ query: {} });
-      if (!res.ok) throw new Error(`Failed to load transactions (${res.status})`);
-      return (await res.json()) as Transaction[];
-    },
+  const ledger = query.data;
+  const allPairs = useMemo(() => buildPairs(ledger ?? []), [ledger]);
+  // A pair is read once, when first seen, and keeps that reading: settling one of two twins must not turn the other one into
+  // a "sure" pair with a decision filled in behind your back.
+  const readings = useRef(new Map<string, Analysis>());
+  for (const p of allPairs) if (!readings.current.has(p.gid)) readings.current.set(p.gid, analyse(p, allPairs, ledger ?? []));
+  const reading = (p: Pair) => readings.current.get(p.gid)!;
+
+  const heldGids = useMemo(() => new Set(decisions.held.map((h) => h.decision.gid)), [decisions.held]);
+  const pairs = useMemo(() => allPairs.filter((p) => !heldGids.has(p.gid)), [allPairs, heldGids]);
+  const pickOf = (p: Pair): Out | null => (p.gid in choice ? choice[p.gid] : PREFILL.includes(reading(p).verdict) ? "email" : null);
+  const groups = GROUPS.map((g) => ({ ...g, list: pairs.filter((p) => reading(p).verdict === g.k).sort(byNewest) })).filter((g) => g.list.length > 0);
+
+  const items = pairs.flatMap((p) => { const out = pickOf(p); return out ? [{ p, out }] : []; });
+  const fx = impact(items.map((i) => ({ out: i.out, amount: i.p.email.amount })));
+  const decided = items.length, left = pairs.length - decided;
+  const showGot = pairs.some((p) => p.email.amount > 0);
+
+  const settled: Settled[] = useMemo(() => {
+    const saving: Settled[] = decisions.held.map(({ decision: d, sending }) => ({ key: d.gid, gid: d.gid, logoFileId: d.logoFileId, vendor: d.vendor, amount: d.amount, category: d.category, date: d.date, out: d.out, source: "gmail_email", saving: true, sending }));
+    return [...saving, ...settledRows(ledger ?? []).filter((s) => !heldGids.has(s.gid))];
+  }, [decisions.held, heldGids, ledger]);
+
+  const visit = [...decisions.done, ...decisions.held.map((h) => h.decision)];
+  const visitFx = impact(visit);
+
+  const choose = (p: Pair, out: Out, toggle: boolean) => setChoice((c) => {
+    const cur = p.gid in c ? c[p.gid] : PREFILL.includes(reading(p).verdict) ? "email" : null;
+    return { ...c, [p.gid]: toggle && cur === out ? null : out };
   });
 
-  async function resolveDedupPair(id: number, action: DedupAction) {
-    const args = { param: { id: String(id) }, json: { action } };
-    const res = await apiClient.transactions[":id"]["resolve-dedup"].$post(args);
-    if (!res.ok) throw new Error(`Failed to resolve dedup pair (${res.status})`);
-    return res.json();
-  }
+  const apply = () => {
+    if (!items.length || leaving.length) return;
+    const ds = items.map((i) => toDecision(i.p, i.out));
+    const go = () => {
+      refocus.current = true;
+      if (openGid && ds.some((d) => d.gid === openGid)) setOpenGid(null);
+      setLeaving([]);
+      decisions.apply(ds);
+    };
+    if (reduced()) { go(); return; }
+    setLeaving(ds.map((d) => d.gid));
+    setTimeout(go, LEAVE_MS);
+  };
 
-  const resolveMutation = useMutation({
-    mutationFn: ({ id, action }: { id: number; action: DedupAction }) => resolveDedupPair(id, action),
-    onSuccess: () => {
-      showSuccess("Resolved");
-      queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    },
-    onError: () => showError("Couldn't resolve this pair."),
-  });
-
+  // The rows you just settled are gone, so focus would fall to the page: put it on the next row, or on the all-clear heading.
   useEffect(() => {
-    if (query.isError) showError("Couldn't load duplicate candidates.");
-  }, [query.isError]);
+    if (!refocus.current) return;
+    refocus.current = false;
+    const el = pageRef.current?.querySelector<HTMLElement>(".dd-rw-b") ?? pageRef.current?.querySelector<HTMLElement>("#dd-ac-h");
+    el?.focus({ preventScroll: true });
+  }, [pairs.length]);
 
-  if (query.isPending) {
-    return (
-      <div data-testid="dedup-review-skeleton" className="flex flex-col gap-3">
-        {[1, 2].map((i) => (
-          <div key={i} className="h-24 animate-pulse rounded-xl bg-mid-grey" />
-        ))}
-      </div>
-    );
-  }
+  // The toasts sit above the sticky bar while it is on screen.
+  const barOn = pairs.length > 0;
+  useEffect(() => {
+    document.documentElement.classList.toggle("dd-bar-on", barOn);
+    return () => document.documentElement.classList.remove("dd-bar-on");
+  }, [barOn]);
 
+  const live = useSettled(`${plural(decided, "decision", "decisions")} ready, ${left} left.${fx.spent ? ` ${rs(fx.spent)} no longer double-counted in spending.` : ""}${fx.got ? ` ${rs(fx.got)} of money in no longer double-counted.` : ""}`, 450);
+
+  const head = (title: React.ReactNode, tone = "amber") => (
+    <header className="dd-head">
+      <h1 className="dd-title" data-tone={tone}>{title}</h1>
+    </header>
+  );
+
+  if (query.isPending) return <div className="nd dd"><DedupSkeleton /></div>;
   if (query.isError) {
+    return <div className="nd dd">{head("Duplicate review", "muted")}<LoadError message={errorText(query.error)} onRetry={() => void query.refetch()} /></div>;
+  }
+
+  if (!pairs.length) {
     return (
-      <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load duplicate candidates.</p>
-        <button
-          type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
-          onClick={() => query.refetch()}
-        >
-          Retry
-        </button>
+      <div className="nd dd" ref={pageRef}>
+        {head(<>Duplicate review <span className="dd-say">· <mark>all clear</mark></span></>, "good")}
+        <AllClear settled={visit.length} spent={visitFx.spent} got={visitFx.got} />
+        <SettledGroup rows={settled} onUndo={(gid) => decisions.undoGroup(gid)} />
+        <HowWeFind />
       </div>
     );
-  }
-
-  const pairs = groupPairs(query.data!);
-
-  if (pairs.length === 0) {
-    return (
-      <div className="flex min-h-[55vh] items-center justify-center">
-        <EmptyState icon={<DedupEmptyIllustration />} message="No duplicates to review." />
-      </div>
-    );
-  }
-
-  function toggleSelected(groupId: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(groupId)) next.delete(groupId);
-      else next.add(groupId);
-      return next;
-    });
-  }
-
-  // Bulk-resolving is limited to "confirmed_distinct" -- "kept" discards
-  // the *other* side of the pair, and there is no per-pair UI here to say
-  // which side that should be, so applying it in bulk would soft-delete an
-  // arbitrary row (whichever the API happened to list first). Marking a
-  // batch as distinct is the one action safe to apply without that choice.
-  async function resolveSelected() {
-    let succeeded = 0;
-    let failed = 0;
-    for (const groupId of selected) {
-      const pair = pairs.find(([a]) => a.dedupGroupId === groupId);
-      if (!pair) continue;
-      try {
-        await resolveDedupPair(pair[0].id, "confirmed_distinct");
-        succeeded++;
-      } catch {
-        failed++;
-      }
-    }
-    setSelected(new Set());
-    queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    if (failed === 0) {
-      showSuccess(`Confirmed ${succeeded} pair${succeeded === 1 ? "" : "s"} as distinct`);
-    } else {
-      showError(`Confirmed ${succeeded} pair${succeeded === 1 ? "" : "s"}, ${failed} failed`);
-    }
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-[20px] font-semibold">Duplicate candidates</h1>
-          <p className="mt-2 text-sm text-text-secondary">Compare the details, then choose what to keep.</p>
-        </div>
-        <Pill>{pairs.length} {pairs.length === 1 ? "pair" : "pairs"} waiting</Pill>
-      </div>
-      <Card className="flex flex-col gap-4 border border-border !bg-silver-frost sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          {selected.size > 0 && <p className="font-semibold" aria-live="polite">{selected.size} {selected.size === 1 ? "pair" : "pairs"} selected</p>}
-          <p className="text-sm text-text-secondary">Confirming distinct keeps both entries in every selected pair.</p>
-        </div>
-        <Button variant="primary" disabled={selected.size === 0} onClick={resolveSelected}>
-          Confirm selected as distinct
-        </Button>
-      </Card>
-
-      {pairs.map(([a, b]) => (
-        <Card key={a.dedupGroupId} className="overflow-hidden border border-border !p-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-silver-frost p-4">
-          <label className="flex items-center gap-2 text-[13px] text-text-secondary">
-            <input
-              type="checkbox"
-              aria-label="select this pair"
-              checked={selected.has(a.dedupGroupId!)}
-              onChange={() => toggleSelected(a.dedupGroupId!)}
-            />
-            Select this pair
-          </label>
-          <p className="text-xs text-text-secondary">Possible duplicate / 2 entries</p>
-          </div>
-          <div className="p-4">
-            <div className="mb-4 flex flex-wrap gap-2" aria-label="Transaction comparison">
-              {([ ["amount", "amount"], ["date", "date"], ["source", "source"], ["vendorRaw", "vendor string"] ] as const).map(([field, label]) => (
-                <Pill key={field} tone={a[field] === b[field] ? "neutral" : "warning"}>
-                  {a[field] === b[field] ? "Same" : "Different"} {label}
-                </Pill>
+    <div className="nd dd" ref={pageRef}>
+      {head(<>{plural(pairs.length, "pair", "pairs")} to settle <span className="dd-say">· <mark>{left ? `${left} ${left === 1 ? "needs" : "need"} your call` : "everything is decided"}</mark></span></>, left ? "amber" : "good")}
+      {groups.map((g) => {
+        const d = g.list.filter((p) => pickOf(p)).length, n = g.list.length;
+        return (
+          <section key={g.k} className="dd-card dd-grp" data-k={g.k} data-done={d === n} aria-labelledby={`dd-h-${g.k}`} style={{ ["--p" as string]: d / n }}>
+            <header className="dd-gh">
+              <div>
+                <h2 id={`dd-h-${g.k}`}>{g.title} <span className="dd-cnt">{n}</span></h2>
+                <p>{g.blurb} {g.pre}</p>
+              </div>
+              <span className="dd-gst"><span className="dd-gm" aria-hidden="true"><i /></span><span>{d === n ? `All ${n} decided` : `${d} of ${n} decided`}</span></span>
+            </header>
+            <div className="dd-lg">
+              {g.list.map((p) => (
+                <div key={p.gid} className={leaving.includes(p.gid) ? "dd-leaving" : undefined} style={{ ["--n" as string]: Math.min(leaving.indexOf(p.gid), 10) }}>
+                  <PairRow pair={p} group={g.k} an={reading(p)} pick={pickOf(p)} open={openGid === p.gid} onToggle={() => setOpenGid((cur) => (cur === p.gid ? null : p.gid))} onPick={(out, toggle) => choose(p, out, toggle)} />
+                </div>
               ))}
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {[a, b].map((t, i) => (
-                <Card key={t.id} className="min-w-0 border border-border">
-                  <p className="text-xs font-semibold text-text-secondary">ENTRY {i === 0 ? "A" : "B"}</p>
-                  <h2 className="mt-2 break-words font-body font-semibold">{displayVendor(t)}</h2>
-                  <p className="mt-4 text-3xl font-bold tabular-nums">{formatCents(t.amount)}</p>
-                  <dl className="my-4 flex flex-col gap-2 text-sm">
-                    <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Date</dt><dd>{t.date}</dd></div>
-                    <div className="flex flex-wrap gap-3"><dt className="text-text-secondary">Source</dt><dd className="break-words">{t.source}</dd></div>
-                  </dl>
-                  <Button type="button" className="w-full active:transform-none" aria-describedby={`keep-${t.id}`}
-                    onClick={() => resolveMutation.mutate({ id: t.id, action: "kept" })}>
-                    Keep this one
-                  </Button>
-                  <p id={`keep-${t.id}`} className="mt-2 text-center text-xs text-text-secondary">Keeps entry {i === 0 ? "A" : "B"} and discards entry {i === 0 ? "B" : "A"}.</p>
-                </Card>
-              ))}
-            </div>
-          </div>
-          <div className="flex flex-col gap-4 bg-light-purple p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div><p className="font-semibold">Two separate purchases</p>
-            <p id={`distinct-${a.id}`} className="text-sm text-text-secondary">Keeps both entries and clears this duplicate flag.</p></div>
-            <Button type="button" variant="secondary" className="active:transform-none" aria-describedby={`distinct-${a.id}`}
-              onClick={() => resolveMutation.mutate({ id: a.id, action: "confirmed_distinct" })}>
-              Confirm distinct
-            </Button>
-          </div>
-        </Card>
-      ))}
+          </section>
+        );
+      })}
+      <SettledGroup rows={settled} onUndo={(gid) => decisions.undoGroup(gid)} />
+      <HowWeFind />
+      <PlanBar spent={fx.spent} got={fx.got} showGot={showGot} decided={decided} left={left} onApply={apply} />
+      <p className="dd-sr" role="status">{live}</p>
     </div>
   );
 }

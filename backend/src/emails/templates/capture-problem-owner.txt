@@ -1,0 +1,19 @@
+[{{{ENV}}}] Gmail capture problem
+
+{{{CAUSE}}}
+
+Environment: {{{ENV}}}
+User: #{{{USER_ID}}} - {{{USER_EMAIL_MASKED}}}
+Error type: {{{ERROR_TYPE}}} (run status: {{{RUN_STATUS}}})
+Google detail: {{{ERROR_DETAIL}}}
+Last attempted run: {{{LAST_ATTEMPTED}}}
+Last successful run: {{{LAST_SUCCESSFUL}}} ({{{LAST_SUCCESSFUL_AGO}}})
+User also emailed: {{{USER_NOTIFIED}}}
+
+What to do: {{{FIX_STEPS}}}
+
+Open Capture Health: {{{APP_URL}}}/capture-health
+
+You get this operational email whatever the user's own notification settings are. It repeats at most once every 24 hours while the same problem continues.
+
+Manage email settings: {{{APP_URL}}}/account

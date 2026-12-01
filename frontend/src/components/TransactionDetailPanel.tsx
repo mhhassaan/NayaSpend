@@ -1,12 +1,15 @@
+import { ApiError, errorText } from "../api/errors";
 import { motion, useReducedMotion } from "motion/react";
 import type { TransactionSuggestion } from "../../../shared/categories";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import { Button, Card, showError, showSuccess } from "./index";
+import { showError, showSuccess } from "./index";
 import { CategorySelect } from "./CategorySelect";
 import type { Transaction } from "../types/transaction";
 import { formatCents, parseRupeesToCents } from "../utils/money";
+import { maskAccountNumbers } from "../utils/mask";
 
 export function TransactionDetailPanel({ transaction, onClose }: { transaction: Transaction | null; onClose: () => void }) {
   return transaction ? <DetailForm key={transaction.id} transaction={transaction} onClose={onClose} /> : null;
@@ -25,6 +28,19 @@ function parseProvenance(raw: string): Provenance | null {
   }
 }
 
+const SOURCE_LABEL: Record<Transaction["source"], string> = {
+  gmail_email: "NayaPay email",
+  statement_import: "Statement",
+  manual_missed: "Typed by you",
+};
+
+function dedupLine(t: Transaction): string | null {
+  if (t.dedupResolution === "pending") return "There’s another entry that may describe this purchase.";
+  if (t.dedupResolution === "kept") return "Duplicate review: this entry was kept.";
+  if (t.dedupResolution === "confirmed_distinct") return "Duplicate review: two separate purchases.";
+  return null;
+}
+
 function DetailForm({ transaction, onClose }: { transaction: Transaction; onClose: () => void }) {
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
@@ -38,8 +54,9 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       const endpoint = apiClient.transactions[":id"].suggestion;
       const args = { param: { id: String(transaction.id) } };
       const res = action === "dismiss" ? await endpoint.$delete(args) : await endpoint.$post(args);
-      if (!res.ok) throw new Error("Couldn't get a suggestion. Please try again.");
-      const data = await res.json() as { suggestion: TransactionSuggestion | null };
+      if (!res.ok) throw await ApiError.fromResponse(res);
+      const data = await res.json() as { suggestion: TransactionSuggestion | null; error?: { code: string; message: string; hint?: string } };
+      if (data.error) throw new ApiError(data.error.code, data.error.message, 200, data.error.hint);
       return { action, suggestion: data.suggestion };
     },
     onMutate: () => setSuggestionError(null),
@@ -49,9 +66,9 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       if (data.action === "dismiss") showSuccess("Suggestion dismissed");
       else if (!data.suggestion) setSuggestionError("No suggestion available right now. You can still edit this transaction yourself.");
     },
-    onError: () => {
-      setSuggestionError("Couldn't get a suggestion. Please try again.");
-      showError("Couldn't update the suggestion.");
+    onError: (err) => {
+      setSuggestionError(errorText(err));
+      showError(errorText(err));
     },
   });
   const transactions = queryClient.getQueryData<Transaction[]>(["transactions"]) ?? [];
@@ -73,7 +90,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       // keeping `param`'s own type checked.
       const args = { param: { id: String(transaction.id) }, json: { category } };
       const res = await apiClient.transactions[":id"].category.$patch(args);
-      if (!res.ok) throw new Error(`Failed to update category (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return res.json();
     },
     onSuccess: () => {
@@ -81,7 +98,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
       onClose();
     },
-    onError: () => showError("Couldn't update the category."),
+    onError: (err) => showError(errorText(err)),
   });
 
   // A quarantined row starts as a zero-amount placeholder (buildQuarantinedRow
@@ -94,10 +111,10 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       const amountCents = direction === "Money out" ? -magnitude : magnitude;
       const patchArgs = { param: { id: String(transaction.id) }, json: { vendorRaw, amount: amountCents, date, category } };
       const patchRes = await apiClient.transactions[":id"].$patch(patchArgs);
-      if (!patchRes.ok) throw new Error((await patchRes.text()) || `Failed to save changes (${patchRes.status})`);
+      if (!patchRes.ok) throw await ApiError.fromResponse(patchRes);
       const resolveArgs = { param: { id: String(transaction.id) }, json: { action: "commit" as const } };
       const res = await apiClient.transactions[":id"]["resolve-review"].$post(resolveArgs);
-      if (!res.ok) throw new Error(`Failed to resolve review (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as { resolved: string; matched: boolean };
     },
     onSuccess: (data) => {
@@ -106,8 +123,8 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       onClose();
     },
     onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't resolve this transaction.");
+      setClientError(errorText(err));
+      showError(errorText(err));
     },
   });
 
@@ -115,7 +132,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
     mutationFn: async () => {
       const args = { param: { id: String(transaction.id) }, json: { action: "reject" as const } };
       const res = await apiClient.transactions[":id"]["resolve-review"].$post(args);
-      if (!res.ok) throw new Error(`Failed to resolve review (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as { resolved: string; matched: boolean };
     },
     onSuccess: () => {
@@ -123,7 +140,7 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
       onClose();
     },
-    onError: () => showError("Couldn't resolve this transaction."),
+    onError: (err) => { setClientError(errorText(err)); showError(errorText(err)); },
   });
 
   function handleCommit() {
@@ -136,117 +153,134 @@ function DetailForm({ transaction, onClose }: { transaction: Transaction; onClos
     commitMutation.mutate();
   }
 
+  const pending = transaction.reviewStatus === "pending_review";
+  const vendorShown = transaction.source === "statement_import" ? maskAccountNumbers(transaction.vendorRaw) : transaction.vendorRaw;
+  const sign = transaction.amount < 0 ? "−" : transaction.amount > 0 ? "+" : "";
+  const flow = transaction.amount < 0 ? "Money out" : transaction.amount > 0 ? "Money in" : "Amount still needed";
+  const dedup = dedupLine(transaction);
+  const hasEvidence = !!provenance && !!(provenance.quarantineReason || provenance.subject || provenance.bodyExcerpt || provenance.fileRef);
+
   return (
-    <Card className="h-full max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain pr-2">
-      <div className="mb-4 flex items-center justify-between gap-2">
-        <h2 className="font-semibold">Transaction details</h2>
-        <Button type="button" variant="secondary" aria-label="Close transaction details" onClick={onClose}>Close</Button>
+    <div data-detail-id={transaction.id}>
+      <div className="row">
+        <h2>Purchase details</h2>
+        <button type="button" aria-label="Close transaction details" onClick={onClose} autoFocus>Close</button>
       </div>
+      <p className="caption">{SOURCE_LABEL[transaction.source]} · {transaction.date}</p>
+      <h2 className="detail-vendor">{vendorShown}</h2>
+      <div className="figure">
+        {sign && <span aria-hidden="true">{sign} </span>}
+        <span>{transaction.amount === 0 ? "Rs. 0.00" : formatCents(Math.abs(transaction.amount))}</span>
+      </div>
+      <p>{flow}{pending ? " · Waiting for review; excluded from captured spending" : ""}</p>
+
+      {dedup && (
+        <div className="notice">
+          <p>{dedup}</p>
+          {transaction.dedupResolution === "pending" && <Link to="/dedup-review">Compare entries</Link>}
+        </div>
+      )}
+
       {suggestion && (
-        <motion.section aria-label="Suggested" className="mb-4 rounded-md border border-vivid-violet bg-light-purple p-3 text-blackberry"
+        <motion.section aria-label="Suggested" className="notice"
           initial={reduceMotion ? false : { opacity: 0, transform: "translateY(4px)" }}
           animate={{ opacity: 1, transform: "translateY(0px)" }}
           transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.23, 1, 0.32, 1] }}>
-          <h3 className="font-display text-sm font-semibold">Suggested</h3>
-          <p className="mb-2 font-body text-[13px]">AI suggestion - check before accepting</p>
+          <h3>Suggested</h3>
+          <p>AI suggestion - check before accepting</p>
           {suggestion.category ? (
             <>
-              <p className="mb-3 font-body">Suggested category: {suggestion.category}</p>
-              <Button type="button" disabled={mutation.isPending || suggestionMutation.isPending} onClick={() => mutation.mutate(suggestion.category!)}>Accept</Button>
+              <p>Suggested category: {suggestion.category}</p>
+              <div className="tools">
+                <button type="button" className="primary" disabled={mutation.isPending || suggestionMutation.isPending} onClick={() => mutation.mutate(suggestion.category!)}>Accept</button>
+                <button type="button" disabled={suggestionMutation.isPending || mutation.isPending} onClick={() => suggestionMutation.mutate("dismiss")}>Dismiss</button>
+              </div>
             </>
           ) : (
             <>
-              <p className="break-words font-body">{suggestion.vendor}</p>
-              <p className="mb-3 font-body">{formatCents(suggestion.amount ?? 0)} - {suggestion.direction === "in" ? "Money in" : "Money out"}</p>
-              <Button type="button" disabled={suggestionMutation.isPending} onClick={() => {
-                setVendorRaw(suggestion.vendor ?? "");
-                setAmount(String((suggestion.amount ?? 0) / 100));
-                setDirection(suggestion.direction === "in" ? "Money in" : "Money out");
-                setClientError(null);
-              }}>Apply suggestion</Button>
-              <p className="mt-2 font-body text-[13px]">Review the fields, then Commit to save.</p>
+              <p>{suggestion.vendor}</p>
+              <p>{formatCents(suggestion.amount ?? 0)} - {suggestion.direction === "in" ? "Money in" : "Money out"}</p>
+              <div className="tools">
+                <button type="button" className="primary" disabled={suggestionMutation.isPending} onClick={() => {
+                  setVendorRaw(suggestion.vendor ?? "");
+                  setAmount(String((suggestion.amount ?? 0) / 100));
+                  setDirection(suggestion.direction === "in" ? "Money in" : "Money out");
+                  setClientError(null);
+                }}>Apply suggestion</button>
+                <button type="button" disabled={suggestionMutation.isPending || mutation.isPending} onClick={() => suggestionMutation.mutate("dismiss")}>Dismiss</button>
+              </div>
+              <p className="caption">Review the fields, then Commit to save.</p>
             </>
           )}
-          <Button type="button" className="ml-2" variant="secondary" disabled={suggestionMutation.isPending || mutation.isPending} onClick={() => suggestionMutation.mutate("dismiss")}>Dismiss</Button>
         </motion.section>
       )}
-      {!suggestion && (transaction.category === "Uncategorized" || transaction.reviewStatus === "pending_review") && (
-        <Button type="button" className="mb-3" variant="secondary" disabled={suggestionMutation.isPending} onClick={() => suggestionMutation.mutate("suggest")}>
-          {suggestionMutation.isPending ? "Suggesting..." : "Suggest"}
-        </Button>
-      )}
-      {suggestionError && <p role="status" className="mb-3 font-body text-[13px] text-text-secondary">{suggestionError}</p>}
-      {transaction.reviewStatus === "committed" ? (
-        <div className="flex flex-col gap-3">
-          <CategorySelect aria-label="Category" value={category} onChange={setCategory} extraCategories={extraCategories} />
-          <Button type="button" onClick={() => mutation.mutate(category)}>Save</Button>
+      {!suggestion && (transaction.category === "Uncategorized" || pending) && (
+        <div className="tools">
+          <button type="button" disabled={suggestionMutation.isPending} onClick={() => suggestionMutation.mutate("suggest")}>
+            {suggestionMutation.isPending ? "Suggesting..." : "Suggest"}
+          </button>
         </div>
+      )}
+      {mutation.isError && <p role="alert" className="form-error">{errorText(mutation.error)}</p>}
+      {suggestionError && <p role="status" className="caption">{suggestionError}</p>}
+
+      {!pending ? (
+        <>
+          <label htmlFor={`category-${transaction.id}`}>Category</label>
+          <CategorySelect id={`category-${transaction.id}`} aria-label="Category" value={category} onChange={setCategory} extraCategories={extraCategories} />
+          <div className="detail-actions">
+            <button type="button" className="primary" onClick={() => mutation.mutate(category)}>Save</button>
+          </div>
+        </>
       ) : (
-        <div className="flex flex-col gap-3">
-          {provenance && (provenance.quarantineReason || provenance.subject || provenance.bodyExcerpt || provenance.fileRef) && (
-            <div className="rounded-sm bg-silver-frost p-3 font-body text-[13px] text-text-secondary">
-              {provenance.quarantineReason && <p className="font-semibold">{provenance.quarantineReason}</p>}
+        <>
+          {hasEvidence && provenance && (
+            <div className="evidence">
+              {provenance.quarantineReason && <strong>{provenance.quarantineReason}</strong>}
               {provenance.subject && <p>{provenance.subject}</p>}
               {provenance.bodyExcerpt && <p>{provenance.bodyExcerpt}</p>}
-              {provenance.fileRef && (
-                <p>
-                  {provenance.fileRef} (row {provenance.rowIndex})
-                </p>
-              )}
+              {provenance.fileRef && <p>{provenance.fileRef} (row {provenance.rowIndex})</p>}
             </div>
           )}
-          <label className="flex flex-col gap-1">
-            <span className="font-body text-[13px] font-semibold text-text-secondary">Vendor</span>
-            <input
-              aria-label="Vendor" placeholder="e.g. Corner Store"
-              className="rounded-sm border border-mid-grey px-3 py-2"
-              value={vendorRaw}
-              onChange={(e) => setVendorRaw(e.target.value)}
-            />
+          <label>
+            <span>Vendor</span>
+            <input aria-label="Vendor" placeholder="e.g. Corner Store" value={vendorRaw} onChange={(e) => setVendorRaw(e.target.value)} />
           </label>
-          <div role="group" aria-label="Transaction direction" className="flex flex-wrap gap-1">
+          <div role="group" aria-label="Transaction direction" className="tools">
             {(["Money out", "Money in"] as const).map((label) => (
-              <Button key={label} type="button" variant={direction === label ? "primary" : "secondary"}
-                aria-pressed={direction === label} onClick={() => setDirection(label)} className="px-3 py-2">
+              <button key={label} type="button" aria-pressed={direction === label} onClick={() => setDirection(label)}>
                 {label}
-              </Button>
+              </button>
             ))}
           </div>
-          <label className="flex flex-col gap-1">
-            <span className="font-body text-[13px] font-semibold text-text-secondary">Amount (Rs.)</span>
-            <input
-              aria-label="Amount" placeholder="e.g. 1250.00"
-              className="rounded-sm border border-mid-grey px-3 py-2"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value.replace(/-/g, ""))}
-            />
+          <label>
+            <span>Amount (Rs.)</span>
+            <input aria-label="Amount" placeholder="e.g. 1250.00" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/-/g, ""))} />
           </label>
-          <label className="flex flex-col gap-1">
-            <span className="font-body text-[13px] font-semibold text-text-secondary">Date</span>
-            <input aria-label="Date" placeholder="YYYY-MM-DD" className="rounded-sm border border-mid-grey px-3 py-2" value={date} onChange={(e) => setDate(e.target.value)} />
+          <label>
+            <span>Date</span>
+            <input aria-label="Date" placeholder="YYYY-MM-DD" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <label className="flex flex-col gap-1">
-            <span className="font-body text-[13px] font-semibold text-text-secondary">Category</span>
+          <label>
+            <span>Category</span>
             <CategorySelect aria-label="Category" value={category} onChange={setCategory} extraCategories={extraCategories} />
           </label>
-          {clientError && <p className="font-body text-[13px] text-danger">{clientError}</p>}
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              onClick={handleCommit}
-            >
-              Commit
-            </Button>
-            <Button
-              variant="danger" type="button"
-              onClick={() => rejectMutation.mutate()}
-            >
-              Reject
-            </Button>
+          {clientError && <p className="form-error">{clientError}</p>}
+          <div className="detail-actions">
+            <button type="button" className="primary" onClick={handleCommit}>Commit</button>
+            <button type="button" className="danger" onClick={() => rejectMutation.mutate()}>Reject</button>
           </div>
-        </div>
+        </>
       )}
-    </Card>
+
+      <details>
+        <summary>More purchase details</summary>
+        <dl>
+          <div><dt>Date</dt><dd>{transaction.date}</dd></div>
+          <div><dt>Source</dt><dd>{SOURCE_LABEL[transaction.source]}</dd></div>
+          <div><dt>Status</dt><dd>{pending ? "Needs review" : "Captured"}</dd></div>
+        </dl>
+      </details>
+    </div>
   );
 }
-

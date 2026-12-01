@@ -53,3 +53,13 @@ describe("sendNotification", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
+
+test("Resend failures log selected status and reason without the key or message body", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ name: "rate_limit_exceeded", message: "private email body" }), { status: 429 })));
+  await expect(sendNotification(testEnv, { subject: "private subject", body: "private email body" })).rejects.toMatchObject({ code: "notification_failed" });
+  const text = JSON.stringify(log.mock.calls);
+  expect(text).toContain("Resend HTTP 429: rate_limit_exceeded");
+  expect(text).not.toMatch(/test-resend-key|private subject|private email body/);
+  log.mockRestore(); vi.unstubAllGlobals();
+});

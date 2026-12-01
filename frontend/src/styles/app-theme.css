@@ -1,0 +1,331 @@
+/* =====================================================================
+   App theme: "Orange pop" (light) and its dark variant.
+   Scoped to html[data-app] (set by AppShell) so the landing page, login,
+   terms and privacy keep their own look. Tailwind's raw palette names now
+   point at these variables, so remapping them here flips legacy components.
+   Decisions: docs/DESIGN-DECISIONS.md. Contrast pairs checked >= 4.5:1.
+   ===================================================================== */
+html[data-app] {
+  color-scheme: light;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --color-bg-page: #fff7f3;
+  --color-bg-surface: #ffffff;
+  --color-border: #f6d9cd;
+  --color-text-secondary: #6c5a5f;
+  --color-silver-frost: #fdece5;
+  --color-mid-grey: #f2d6ca;
+  --color-light-purple: #ece8fd;
+
+  --color-on-accent: #1e141e;
+  --color-link: #b3300a;
+  --color-tint: #ffe6ef;        /* bubblegum wash */
+  --color-tint-2: #ece8fd;      /* violet wash */
+  --color-track: #ffe9e0;       /* progress / meter track */
+  --color-ink-panel: #381d2a;   /* permanently dark panels (dashboard hero) */
+  --color-ink-panel-text: #fcf9fb;
+
+  --color-nav-bg: #ffffff;
+  --color-nav-line: #ffe0d4;
+  --color-nav-ink: #5e4b52;
+  --color-nav-hover: #fff0ea;
+  --color-nav-active-bg: #ffe1d6;
+  --color-nav-active-ink: #b3300a;
+  --color-chip-on: #c4b8ff;
+  --color-chip-on-ink: #2c1a3d;
+  --color-warn-bg: #ffe9df;
+
+  --shadow-sm: 0 1px 2px rgba(255, 80, 24, 0.08);
+  --shadow-md: 0 8px 24px -12px rgba(56, 29, 42, 0.28);
+}
+
+html[data-app][data-mode="dark"] {
+  color-scheme: dark;
+  /* brand tokens flip together so every component using them follows */
+  --color-blackberry: #fcf9fb;
+  --color-hyper-white: #231520;
+  --color-silver-frost: #2c1c29;
+  --color-mid-grey: #4a3544;
+  --color-deep-grey: #b9a3b0;
+  --color-lightest-grey: #6b4f62;
+  --color-light-purple: #34264c;
+  --color-hot-red: #ff8a73;
+
+  --color-bg-page: #150d14;
+  --color-bg-surface: #231520;
+  --color-border: #412a3a;
+  --color-text-secondary: #cdb9c4;
+  --color-success: #62d495;
+
+  --color-link: #ffab8c;
+  --color-tint: #3b2233;
+  --color-tint-2: #2c2240;
+  --color-track: #3a2735;
+  --color-ink-panel: #2c1727;
+  --color-ink-panel-text: #fcf9fb;
+
+  --color-nav-bg: #1a1019;
+  --color-nav-line: #36222f;
+  --color-nav-ink: #dcc8d2;
+  --color-nav-hover: #2b1b27;
+  --color-nav-active-bg: #4a2619;
+  --color-nav-active-ink: #ffab8c;
+  --color-chip-on: #4b3d86;
+  --color-chip-on-ink: #efeaff;
+  --color-warn-bg: #40221a;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 10px 30px -12px rgba(0, 0, 0, 0.7);
+}
+
+/* Permanently dark panels (dashboard hero, share card) keep the light-mode
+   tokens inside them, so they stay dark with light text in dark mode too. */
+html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
+  --color-blackberry: #381d2a;
+  --color-hyper-white: #fcf9fb;
+  --color-silver-frost: #f0eaed;
+  --color-mid-grey: #d9d2d5;
+  --color-deep-grey: #8c8085;
+  --color-lightest-grey: #ddcbd1;
+  --color-light-purple: #ece8fd;
+  --color-text-primary: #fcf9fb;
+  --color-text-secondary: #d9c9d1;
+}
+
+/* ---------- sidebar: pinned or auto-retract rail ---------- */
+.app-sidebar-slot { display: none; }
+@media (min-width: 768px) {
+  .app-sidebar-slot { display: block; position: sticky; top: 0; height: 100vh; flex-shrink: 0; width: 232px; z-index: 30; }
+}
+.app-sidebar {
+  position: absolute; inset: 0 auto 0 0; width: 100%;
+  display: flex; flex-direction: column; gap: 4px; overflow: hidden;
+  padding: 14px 12px 10px;
+  background: var(--color-nav-bg); border-right: 1px solid var(--color-nav-line);
+}
+.app-sidebar .side-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; margin: 0 0 6px; }
+.app-sidebar .brand-link { display: flex; align-items: center; min-height: 44px; min-width: 0; margin: 0 0 0 10px; border-radius: 12px; }
+.app-sidebar .side-toggle { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; color: var(--color-nav-ink); transition: transform 130ms var(--ease-out), background-color 160ms var(--ease-out); }
+.app-sidebar .side-toggle:active { transform: scale(0.95); }
+@media (max-width: 899px), (hover: none) { .app-sidebar .side-toggle { display: none; } }
+.app-sidebar .side-add {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0; height: 42px; padding: 0 0 0 16px; margin-bottom: 4px;
+  border-radius: 14px; background: var(--color-electric-orange); color: var(--color-on-accent); font: 600 14.5px/1 var(--font-body);
+  transition: transform 130ms var(--ease-out), filter 160ms var(--ease-out);
+}
+.app-sidebar .side-add:active { transform: scale(0.97); }
+.app-sidebar .nav-link {
+  display: flex; align-items: center; gap: 12px; position: relative; height: 44px; padding: 0 12px;
+  border-radius: 14px; color: var(--color-nav-ink); font: 500 14.5px/1.2 var(--font-body); white-space: nowrap; text-align: left; width: 100%;
+  transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 130ms var(--ease-out);
+}
+.app-sidebar .nav-link:active { transform: scale(0.97); }
+.app-sidebar .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-sidebar .nav-link[aria-current="page"] { background: var(--color-nav-active-bg); color: var(--color-nav-active-ink); font-weight: 600; }
+@media (hover: hover) and (pointer: fine) {
+  .app-sidebar .nav-link:not([aria-current="page"]):hover, .app-sidebar .side-toggle:hover { background: var(--color-nav-hover); }
+  .app-sidebar .side-add:hover { filter: brightness(1.05); }
+}
+.app-sidebar .nav-head { position: relative; height: 26px; margin: 8px 0 2px; padding: 0 14px; display: flex; align-items: flex-end; font: 600 12px/1 var(--font-body); color: var(--color-nav-ink); letter-spacing: 0.01em; }
+.app-sidebar .nav-head-text { opacity: 0.75; white-space: nowrap; }
+.app-sidebar .nav-group:first-child .nav-head { margin-top: 2px; }
+.app-sidebar .acct-wrap { margin-top: auto; display: grid; gap: 4px; position: relative; }
+.app-sidebar .acct-button {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 8px 8px 10px;
+  border-radius: 14px; text-align: left; color: var(--color-nav-ink);
+}
+@media (hover: hover) and (pointer: fine) { .app-sidebar .acct-button:hover { background: var(--color-nav-hover); } }
+.acct-text { display: grid; line-height: 1.25; min-width: 0; white-space: nowrap; }
+.acct-text b { font: 600 14px/1.25 var(--font-body); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; }
+.acct-text small { font-size: 12px; color: var(--color-nav-ink); overflow: hidden; text-overflow: ellipsis; }
+/* The nav is the flexible part: brand, Add, the foot and the account always show, the list scrolls if the window is short. */
+.app-sidebar nav { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.app-sidebar nav::-webkit-scrollbar { display: none; }
+.app-sidebar .acct-wrap-outer { flex-shrink: 0; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--color-nav-line); margin-inline: -12px; padding-inline: 12px; }
+/* The aside clips its own overflow, so focus rings are drawn inside the element. */
+.app-sidebar :is(.nav-link, .acct-button, .brand-link, .side-toggle, .side-add, .gc-link, .gc-go):focus-visible { outline: 2px solid var(--color-nav-active-ink, currentColor); outline-offset: -2px; }
+.app-sidebar .side-add:focus-visible { outline-color: var(--color-on-accent); }
+@media (max-height: 640px) {
+  .app-sidebar { padding-top: 10px; }
+  .app-sidebar .brand-link { min-height: 40px; }
+  .app-sidebar .nav-link { height: 38px; }
+  .app-sidebar .acct-button { min-height: 46px; }
+}
+.app-sidebar[data-fit~="tight"] .side-top { margin-bottom: 2px; }
+.app-sidebar[data-fit~="tight"] .brand-link { min-height: 36px; }
+.app-sidebar[data-fit~="tight"] .side-add { height: 36px; margin-bottom: 2px; }
+.app-sidebar[data-fit~="tight"] .nav-link { height: 34px; }
+.app-sidebar[data-fit~="tight"] .nav-head { height: 20px; margin-top: 4px; }
+.app-sidebar[data-fit~="tight"] .acct-wrap-outer { gap: 4px; padding-top: 6px; }
+.app-sidebar[data-fit~="tight"] .acct-button { min-height: 42px; }
+.avatar {
+  width: 32px; height: 32px; border-radius: 9999px; display: inline-grid; place-items: center; flex-shrink: 0;
+  background: var(--color-vivid-violet); color: #2c1a3d; font: 600 14px/1 var(--font-display);
+}
+.avatar-lg { width: 72px; height: 72px; font-size: 28px; }
+
+/* Rail: the full 232px sidebar sits still and is revealed, not resized. Only its visible edge moves
+   (clip-path on the panel, a transform on the edge line + shadow), so nothing reflows and the page
+   edge appears to slide back over it. Open on hover or keyboard focus (not mouse focus), at once. Close:
+   labels fade out first (140ms delay, 90ms), then the clip and edge retract from 200ms. The account menu
+   is portaled to <body>, so the panel stays open through the wrapper's data-menu-open. Rows (links, Add,
+   account) clip themselves to a 52px square while closed, so their highlight keeps a gutter in the rail. */
+@media (min-width: 900px) and (hover: hover) and (pointer: fine) {
+  html[data-sidebar="rail"] .app-sidebar-slot { width: 76px; }
+  html[data-sidebar="rail"] .app-sidebar {
+    --cut: calc(100% - 52px);
+    width: 232px; border-right-color: transparent;
+    clip-path: inset(0 156px 0 0);
+    transition: clip-path 280ms var(--ease-drawer) 200ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar-slot::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 232px; z-index: 1; pointer-events: none;
+    border-right: 1px solid var(--color-nav-line);
+    box-shadow: 24px 0 60px -34px rgba(56, 29, 42, 0);
+    transform: translateX(-156px);
+    transition: transform 280ms var(--ease-drawer) 200ms, box-shadow 280ms var(--ease-out) 200ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar:hover,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible),
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) {
+    clip-path: inset(0 0 0 0); transition-delay: 0ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar :is(.nav-link, .side-add, .acct-button) {
+    clip-path: inset(0 var(--cut) 0 0 round 14px);
+    transition-property: clip-path, background-color, color, transform, filter; transition-duration: 280ms, 160ms, 160ms, 130ms, 160ms;
+    transition-timing-function: var(--ease-drawer), var(--ease-out), var(--ease-out), var(--ease-out), var(--ease-out);
+    transition-delay: 200ms, 0ms, 0ms, 0ms, 0ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar:hover { --cut: 0px; }
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) { --cut: 0px; }
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) { --cut: 0px; }
+  html[data-sidebar="rail"] .app-sidebar:hover :is(.nav-link, .side-add, .acct-button),
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) :is(.nav-link, .side-add, .acct-button),
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) :is(.nav-link, .side-add, .acct-button) { transition-delay: 0ms, 0ms, 0ms, 0ms, 0ms; }
+  /* The bill / capture rows: only their tile shows in the closed rail, like the links. Open, the clip
+     reaches well past the row so the card that grows upward on hover (and its shadow) is never cut. */
+  html[data-sidebar="rail"] .app-sidebar .gc {
+    clip-path: inset(0 calc(100% - 52px) 0 0 round 12px);
+    transition: clip-path 280ms var(--ease-drawer) 200ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar:hover .gc,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .gc,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .gc {
+    clip-path: inset(-260px -40px -40px -40px round 12px); transition-delay: 0ms;
+  }
+  /* Labels sit under the closed edge; fade them out before the clip arrives so no half-letters are cut. */
+  html[data-sidebar="rail"] .app-sidebar :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx) { opacity: 0; transition: opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx),
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx),
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) :is(.nav-label, .brand-label, .acct-text, .nav-head-text, .side-toggle, .nav-count, .nav-sd, .gc-tx) {
+    opacity: 1; transition: opacity 160ms var(--ease-out) 50ms;
+  }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-head-text,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-head-text,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-head-text { opacity: 0.75; }
+  /* Rail extras: a hairline in place of each heading, and corner badges / dots in place of inline counts. */
+  html[data-sidebar="rail"] .app-sidebar .nav-head::after { content: ""; position: absolute; left: 8px; width: 36px; bottom: 6px; height: 1px; background: var(--color-nav-line); transition: opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-head::after,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-head::after,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-head::after { opacity: 0; transition: opacity 90ms var(--ease-out); }
+  html[data-sidebar="rail"] .app-sidebar .nav-corner { display: grid; transition: opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-corner,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-corner,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-corner { opacity: 0; transition: opacity 70ms var(--ease-out); }
+  /* Closed rail polish: one column of tiles centred at 38px.
+     - The bill / capture rows repeat the Bills and Capture Health tiles (which already carry the dots),
+       so they stay hidden until the panel opens.
+     - The current page is marked by the tile's ring alone; the row highlight returns when open.
+     - "+ Add" narrows to a 40px block on the same centre. */
+  html[data-sidebar="rail"] .app-sidebar .gc { opacity: 0; pointer-events: none; transition: clip-path 280ms var(--ease-drawer) 200ms, opacity 90ms var(--ease-out) 140ms; }
+  html[data-sidebar="rail"] .app-sidebar:hover .gc,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .gc,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .gc { opacity: 1; pointer-events: auto; transition: clip-path 280ms var(--ease-drawer) 0ms, opacity 160ms var(--ease-out) 50ms; }
+  html[data-sidebar="rail"] .app-sidebar .nav-link[aria-current="page"] { background-color: transparent; }
+  html[data-sidebar="rail"] .app-sidebar:hover .nav-link[aria-current="page"],
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .nav-link[aria-current="page"],
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .nav-link[aria-current="page"] { background-color: var(--color-nav-active-bg); }
+  html[data-sidebar="rail"] .app-sidebar .side-add { clip-path: inset(0 calc(100% - 46px) 0 6px round 12px); }
+  html[data-sidebar="rail"] .app-sidebar:hover .side-add,
+  html[data-sidebar="rail"] .app-sidebar:has(:focus-visible) .side-add,
+  html[data-sidebar="rail"] .app-sidebar:has([data-menu-open="true"]) .side-add { clip-path: inset(0 0 0 0 round 14px); }
+  html[data-sidebar="rail"] .app-sidebar-slot:hover::after,
+  html[data-sidebar="rail"] .app-sidebar-slot:has(:focus-visible)::after,
+  html[data-sidebar="rail"] .app-sidebar-slot:has([data-menu-open="true"])::after {
+    transform: translateX(0); box-shadow: 24px 0 60px -34px rgba(56, 29, 42, 0.45); transition-delay: 0ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar, .app-sidebar *, .app-sidebar-slot::after { transition-duration: 90ms !important; transition-delay: 0ms !important; }
+}
+
+/* ---------- account menu ---------- */
+.acct-menu {
+  position: fixed; left: 242px; bottom: 14px; width: 300px; max-height: calc(100dvh - 28px); overflow: auto; z-index: 70;
+  background: var(--color-bg-surface); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); border-radius: 20px; padding: 14px;
+  box-shadow: 0 20px 60px -20px rgba(56, 29, 42, 0.45), var(--shadow-sm);
+  transform-origin: left bottom;
+  transition: opacity 160ms var(--ease-out), transform 200ms var(--ease-out);
+}
+.acct-menu[data-open="false"] { opacity: 0; transform: scale(0.97) translateX(-6px); pointer-events: none; visibility: hidden; transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out), visibility 0s 120ms; }
+.acct-menu .who { display: flex; gap: 12px; align-items: center; padding: 4px 4px 12px; border-bottom: 1px solid var(--color-border); margin-bottom: 10px; }
+.acct-menu .who b { display: block; font-weight: 600; }
+.acct-menu .who small { display: block; overflow-wrap: anywhere; color: var(--color-text-secondary); }
+.acct-menu .menu-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 12px; text-align: left; font-size: 14px; }
+@media (hover: hover) and (pointer: fine) { .acct-menu .menu-item:hover { background: var(--color-nav-hover); } }
+.acct-menu .quick { display: grid; gap: 8px; padding: 10px 4px; border-block: 1px solid var(--color-border); margin: 8px 0; }
+.acct-menu .quick label { font-size: 12px; color: var(--color-text-secondary); }
+@media (max-width: 899px), (hover: none) { .acct-menu .quick .sidebar-pref { display: none; } }
+
+/* ---------- segmented control + switch (shared) ---------- */
+.seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--color-tint-2); border-radius: 12px; }
+.seg button { border-radius: 9px; padding: 7px 12px; min-height: 40px; font-size: 13px; font-weight: 500; color: var(--color-text-primary); transition: background-color 160ms var(--ease-out), transform 130ms var(--ease-out); }
+.seg button:active { transform: scale(0.97); }
+.seg button[aria-pressed="true"] { background: var(--color-bg-surface); box-shadow: 0 1px 3px rgba(56, 29, 42, 0.18); font-weight: 600; }
+@media (max-width: 700px), (pointer: coarse) { .seg button { min-height: 44px; } }
+
+.switch { position: relative; width: 52px; min-width: 52px; min-height: 44px; display: inline-grid; place-items: center; }
+.switch::before { content: ""; width: 48px; height: 28px; border-radius: 9999px; background: var(--color-track); transition: background-color 180ms var(--ease-out); border: 1px solid var(--color-border); }
+.switch::after { content: ""; position: absolute; width: 22px; height: 22px; border-radius: 9999px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); left: calc(50% - 21px); transition: transform 220ms var(--ease-out); }
+.switch[aria-checked="true"]::before { background: var(--color-electric-orange); border-color: var(--color-electric-orange); }
+.switch[aria-checked="true"]::after { transform: translateX(20px); }
+.switch:active::after { width: 26px; }
+
+/* ---------- account page ---------- */
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 9999px; background: var(--color-tint); color: var(--color-link); font-size: 12px; font-weight: 600; min-height: 26px; }
+.chip.ok { background: rgba(30, 138, 76, 0.14); color: var(--color-success); }
+.chip.warn { background: var(--color-warn-bg); color: var(--color-link); }
+.chip.quiet { background: var(--color-tint-2); color: var(--color-text-primary); }
+/* read-only profile fields (the draft's .field .ro) */
+.field { display: grid; gap: 6px; }
+.field .fl { font-size: 13px; color: var(--color-text-secondary); }
+.field .ro { padding: 12px 14px; border: 1px dashed var(--color-border); border-radius: 12px; background: var(--color-tint-2); font-size: 15px; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.field .ro small { font-size: 12px; color: var(--color-text-secondary); flex-shrink: 0; }
+.vtabs button { display: flex; align-items: center; gap: 12px; text-align: left; border-radius: 14px; padding: 10px 14px; min-height: 46px; font-size: 14px; width: 100%; color: var(--color-text-primary); }
+.vtabs button svg { flex-shrink: 0; }
+@media (hover: hover) and (pointer: fine) { .vtabs button:hover { background: var(--color-nav-hover); } }
+.vtabs button[aria-selected="true"] { background: var(--color-chip-on); color: var(--color-chip-on-ink); font-weight: 600; }
+@media (max-width: 1100px) { .vtabs { display: flex; overflow-x: auto; gap: 6px; padding-bottom: 6px; } .vtabs button { width: auto; white-space: nowrap; } }
+
+/* Shared interaction feel for every signed-in page: anything pressable answers a
+   press (scale .97, 150ms, strong ease-out); only transform and colour change.
+   Page-level hover styles are gated by tailwind's hoverOnlyWhenSupported. */
+html[data-app] main :is(a[href], button, [role="tab"], summary):not(:disabled):not([aria-disabled="true"]) {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+html[data-app] main :is(a[href], button, [role="tab"], summary):not(:disabled):not([aria-disabled="true"]):active {
+  transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-app] main :is(a[href], button, [role="tab"], summary) {
+    transition-duration: 0.01ms;
+  }
+  html[data-app] main :is(a[href], button, [role="tab"], summary):active {
+    transform: none;
+  }
+}

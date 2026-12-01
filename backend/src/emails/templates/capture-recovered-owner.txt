@@ -1,0 +1,12 @@
+[{{{ENV}}}] Gmail capture recovered
+
+Capture works again for user #{{{USER_ID}}} ({{{USER_EMAIL_MASKED}}}).
+
+Environment: {{{ENV}}}
+Previous problem: {{{PREVIOUS_PROBLEM}}}
+Last alert sent: {{{LAST_ALERTED_AT}}}
+User also emailed: {{{USER_NOTIFIED}}}
+
+Open Capture Health: {{{APP_URL}}}/capture-health
+
+Manage email settings: {{{APP_URL}}}/account

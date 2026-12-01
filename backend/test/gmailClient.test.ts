@@ -9,7 +9,7 @@ function base64url(text: string): string {
 }
 
 describe("createGmailClient", () => {
-  test("listMessages always uses the sender/subject query string internally -- there is no way to pass a different one", async () => {
+  test("listMessages defaults to the shared sender/subject query", async () => {
     const fetchSpy = vi.fn(async (url: string) => {
       expect(new URL(url).searchParams.get("q")).toBe(NAYAPAY_QUERY);
       return new Response(JSON.stringify({ messages: [{ id: "m1" }], nextPageToken: "tok2" }), { status: 200 });
@@ -22,6 +22,15 @@ describe("createGmailClient", () => {
     expect(fetchSpy).toHaveBeenCalledOnce();
     expect(result.messages).toEqual([{ id: "m1" }]);
     expect(result.nextPageToken).toBe("tok2");
+  });
+
+  test("listMessages accepts the dedicated authorization rescan query", async () => {
+    const query = 'from:nayapay.com subject:"Card Authorization"';
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      expect(new URL(url).searchParams.get("q")).toBe(query);
+      return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+    }));
+    await createGmailClient("fake-access-token").listMessages(undefined, 50, query);
   });
 
   test("listMessages passes maxResults through so a full page is never silently truncated", async () => {

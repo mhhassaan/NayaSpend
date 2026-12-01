@@ -100,3 +100,28 @@ test("[Review Focus] a statement imported by one user sets that user as the owne
   expect(rows.map(r => r.reviewStatus).sort()).toEqual(["committed", "pending_review"]);
   expect(rows.map(r => r.userId)).toEqual([userId, userId]);
 });
+
+async function uploadCsv(content: string, filename = "statement.csv") {
+  const body = new FormData(); body.set("file", new File([content], filename));
+  return statementsRoutes.request("/", { method: "POST", headers: { Cookie: cookie }, body }, env);
+}
+test.each([
+  ["", "statement_empty", 422],
+  ["Date,Description,Amount\n", "statement_no_rows", 422],
+  ["x".repeat(5 * 1024 * 1024 + 1), "statement_too_large", 400],
+])("distinct file rejection %s", async (content, code, status) => {
+  const res = await uploadCsv(content as string); expect(res.status).toBe(status); expect(res.headers.get("X-Error-Code")).toBe(code);
+});
+test.each([
+  ["Unknown,Headers\na,b\n", "statement_unrecognised", "Date or Timestamp"],
+  ["Date,Description,Amount\ninvalid,Store,bad\n", "statement_zero_parsed", "0 of 1 rows parsed"],
+  ["Date,Description,Amount\n2026-10-27,Store,12.50\ninvalid,Other,bad\n", "statement_partial", "1 of 2 rows parsed"],
+])("reports %s without changing the import status", async (csv, outcome, message) => {
+  const res = await uploadCsv(csv); expect(res.status).toBe(201);
+  expect(await res.json()).toMatchObject({ outcome, message: expect.stringContaining(message) });
+});
+test("reupload reports all duplicate rows distinctly", async () => {
+  const csv = "Date,Description,Amount\n2026-10-27,Store,12.50\n";
+  await uploadCsv(csv); const res = await uploadCsv(csv);
+  expect(res.status).toBe(201); expect(await res.json()).toMatchObject({ outcome: "statement_all_duplicates", inserted: 0 });
+});

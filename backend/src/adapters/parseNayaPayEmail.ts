@@ -1,85 +1,268 @@
 import type { GmailMessage } from "./gmailClient";
+import { daysBetween, karachiDateFromInternalDate } from "../utils/karachiDate";
+
+export type NayaPayEmailKind =
+  | "spent" | "sent" | "got" | "bundle" | "topup" | "mtag" | "reversal" | "authorization"
+  // Cash withdrawn at an ATM: money out of the wallet, so a row.
+  | "withdrawal"
+  // Not money movement: a declined/failed attempt and a "new bill is ready" notice.
+  | "failed" | "bill";
 
 export type ParsedTransaction = {
   amountCents: number;
+  direction: "in" | "out";
   date: string;
   vendorRaw: string;
+  kind: NayaPayEmailKind;
 };
+
+/** Why a matched email deliberately produces no row. Each is recorded and counted by the adapter, never silently dropped. */
+export type SkipCode = "failed_transaction" | "bill_notice" | "no_money_token";
 
 export type ParsedEmailResult =
   | ({ confidence: "high" } & ParsedTransaction)
-  | { confidence: "low"; reason: string };
+  | { confidence: "low"; reason: string }
+  | { confidence: "skip"; code: SkipCode; reason: string };
 
-// Pakistan has no daylight-saving time, so a fixed UTC+5 offset is always
-// correct (unlike most timezones, which need a real tz database).
-const KARACHI_OFFSET_MS = 5 * 60 * 60 * 1000;
+const LEADING_YOU = /^\s*you\b/i;
 
-// NayaPay's real "You spent" template never puts the word "spent" in the
-// email body (only in the subject) -- the body is a receipt-style layout
-// keyed off "Amount Paid". The original "spent Rs./PKR X" pattern below
-// was validated only against an assumed/invented body format and matches
-// nothing in a real captured email; kept as an alternative so any email
-// that genuinely does say "spent" (or a future/alternate template) still
-// matches.
-const AMOUNT_PATTERN = /\b(?:spent|Amount Paid)\s+(?:Rs\.?|PKR)\s*([\d,]+)(?:\.(\d+))?/i;
-const VENDOR_PATTERN = /\b(?:at|to)\s+([A-Za-z0-9][A-Za-z0-9 &'-]*?)(?:\s+on\s|\.|,|$)/;
-// Real template's second, more reliable vendor anchor: "Merchant Details"
-// through "Merchant UIC" always brackets the merchant name (and its
-// city/country line) in the ADDITIONAL INFORMATION section.
+// The subject is the only scope key the Gmail query and the local rule share,
+// so keep them aligned with NAYAPAY_QUERY in gmailClient.ts.
+export function classifyNayaPaySubject(subject: string): NayaPayEmailKind | null {
+  if (/^Card Authorization$/i.test(subject.trim())) return "authorization";
+  if (/\breversed\b/i.test(subject)) return "reversal";
+  if (/\bnew bill\b/i.test(subject) || /\bbill from\b/i.test(subject)) return "bill";
+  // "You spent Rs. 5 at FAILED BANK" is a spend: only subjects that do not open
+  // with a "You ..." phrase can be a failed attempt.
+  if (!LEADING_YOU.test(subject) && /\bfailed\b/i.test(subject)) return "failed";
+  if (/\bcash withdrawal\b/i.test(subject) || /^\s*you withdrew\b/i.test(subject)) return "withdrawal";
+  const lower = subject.toLowerCase();
+  const phrases = [
+    ["you spent", "spent"], ["you sent", "sent"], ["you got", "got"],
+    ["you subscribed", "bundle"], ["you topped up", "topup"], ["you recharged", "mtag"],
+  ] as const;
+  return phrases.find(([phrase]) => lower.includes(phrase))?.[1] ?? null;
+}
+
+const MONEY = String.raw`\s+(?:Rs\.?|PKR)\s*([\d,]+)(?:\.(\d+))?`;
+const MONEY_TOKEN = /\b(?:Rs\.?|PKR)\s*\d/i;
 const MERCHANT_DETAILS_PATTERN = /Merchant Details\s+([\s\S]*?)\s*Merchant UIC/i;
-const EXPLICIT_DATE_PATTERN = /\bon\s+(\d{4}-\d{2}-\d{2})/i;
+const VENDOR_PATTERN = /\b(?:at|to)\s+([A-Za-z0-9][A-Za-z0-9 &'-]*?)(?:\s+on\s|\.|,|$)/;
+// Subjects end in an emoji ("... 🎉"); a vendor must never keep it.
+const TRAILING_SYMBOLS = /[\s\p{Extended_Pictographic}\p{Emoji_Modifier}‍️]+$/u;
+const cleanSubject = (subject: string) => subject.replace(TRAILING_SYMBOLS, "").trim();
 
-function extractDate(email: GmailMessage): string {
-  const explicit = email.bodyText.match(EXPLICIT_DATE_PATTERN);
-  if (explicit) return explicit[1];
+type Amount = { cents: number } | { tooPrecise: true } | null;
 
-  // No explicit date in the body -- fall back to the Gmail receive
-  // timestamp converted to Asia/Karachi local date (never the raw UTC
-  // date, which can land on the wrong calendar day for a late-night spend).
-  const utcMillis = Number(email.internalDate);
-  return new Date(utcMillis + KARACHI_OFFSET_MS).toISOString().slice(0, 10);
+function labelledMatch(text: string, label: string): RegExpMatchArray | null {
+  return text.match(new RegExp(`\\b(?:${label.replace(/ /g, "\\s+")})${MONEY}`, "i"));
+}
+
+/** Zero is allowed here (a Rs. 0 service fee is normal); callers decide whether zero is acceptable for the amount. */
+function amountOf(match: RegExpMatchArray | null): Amount {
+  if (!match) return null;
+  if ((match[2]?.length ?? 0) > 2) return { tooPrecise: true };
+  const value = Math.round(Number(`${match[1].replace(/,/g, "")}.${match[2] ?? "0"}`) * 100);
+  return Number.isSafeInteger(value) && value >= 0 ? { cents: value } : null;
+}
+
+const centsOf = (amount: Amount): number | null => (amount && "cents" in amount ? amount.cents : null);
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_WORD = String.raw`(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)`;
+const DAY_FIRST = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+${MONTH_WORD}\.?,?[\s-]+(\d{4})\b(?:,?\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?)?`, "gi");
+const MONTH_FIRST = new RegExp(String.raw`\b${MONTH_WORD}\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b(?:,?\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?)?`, "gi");
+const DAY_FIRST_ONE = new RegExp(DAY_FIRST.source, "i");
+const MONTH_FIRST_ONE = new RegExp(MONTH_FIRST.source, "i");
+// A date that describes something other than the transaction: card expiry, due date.
+const NOT_THE_TRANSACTION = /(?:valid\s*(?:till|thru|through|until|upto|up to)|expir\w*|exp\.?|due(?:\s+date)?(?:\s+by)?|before|until|till)\W{0,3}$/i;
+const AMOUNT_ANCHOR = /AMOUNT DETAILS|\bAmount\s+(?:Paid|Sent|Received|Withdrawn)\b|\bTransaction Amount\b/i;
+const MAX_DAYS_FROM_RECEIVED = 3;
+
+type DateCandidate = { index: number; date: string; hasTime: boolean };
+
+function isRealDate(year: number, month: number, day: number): string | null {
+  const date = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
+}
+
+function monthNumber(word: string): number {
+  return MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
+}
+
+function dateCandidates(body: string): { candidates: DateCandidate[]; impossible: string | null } {
+  const candidates: DateCandidate[] = [];
+  let impossible: string | null = null;
+  const add = (match: RegExpExecArray, day: string, month: string, year: string, hour?: string) => {
+    if (NOT_THE_TRANSACTION.test(body.slice(Math.max(0, match.index - 32), match.index))) return;
+    const date = isRealDate(Number(year), monthNumber(month), Number(day));
+    if (date) candidates.push({ index: match.index, date, hasTime: hour !== undefined });
+    else impossible ??= `${day} ${month} ${year}`;
+  };
+  for (const m of body.matchAll(DAY_FIRST)) add(m, m[1], m[2], m[3], m[4]);
+  for (const m of body.matchAll(MONTH_FIRST)) add(m, m[2], m[1], m[3], m[4]);
+  for (const m of body.matchAll(/\bon\s+(\d{4})-(\d{2})-(\d{2})\b/gi)) {
+    const date = isRealDate(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (date) candidates.push({ index: m.index ?? 0, date, hasTime: false });
+    else impossible ??= `${m[1]}-${m[2]}-${m[3]}`;
+  }
+  candidates.sort((a, b) => a.index - b.index);
+  return { candidates, impossible };
+}
+
+/**
+ * The transaction date: the receipt's own stamp (already Karachi local time, so
+ * its calendar date is kept as is), anchored to the transaction block (the
+ * timestamped date nearest above the amount section, never a card expiry or due
+ * date) and sanity-checked against when Gmail received the mail. With no date in
+ * the body at all it falls back to the Karachi date of the receive time.
+ */
+function extractDate(email: GmailMessage): { date: string } | { reason: string } {
+  const received = karachiDateFromInternalDate(email.internalDate);
+  const { candidates, impossible } = dateCandidates(email.bodyText);
+  if (candidates.length === 0) {
+    if (impossible) return { reason: "The transaction date in the email is not a real calendar date. Enter the purchase date shown on the receipt." };
+    return received ? { date: received } : { reason: "The transaction date could not be read. Enter the purchase date shown on the receipt." };
+  }
+  const timed = candidates.filter((c) => c.hasTime);
+  const pool = timed.length > 0 ? timed : candidates;
+  const anchor = email.bodyText.search(AMOUNT_ANCHOR);
+  const above = anchor >= 0 ? pool.filter((c) => c.index < anchor) : [];
+  const chosen = above.length > 0 ? above[above.length - 1] : pool[0];
+  if (received && daysBetween(chosen.date, received) > MAX_DAYS_FROM_RECEIVED) {
+    return { reason: `The date in the email (${chosen.date}) is far from when it was received (${received}). Check the receipt and enter the purchase date.` };
+  }
+  return { date: chosen.date };
+}
+
+const AMOUNT_LABEL: Record<NayaPayEmailKind, string> = {
+  sent: "Amount Sent", got: "Amount Received", withdrawal: "Amount Withdrawn", reversal: "Amount Paid|Amount Reversed|of",
+  spent: "Amount Paid|spent", bundle: "Amount Paid", topup: "Amount Paid", mtag: "Amount Paid",
+  authorization: "Amount Paid", failed: "Amount Paid", bill: "Amount",
+};
+
+type AmountResult = { cents: number } | { reason: string };
+
+/**
+ * Amount, fees included. NayaPay prints the figure the wallet actually paid as
+ * `Total Amount` and the subject carries the same total, so: subject == total is
+ * the corroborated case; a subject that matches only the principal while a
+ * larger total exists is ambiguous and is sent to review rather than guessed.
+ */
+function resolveAmount(kind: NayaPayEmailKind, email: GmailMessage): AmountResult {
+  const { subject, bodyText } = email;
+  const base = amountOf(labelledMatch(bodyText, AMOUNT_LABEL[kind]));
+  const total = amountOf(labelledMatch(bodyText, "Total Amount"));
+  const fee = amountOf(labelledMatch(bodyText, String.raw`Service Fee(?:\s*\([^)]*\))?`));
+  const inSubject = amountOf(subject.match(new RegExp(MONEY, "i")));
+  const tooPrecise = [base, total, inSubject].some((a) => a && "tooPrecise" in a);
+  if (tooPrecise) return { reason: "The amount has more than two decimal places. Check the receipt and enter the final amount in rupees." };
+
+  const b = centsOf(base), t = centsOf(total), s = centsOf(inSubject), f = centsOf(fee);
+
+  // Foreign receipts expose principal + fees rather than a single Amount Paid.
+  // Only the total is usable, and only when the subject corroborates it.
+  if (kind === "spent" && /\bTransaction Amount\b/i.test(bodyText)) {
+    if (s === null || s !== t) return { reason: "Ambiguous foreign transaction total: we could not tell which PKR total includes all fees. Check the receipt and enter the final amount." };
+    return s > 0 ? { cents: s } : { reason: "The transaction amount could not be read. Check the receipt and enter the amount." };
+  }
+
+  let chosen: number | null;
+  if (t !== null) {
+    if (s !== null) {
+      if (s === t) chosen = t;
+      else return { reason: `The subject amount does not match the receipt total${b !== null && s === b ? " (it matches the amount before fees)" : ""}, so we could not tell what was charged. Check the receipt and enter the final amount.` };
+    } else if (b === null || b === t || (f !== null && b + f === t)) chosen = t;
+    else return { reason: "The receipt amount and total disagree and the subject has no amount to settle it. Check the receipt and enter the final amount." };
+  } else if (b !== null) {
+    if (s !== null && s !== b) return { reason: "The subject amount and the receipt amount disagree. Check the receipt and enter the final amount." };
+    chosen = b;
+  } else {
+    return { reason: "No amount found in the email. Enter the transaction amount from the receipt." };
+  }
+  return chosen !== null && chosen > 0 ? { cents: chosen } : { reason: "The transaction amount could not be read. Check the receipt and enter the amount." };
+}
+
+const lines = (body: string) => body.split(/\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+/** The non-empty line directly above the first line equal to `heading` (the operator/merchant sitting above its type label). */
+function lineAbove(body: string, heading: RegExp): string | undefined {
+  const all = lines(body);
+  const index = all.findIndex((l) => heading.test(l));
+  return index > 0 && all[index - 1].length <= 60 ? all[index - 1] : undefined;
+}
+
+/** In the receipt header the merchant sits on the line directly above the timestamp line. */
+function lineAboveDate(body: string): string | undefined {
+  const all = lines(body);
+  const index = all.findIndex((l) => DAY_FIRST_ONE.test(l) || MONTH_FIRST_ONE.test(l));
+  return index > 1 ? all[index - 2] : undefined; // [merchant] [type] [timestamp]
+}
+
+function vendorFor(kind: NayaPayEmailKind, email: GmailMessage, amountIndex: number): string | undefined {
+  const { subject, bodyText } = email;
+  const subjectText = cleanSubject(subject);
+  if (kind === "sent" || kind === "got") {
+    const connector = kind === "sent" ? "to" : "from";
+    const fromSubject = subjectText.match(new RegExp(`^You ${kind}${MONEY}\\s+${connector}\\s+(.+)$`, "i"))?.[3];
+    if (fromSubject) return fromSubject;
+    const titleLabel = kind === "sent" ? "Destination Acc\\. Title" : "Source Acc\\. Title";
+    return bodyText.match(new RegExp(`${titleLabel}\\s+(.+?)(?:\\n|$)`, "i"))?.[1];
+  }
+  if (kind === "reversal") {
+    const destination = bodyText.match(/\bsent\s+to\s+([\s\S]+?)\s+was\s+unsuccessful\b/i)?.[1]?.replace(/\s+/g, " ").trim();
+    const isTopUp = /mobile top[ -]?up/i.test(`${subject} ${bodyText}`);
+    if (destination) {
+      // Preserve masked bank suffixes (e.g. -0001); remove mobile numbers.
+      const name = destination.replace(/[-\s]+\+?\d[\d -]{6,}$/, "").trim();
+      return `Reversal: ${isTopUp ? `${name} mobile top-up` : name}`;
+    }
+    // Newer layout: the operator or payee sits above a "Reversal" type line.
+    const payee = lineAbove(bodyText, /^Reversal$/i);
+    return payee ? `Reversal: ${isTopUp ? `${payee} mobile top-up` : payee}` : undefined;
+  }
+  if (kind === "bundle" || kind === "topup") {
+    const product = bodyText.match(/\b([A-Za-z][A-Za-z &'-]*?\s+Mobile Top[ -]?Up)\b(?=\s+(?:[\d+]|[A-Za-z]*[xX*]))/i)?.[1]?.replace(/^.*?\bsuccessful\s+/i, "");
+    if (product) return product;
+    const operator = lineAbove(bodyText, kind === "bundle" ? /^Bundle subscribed$/i : /^Mobile Top[ -]?Up$/i);
+    return operator ? `${operator} ${kind === "bundle" ? "Mobile Bundle" : "Mobile Top-Up"}` : undefined;
+  }
+  if (kind === "mtag") return /\bM[ -]?Tag Recharge\b/i.test(bodyText) ? "M-Tag Recharge" : undefined;
+  if (kind === "withdrawal") {
+    const all = lines(bodyText);
+    const at = all.findIndex((l) => /^Cash Withdrawal$/i.test(l));
+    const next = at >= 0 ? all[at + 1] : undefined;
+    const place = next && !DAY_FIRST_ONE.test(next) ? next : at > 0 ? all[at - 1] : all.find((l) => /^Bank Name\s/i.test(l))?.replace(/^Bank Name\s+/i, "");
+    return place ? `Cash withdrawal: ${place.replace(/\s+/g, " ").trim()}` : undefined;
+  }
+  // spent: Merchant Details is authoritative and wins over boilerplate at/to text.
+  return bodyText.match(MERCHANT_DETAILS_PATTERN)?.[1]
+    ?? subjectText.match(new RegExp(`^You spent${MONEY}\\s+at\\s+(.+)$`, "i"))?.[3]
+    ?? lineAboveDate(bodyText)
+    ?? bodyText.slice(amountIndex).match(VENDOR_PATTERN)?.[1];
 }
 
 export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
-  const amountMatch = email.bodyText.match(AMOUNT_PATTERN);
-  if (!amountMatch) {
-    return { confidence: "low", reason: "no amount found" };
+  const kind = classifyNayaPaySubject(email.subject);
+  if (!kind) return { confidence: "low", reason: "Unrecognised email layout: the subject does not match a supported NayaPay transaction." };
+  if (kind === "failed") return { confidence: "skip", code: "failed_transaction", reason: "A failed or declined attempt: no money moved, so there is nothing to record." };
+  if (kind === "bill") return { confidence: "skip", code: "bill_notice", reason: "A bill-ready notice, not a payment: nothing was paid yet." };
+  if (kind === "authorization") return { confidence: "low", reason: "Card authorizations carry no amount and are stored separately." };
+  // Scope tightening: a matching subject with no money anywhere is a promo or
+  // security notice ("You got 20% cashback", "Your card was reversed"), not a receipt.
+  if (!MONEY_TOKEN.test(`${email.subject}\n${email.bodyText}`)) {
+    return { confidence: "skip", code: "no_money_token", reason: "The subject matches a transaction phrase but the email contains no amount, so it is not a receipt." };
   }
 
-  const [, integerPart, decimalPart] = amountMatch;
-  if (decimalPart && decimalPart.length > 2) {
-    return { confidence: "low", reason: "ambiguous decimal precision" };
-  }
+  const amount = resolveAmount(kind, email);
+  if ("reason" in amount) return { confidence: "low", reason: amount.reason };
 
-  const amountValue = Number.parseFloat(
-    `${integerPart.replace(/,/g, "")}${decimalPart ? `.${decimalPart}` : ""}`
-  );
-  if (!Number.isFinite(amountValue)) {
-    return { confidence: "low", reason: "unparseable amount" };
-  }
-  const amountCents = Math.round(amountValue * 100);
+  const amountAt = labelledMatch(email.bodyText, AMOUNT_LABEL[kind]);
+  const vendorRaw = vendorFor(kind, email, (amountAt?.index ?? 0) + (amountAt?.[0].length ?? 0))?.replace(/\s+/g, " ").trim();
+  if (!vendorRaw) return { confidence: "low", reason: "No vendor found in this email layout. Enter the merchant or recipient from the receipt." };
 
-  // Prefer the "Merchant Details ... Merchant UIC" anchor when it's
-  // present -- it's the template's own authoritative merchant field.
-  // [Live-data fix] A real captured email showed every vendor parsed as
-  // "this email": the generic at/to scan below matched a boilerplate
-  // phrase (e.g. a "reply to this email" disclaimer) sitting in the body
-  // before the real Merchant Details section, so the more reliable anchor
-  // never got a chance to run. Trying it first sidesteps that regardless
-  // of the exact boilerplate wording.
-  const merchantMatch = email.bodyText.match(MERCHANT_DETAILS_PATTERN);
-  let vendorRaw = merchantMatch?.[1]?.replace(/\s+/g, " ").trim();
-  if (!vendorRaw) {
-    // Search for the vendor only after the matched amount, so an earlier
-    // greeting like "Welcome to NayaPay" can never be mistaken for the
-    // vendor the user actually spent money at.
-    const textAfterAmount = email.bodyText.slice((amountMatch.index ?? 0) + amountMatch[0].length);
-    const vendorMatch = textAfterAmount.match(VENDOR_PATTERN);
-    vendorRaw = vendorMatch?.[1]?.trim();
-  }
-  if (!vendorRaw) {
-    return { confidence: "low", reason: "unrecognized layout: no vendor found" };
-  }
-
-  return { confidence: "high", amountCents, date: extractDate(email), vendorRaw };
+  const date = extractDate(email);
+  if ("reason" in date) return { confidence: "low", reason: date.reason };
+  return { confidence: "high", kind, amountCents: amount.cents, direction: kind === "got" || kind === "reversal" ? "in" : "out", date: date.date, vendorRaw };
 }

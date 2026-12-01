@@ -1,3 +1,4 @@
+import { configMissing } from "./errors";
 import { base64ToBytes } from "./security";
 
 const ENCRYPTION_KEY_LENGTH_BYTES = 32; // AES-256 requires exactly 32 key bytes.
@@ -12,6 +13,12 @@ export type ConfigEnv = {
   TOKEN_ENCRYPTION_KEY: string;
   NOTIFICATION_EMAIL: string;
   FRONTEND_BASE_URL: string;
+  /** Resend sender, e.g. "NayaSpend <alerts@nayaspend.app>". Defaults to the shared resend.dev sender. */
+  EMAIL_FROM?: string;
+  /** Public web app origin used for email links. Defaults to https://nayaspend.app. */
+  APP_URL?: string;
+  /** "live" or "dev"; shown in owner emails. */
+  ENV_NAME?: string;
 };
 
 export type AppConfig = {
@@ -34,26 +41,36 @@ const REQUIRED_KEYS = [
   "FRONTEND_BASE_URL",
 ] as const;
 
-export function loadConfig(env: Partial<ConfigEnv>): AppConfig {
-  for (const key of REQUIRED_KEYS) {
+export function loadConfig(env: Partial<ConfigEnv>, keys: readonly (typeof REQUIRED_KEYS)[number][] = REQUIRED_KEYS): AppConfig {
+  for (const key of keys) {
     if (!env[key]?.trim()) {
-      throw new Error(`Missing required secret: ${key}`);
+      throw configMissing(key);
     }
   }
 
   const tokenEncryptionKey = env.TOKEN_ENCRYPTION_KEY as string;
-  let decodedKeyLength: number;
-  try {
-    decodedKeyLength = base64ToBytes(tokenEncryptionKey).length;
-  } catch {
-    throw new Error(
-      `Invalid TOKEN_ENCRYPTION_KEY: not valid base64 (expected a base64-encoded ${ENCRYPTION_KEY_LENGTH_BYTES}-byte key)`
-    );
+  if (keys.includes("TOKEN_ENCRYPTION_KEY")) {
+    let decodedKeyLength: number;
+    try {
+      decodedKeyLength = base64ToBytes(tokenEncryptionKey).length;
+    } catch {
+      throw configMissing("TOKEN_ENCRYPTION_KEY",
+        `Invalid TOKEN_ENCRYPTION_KEY: not valid base64 (expected a base64-encoded ${ENCRYPTION_KEY_LENGTH_BYTES}-byte key)`
+      );
+    }
+    if (decodedKeyLength !== ENCRYPTION_KEY_LENGTH_BYTES) {
+      throw configMissing("TOKEN_ENCRYPTION_KEY",
+        `Invalid TOKEN_ENCRYPTION_KEY: must decode to exactly ${ENCRYPTION_KEY_LENGTH_BYTES} bytes for AES-256-GCM, got ${decodedKeyLength}`
+      );
+    }
   }
-  if (decodedKeyLength !== ENCRYPTION_KEY_LENGTH_BYTES) {
-    throw new Error(
-      `Invalid TOKEN_ENCRYPTION_KEY: must decode to exactly ${ENCRYPTION_KEY_LENGTH_BYTES} bytes for AES-256-GCM, got ${decodedKeyLength}`
-    );
+
+  for (const key of ["GMAIL_REDIRECT_URI", "FRONTEND_BASE_URL"] as const) {
+    if (!keys.includes(key)) continue;
+    try {
+      const url = new URL(env[key] as string);
+      if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid protocol");
+    } catch { throw configMissing(key, `Invalid server URL: ${key}`); }
   }
 
   return {

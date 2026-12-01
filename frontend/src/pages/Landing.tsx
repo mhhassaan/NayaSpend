@@ -1,29 +1,40 @@
-﻿import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { useReducedMotion } from "motion/react";
-import { Intro } from "../components/landing/Intro";
-import { ProblemSection } from "../components/landing/ProblemSection";
-import { TravelSection } from "../components/landing/TravelSection";
-import { TourSection } from "../components/landing/TourSection";
-import { PrivacySection } from "../components/landing/PrivacySection";
-import { Finale } from "../components/landing/Finale";
-import { ScrollMascotBar } from "../components/landing/ScrollMascotBar";
+import { Faq } from "../components/landing/Faq";
+import { Features } from "../components/landing/Features";
+import { Footer } from "../components/landing/Footer";
+import { Hero } from "../components/landing/Hero";
+import { HowItWorks } from "../components/landing/HowItWorks";
+import { Problem } from "../components/landing/Problem";
+import { ScrollPath } from "../components/landing/ScrollPath";
+import { Trust } from "../components/landing/Trust";
+import { Tour } from "../components/landing/Tour";
+import { timeOfDayTheme, useAura } from "../components/landing/hooks";
+import { LogoMark } from "../components/landing/primitives";
 import { useLenis } from "../components/landing/useLenis";
-import { useLandingMotion } from "../components/landing/useLandingMotion";
 import "./Landing.css";
 
+/** The public page at /welcome: the problem, how NayaSpend answers it, the features, how to start, and the FAQ. */
 export function Landing() {
   const root = useRef<HTMLDivElement>(null);
   const reduce = !!useReducedMotion();
   const lenis = useLenis(reduce);
-  useLandingMotion(root, reduce);
+  useAura(root, reduce);
+  const theme = useMemo(() => timeOfDayTheme(), []);
   useLayoutEffect(() => {
     document.documentElement.classList.add("nayaspend-landing-scroll");
     return () => document.documentElement.classList.remove("nayaspend-landing-scroll");
   }, []);
-  return <div ref={root} id="top" className="landing" data-reduced-motion={reduce ? "true" : undefined}>
-    <header className="landing-header"><nav className="nav" aria-label="Main navigation"><a href="#top" aria-label="NayaSpend home"><b>NayaSpend</b></a><span><a href="#experience">Explore</a><a href="#privacy">Your privacy</a><a className="si" href="/login">Sign in</a></span></nav></header>
-    <main><Intro reduce={reduce} /><ProblemSection reduce={reduce} /><TravelSection reduce={reduce} /><TourSection reduce={reduce} /><PrivacySection /><Finale reduce={reduce} /></main>
-    <ScrollMascotBar reduce={reduce} lenis={lenis} />
+  return <div ref={root} id="top" className="landing js" data-theme={theme} data-reduced-motion={reduce ? "true" : undefined}>
+    <div className="aura" aria-hidden="true"><i /><i /><i /></div>
+    <header className="hdr"><div className="wrap nav">
+      <a className="brand" href="#top" aria-label="NayaSpend home"><LogoMark size={32} />NayaSpend</a>
+      <nav className="nav-r" aria-label="Main navigation">
+        <a href="#problem">Why</a><a href="#experience">The fix</a><a href="#toolkit">Features</a><a href="#faq">FAQ</a>
+        <a className="btn p cta" href="/login">Sign in with Google</a>
+      </nav>
+    </div></header>
+    <main><Hero reduce={reduce} /><Problem reduce={reduce} /><Tour reduce={reduce} lenis={lenis} /><Features reduce={reduce} /><Trust /><HowItWorks /><Faq /><Footer reduce={reduce} /></main>
+    <ScrollPath reduce={reduce} lenis={lenis} />
   </div>;
 }
-

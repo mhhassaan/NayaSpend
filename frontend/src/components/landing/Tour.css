@@ -1,0 +1,43 @@
+/* The tour: six full-bleed single-accent cards in a row. Pinned, the row slides sideways as the page scrolls (Tour.tsx
+   moves it with one transform); otherwise it is a normal row that scrolls sideways and snaps. */
+.landing .tour{position:relative}
+.landing .tour-stage{display:flex;flex-direction:column;justify-content:center;padding:clamp(40px,6vw,80px) 0 clamp(28px,4vw,52px)}
+.landing .tour.pinned .tour-stage{position:sticky;top:var(--lane);min-height:calc(100svh - var(--lane));padding-top:clamp(24px,3vw,40px);padding-bottom:clamp(20px,3vw,36px)}
+.landing .tour-run{height:0}
+.landing .tour-track{--gl:max(24px,calc((100% - 1160px)/2 + 24px));margin-top:26px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scroll-padding-left:var(--gl);scrollbar-width:none}
+.landing .tour-track::-webkit-scrollbar{display:none}
+.landing .tour.pinned .tour-track{overflow:clip;scroll-snap-type:none}
+.landing .tour-cards{display:flex;gap:18px;list-style:none;margin:0;padding:4px var(--gl) 8px;width:max-content}
+.landing .tour.pinned .tour-cards{will-change:transform}
+.landing .tour-card{position:relative;flex:none;display:flex;flex-direction:column;gap:14px;width:clamp(272px,25vw,350px);height:clamp(420px,31vw,450px);padding:22px 22px 0;border-radius:28px;overflow:hidden;scroll-snap-align:start;background:var(--c);color:var(--t)}
+.landing .tour-lab{align-self:flex-start;padding:4px 13px;border-radius:99px;font:600 13px/1.4 'DM Sans';background:var(--lb);color:var(--l)}
+/* Poppins 700 for the bold half of each statement, 400 for the rest: the brand's marketing card (label over a bold statement) */
+.landing .tour-st{font:400 clamp(19px,1.6vw,22px)/1.25 Poppins;letter-spacing:-.04em;text-wrap:pretty}
+.landing .tour-st b{font-weight:700}
+.landing .tour-art{position:absolute;left:50%;bottom:0;transform:translateX(-50%);height:clamp(186px,16vw,226px);width:auto;max-width:92%;object-fit:contain;object-position:50% 100%;pointer-events:none;-webkit-user-drag:none;user-select:none}
+.landing .tc1{--c:#381d2a;--t:#fcf9fb;--lb:#ffffff1f;--l:#ffc6d4}
+.landing .tc2{--c:#ffc6d4;--t:#381d2a;--lb:#ffffff85;--l:#5b2640}
+.landing .tc3{--c:#c4b8ff;--t:#381d2a;--lb:#ffffff85;--l:#3d2a7a}
+.landing .tc4{--c:#ff5018;--t:#1e141e;--lb:#1e141e;--l:#fcf9fb}
+.landing .tc5{--c:#9048c4;--t:#fcf9fb;--lb:#ffffff29;--l:#ece8fd}
+.landing .tc6{--c:#381d2a;--t:#fcf9fb;--lb:#ffffff1f;--l:#c4b8ff}
+.landing .tour-ctl{display:flex;align-items:center;gap:12px;margin-top:20px}
+.landing .tour-rb{display:grid;place-items:center;width:48px;height:48px;flex:none;padding:0;border-radius:50%;border:1.5px solid var(--ink);color:var(--ink);background:transparent;cursor:pointer;transition:transform 160ms var(--ease-out),background-color 160ms ease,color 160ms ease,opacity 160ms ease}
+.landing .tour-rb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.landing .tour-rb:active{transform:scale(.95)}
+.landing .tour-rb:focus-visible{outline:2px solid var(--accent-text);outline-offset:3px}
+.landing .tour-rb[aria-disabled=true]{opacity:.32;cursor:default}
+.landing .tour-rb[aria-disabled=true]:active{transform:none}
+@media(hover:hover) and (pointer:fine){.landing .tour-rb:not([aria-disabled=true]):hover{background:var(--ink);color:var(--bg)}}
+.landing .tour-prog{flex:1;max-width:220px;height:4px;margin-left:6px;border-radius:4px;background:color-mix(in srgb,var(--ink) 14%,transparent);overflow:hidden}
+.landing .tour-prog i{display:block;width:100%;height:100%;border-radius:4px;background:var(--ink);transform-origin:0 50%;transform:translateX(0) scaleX(.2)}
+.landing .tour-cnt{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+@media(max-width:640px){
+ .landing .tour-cards{gap:12px}
+ .landing .tour-card{width:82vw;height:430px;padding:20px 20px 0}
+ .landing .tour-art{height:200px}
+ .landing .tour-prog{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+ .landing .tour-rb{transition:none}
+}

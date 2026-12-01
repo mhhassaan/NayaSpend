@@ -1,0 +1,17 @@
+/* "Your inbox stays yours.": three single-accent cards, one colour each (brand guidelines §6). */
+.landing .trust{padding:clamp(48px,7vw,96px) 0 clamp(8px,2vw,24px)}
+.landing .tr3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:30px 0 0;padding:0;list-style:none}
+.landing .tr3 li{position:relative;display:flex;flex-direction:column;gap:10px;min-height:322px;padding:24px 26px 0;border-radius:28px;overflow:hidden;background:var(--c);color:var(--t)}
+.landing .tr3 li>div{display:grid;gap:10px;align-content:start}
+.landing .tr3 h3{font:500 clamp(22px,2.1vw,28px)/1.12 Poppins,system-ui,sans-serif;letter-spacing:-.045em;color:inherit}
+.landing .tr3 p{font-size:16px;line-height:1.5;max-width:32ch;color:var(--t2)}
+.landing .tr3 img{margin-top:auto;align-self:center;height:150px;width:auto;max-width:100%;object-fit:contain;object-position:50% 100%}
+.landing .tr3 .a{--c:#381d2a;--t:#fcf9fb;--t2:#e6d8df}
+.landing .tr3 .b{--c:#c4b8ff;--t:#381d2a;--t2:#381d2a}
+.landing .tr3 .c{--c:#ffc6d4;--t:#381d2a;--t2:#381d2a}
+@media (max-width:900px){
+  .landing .tr3{grid-template-columns:minmax(0,1fr);gap:14px}
+  .landing .tr3 li{min-height:0;flex-direction:row;flex-wrap:wrap;padding:22px 22px 0}
+  .landing .tr3 li>div{flex:1 1 240px;padding-bottom:18px}
+  .landing .tr3 img{margin:0 auto;height:140px;align-self:flex-end}
+}

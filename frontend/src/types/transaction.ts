@@ -18,6 +18,7 @@ export type Transaction = {
   deletedAt: string | null;
   gmailMessageId: string | null;
   statementRowKey: string | null;
+  logoFileId?: string | null;
   suggestion?: TransactionSuggestion | null;
   suggestionStatus?: "pending" | "dismissed" | null;
 };
@@ -40,13 +41,3 @@ export type Bill = {
   lastReminderSentForDueDate: string | null;
 };
 
-export type CaptureRun = {
-  id: number;
-  lastAttemptedRun: string | null;
-  lastSuccessfulRun: string | null;
-  runStatus: "success" | "job_did_not_run" | "api_call_failed";
-  errorType: "auth_failure" | "rate_limit" | "network_timeout" | "history_expired" | "unknown" | null;
-  backfillPageToken: string | null;
-  backfillCompletedAt: string | null;
-  pollingHistoryId: string | null;
-};

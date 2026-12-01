@@ -20,7 +20,7 @@ export function SpendingRecapCard({ month, spentCents, byCategory, mode }: Spend
   const barColors = ["bg-electric-orange", "bg-vivid-violet", "bg-bubblegum"];
 
   return (
-    <Card aria-label="Spending recap" className={`flex aspect-[9/16] min-h-[640px] w-full max-w-sm flex-col !bg-blackberry !p-0 overflow-hidden font-body text-hyper-white ${mode === "percentages" ? "ring-2 ring-vivid-violet" : ""}`}>
+    <Card aria-label="Spending recap" className={`ink-panel flex aspect-[9/16] min-h-[640px] w-full max-w-sm flex-col !bg-blackberry !p-0 overflow-hidden font-body text-hyper-white ${mode === "percentages" ? "ring-2 ring-vivid-violet" : ""}`}>
       <header className="bg-hyper-white px-6 py-5">
         <Logo />
       </header>

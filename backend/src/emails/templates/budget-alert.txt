@@ -1,0 +1,11 @@
+{{{CATEGORY}}} is at {{{THRESHOLD}}}% of its budget
+
+Hi {{{DISPLAY_NAME}}},
+
+You have spent {{{SUMMARY}}} on {{{CATEGORY}}} this month. {{{REMAINING_TEXT}}}
+
+{{{DAYS_LEFT}}} days left in the month.
+
+Review budgets: {{{APP_URL}}}/budgets
+
+Manage email settings: {{{APP_URL}}}/account

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   check,
   integer,
+  index,
   sqliteTable,
   text,
   unique,
@@ -69,6 +70,8 @@ export const transactions = sqliteTable("transactions", {
   statementRowKey: text("statement_row_key").unique(),
   suggestion: text("suggestion", { mode: "json" }).$type<TransactionSuggestion>(),
   suggestionStatus: text("suggestion_status", { enum: ["pending", "dismissed"] }),
+  // NayaPay's merchant/service logo fileId for gmail_email rows (migration 0012), served via /logos.
+  logoFileId: text("logo_file_id"),
 }, (table) => ({
   amountIsInteger: check(
     "amount_is_integer",
@@ -81,10 +84,11 @@ export const captureRuns = sqliteTable("capture_runs", {
   userId: integer("user_id").notNull().references(() => users.id),
   lastAttemptedRun: text("last_attempted_run"),
   lastSuccessfulRun: text("last_successful_run"),
-  // One of: success | job_did_not_run | api_call_failed
+  // One of: success | job_did_not_run | api_call_failed | partial (stopped on an error after handling some mail)
   runStatus: text("run_status").notNull(),
-  // One of: auth_failure | rate_limit | network_timeout | history_expired | unknown
+  // GmailErrorType from adapters/gmailClient.ts; retained as text for existing rows.
   errorType: text("error_type"),
+  errorDetail: text("error_detail"),
   backfillPageToken: text("backfill_page_token"),
   // Set once Gmail reports no further backfill pages. Distinguishes
   // "backfill finished" from "backfill never started" -- both would
@@ -92,7 +96,44 @@ export const captureRuns = sqliteTable("capture_runs", {
   // to silently restart from page one on the next call.
   backfillCompletedAt: text("backfill_completed_at"),
   pollingHistoryId: text("polling_history_id"),
+  // Watchdog alert memory (migration 0010): "runStatus:errorType" of the last problem
+  // emailed and when, so a broken connection is not re-announced every hour.
+  lastAlertKey: text("last_alert_key"),
+  lastAlertedAt: text("last_alerted_at"),
+  // Live sweep (migration 0012). Gmail `after:` lower bound for the next sweep; it only
+  // moves forward once a sweep listed and handled everything in its window.
+  sweepAfter: text("sweep_after"),
+  // When the newest receipt-like NayaPay mail (row or card authorization) was received.
+  lastReceiptAt: text("last_receipt_at"),
+  // Counters of the most recent sweep, so "nothing found" and "all quarantined" are visible.
+  lastRunScanned: integer("last_run_scanned"),
+  lastRunCommitted: integer("last_run_committed"),
+  lastRunQuarantined: integer("last_run_quarantined"),
+  lastRunSkipped: integer("last_run_skipped"),
+  lastRunFetchFailed: integer("last_run_fetch_failed"),
+  // JSON {ruleKey: lastAlertedAtIso} for the owner-only drift rules (review ratio, silence).
+  driftAlerts: text("drift_alerts"),
 });
+
+// Every Gmail message capture looked at and deliberately turned into no row:
+// out-of-scope sender, unrecognised subject (the census of new templates),
+// failed attempts, bill notices, promo-with-no-amount, unparsable authorizations
+// and permanently missing (404) mail. One row per user and message, so a swept
+// message is never fetched again, and nothing is dropped without a trace.
+export const captureSkippedMessages = sqliteTable("capture_skipped_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().references(() => users.id),
+  gmailMessageId: text("gmail_message_id").notNull(),
+  reason: text("reason").notNull(),
+  subject: text("subject").notNull(),
+  subjectKey: text("subject_key").notNull(),
+  seenAt: text("seen_at").notNull(),
+  // Set once the owner was told about this unrecognised subject.
+  ownerNotifiedAt: text("owner_notified_at"),
+}, (table) => ({
+  userMessageUnique: unique("capture_skipped_user_message").on(table.userId, table.gmailMessageId),
+  userReasonSubject: index("capture_skipped_user_reason_subject").on(table.userId, table.reason, table.subjectKey),
+}));
 
 export const gmailCredentials = sqliteTable("gmail_credentials", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -100,6 +141,8 @@ export const gmailCredentials = sqliteTable("gmail_credentials", {
   encryptedAccessToken: text("encrypted_access_token").notNull(),
   encryptedRefreshToken: text("encrypted_refresh_token").notNull(),
   expiresAt: text("expires_at").notNull(),
+  // When the user last (re)connected Gmail; null on rows from before this column existed.
+  connectedAt: text("connected_at"),
 }, (table) => ({
   userIdUnique: unique().on(table.userId),
 }));
@@ -145,3 +188,51 @@ export const bills = sqliteTable("bills", {
     sql`${table.expectedAmount} = CAST(${table.expectedAmount} AS INTEGER) AND ${table.expectedAmount} > 0`
   ),
 }));
+
+export const cardAuthorizations = sqliteTable("card_authorizations", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().references(() => users.id),
+  gmailMessageId: text("gmail_message_id").notNull().unique(),
+  merchantRaw: text("merchant_raw").notNull(),
+  originalRaw: text("original_raw").notNull(),
+  merchantNormalized: text("merchant_normalized").notNull(),
+  phone: text("phone"), country: text("country"), cardLabel: text("card_label").notNull(),
+  authorizedOn: text("authorized_on").notNull(),
+  isHold: integer("is_hold").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+}, table => ({ userMerchant: index("authorizations_user_merchant").on(table.userId, table.merchantNormalized),
+  holdFlag: check("authorization_hold_flag", sql`${table.isHold} IN (0, 1)`),
+}));
+
+export const subscriptions = sqliteTable("subscriptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().references(() => users.id),
+  merchantNormalized: text("merchant_normalized").notNull(),
+  displayName: text("display_name").notNull(),
+  kind: text("kind", { enum: ["subscription", "trial"] }).notNull(),
+  status: text("status", { enum: ["active", "watching", "ended", "dismissed"] }).notNull(),
+  amountCents: integer("amount_cents"),
+  interval: text("interval", { enum: ["weekly", "monthly", "quarterly", "yearly"] }),
+  nextDueDate: text("next_due_date"), lastChargedOn: text("last_charged_on"),
+  firstSeenOn: text("first_seen_on").notNull(), trialEndsOn: text("trial_ends_on"),
+  source: text("source", { enum: ["known_vendor", "recurring", "authorization", "manual"] }).notNull(),
+  userLocked: integer("user_locked").notNull().default(0),
+  convertedFromTrial: integer("converted_from_trial").notNull().default(0),
+  dismissedReason: text("dismissed_reason"),
+  createdAt: text("created_at").notNull(), updatedAt: text("updated_at").notNull(),
+}, table => ({ merchantPerUser: unique().on(table.userId, table.merchantNormalized),
+  amountPositive: check("subscription_amount_positive", sql`${table.amountCents} IS NULL OR (typeof(${table.amountCents}) = 'integer' AND ${table.amountCents} > 0)`),
+  kindValid: check("subscription_kind_valid", sql`${table.kind} IN ('subscription', 'trial')`),
+  statusValid: check("subscription_status_valid", sql`${table.status} IN ('active', 'watching', 'ended', 'dismissed')`),
+  intervalValid: check("subscription_interval_valid", sql`${table.interval} IS NULL OR ${table.interval} IN ('weekly', 'monthly', 'quarterly', 'yearly')`),
+  sourceValid: check("subscription_source_valid", sql`${table.source} IN ('known_vendor', 'recurring', 'authorization', 'manual')`),
+}));
+
+export const notificationPreferences = sqliteTable("notification_preferences", {
+  userId: integer("user_id").primaryKey().references(() => users.id),
+  budgetAlerts: integer("budget_alerts").notNull().default(1),
+  billReminders: integer("bill_reminders").notNull().default(1),
+  captureProblems: integer("capture_problems").notNull().default(1),
+  trialCheckins: integer("trial_checkins").notNull().default(0),
+  updatedAt: text("updated_at").notNull(),
+});

@@ -1,0 +1,15 @@
+Gmail capture needs your attention
+
+Hi {{{DISPLAY_NAME}}},
+
+{{{WHAT_HAPPENED}}}
+
+Your purchases so far are safe. Everything NayaSpend already captured is still in your account; only new emails are paused until this is sorted.
+
+What to do: {{{FIX_TEXT}}}
+
+{{{BUTTON_LABEL}}}: {{{APP_URL}}}/capture-health
+
+Last time capture worked: {{{LAST_WORKED}}}
+
+Manage email settings: {{{APP_URL}}}/account

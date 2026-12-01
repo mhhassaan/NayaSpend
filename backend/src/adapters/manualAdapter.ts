@@ -22,7 +22,8 @@ function isValidIsoDate(date: string): boolean {
   // "2026-02-31" or "2026-13-01" -- JS's Date normalizes rather than
   // rejecting those (e.g. rolling Feb 31 into March), so round-tripping
   // through it and comparing catches what the regex can't.
-  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 
 // The "log a missed transaction" fallback (CUJ 3) -- anything neither
@@ -39,8 +40,8 @@ export async function logMissedTransaction(
   if (!vendorRaw) {
     throw new ValidationError("vendorRaw is required");
   }
-  if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
-    throw new ValidationError("amountCents must be a positive integer");
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
+    throw new ValidationError(`amountCents must be a whole number of paisa greater than 0, got ${input.amountCents}`);
   }
   if (!isValidIsoDate(input.date)) {
     throw new ValidationError("date must be a valid ISO YYYY-MM-DD calendar date");

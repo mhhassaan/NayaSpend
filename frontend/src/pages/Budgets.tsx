@@ -1,286 +1,194 @@
-import { CategorySelect } from "../components/CategorySelect";
-import { BudgetsEmptyIllustration } from "../components/illustrations";
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ApiError, errorText } from "../api/errors";
 import { apiClient } from "../api/client";
-import { Button, Card, EmptyState, ListReveal, Modal, StatDisplay, showError, showSuccess } from "../components";
+import { showError, showSuccess } from "../components";
+import { Greeting } from "../components/dashboard/Greeting";
+import { MonthRuler } from "../components/dashboard/MonthRuler";
+import { currentMonth } from "../components/dashboard/model";
+import { fetchTransactions } from "../components/nav/queries";
+import { PlanForm, type FormTarget } from "../components/budgets/PlanForm";
+import { PlanSheet } from "../components/budgets/PlanSheet";
+import { RebalanceLine } from "../components/budgets/RebalanceLine";
+import { Shelves } from "../components/budgets/Shelves";
+import { BudgetsSkeleton, ShelvesSkeleton } from "../components/budgets/Skeleton";
+import { FirstRun, LoadError } from "../components/budgets/States";
+import { buildView, budgetGreeting, excludedIn, excludedNote, rebalance, rs, suggestions, type MonthlyTrends, type Plan, type Suggestion, type View } from "../components/budgets/model";
+import { saveError, useBudgetActions } from "../components/budgets/useBudgetActions";
+import { useMonthHistory } from "../components/budgets/useMonthHistory";
+import { useSessionUser } from "../lib/session";
 import type { Budget } from "../types/transaction";
-import { formatCents, parseRupeesToCents } from "../utils/money";
+import "../components/dashboard/month-dashboard.css";
+import "../components/budgets/budgets.css";
 
-type MonthlyTrends = {
-  month: string;
-  spentCents: number;
-  receivedCents: number;
-  byCategory: { category: string; totalCents: number }[];
-  hasData: boolean;
-};
-
-function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
-}
-
-function spentFor(category: string, trends: MonthlyTrends): number {
-  return trends.byCategory.find((c) => c.category === category)?.totalCents ?? 0;
-}
-
-function CreateBudgetForm({ onDone, extraCategories }: { onDone: () => void; extraCategories: string[] }) {
-  const [category, setCategory] = useState("Uncategorized");
-  const [limit, setLimit] = useState("");
-  const [clientError, setClientError] = useState<string | null>(null);
-  const queryClient = useQueryClient();
-
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const limitAmount = parseRupeesToCents(limit);
-      const args = { json: { category, limitAmount, periodType: "monthly" as const } };
-      const res = await apiClient.budgets.$post(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to create budget (${res.status})`);
-      return res.json();
-    },
-    onSuccess: () => {
-      showSuccess("Budget created");
-      queryClient.invalidateQueries({ queryKey: ["budgets"] });
-      onDone();
-    },
-    onError: (err: Error) => {
-      setClientError(err.message);
-      showError("Couldn't create that budget.");
-    },
-  });
-
-  function handleSave() {
-    const limitAmount = parseRupeesToCents(limit);
-    // Client-side pre-submit check for a positive limit.
-    if (!Number.isInteger(limitAmount) || limitAmount <= 0) {
-      setClientError("Enter a limit greater than zero.");
-      return;
-    }
-    setClientError(null);
-    mutation.mutate();
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Category</span>
-        <CategorySelect aria-label="Category" value={category} onChange={setCategory} extraCategories={extraCategories} />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-body text-[13px] font-semibold text-text-secondary">Limit (Rs.)</span>
-        <input
-          aria-label="Limit" placeholder="e.g. 10000"
-          type="text"
-          inputMode="numeric"
-          className="rounded-sm border border-mid-grey px-3 py-2"
-          value={limit}
-          onChange={(e) => setLimit(e.target.value)}
-        />
-      </label>
-      {clientError && <p className="font-body text-[13px] text-danger">{clientError}</p>}
-      <Button variant="primary" onClick={handleSave}>
-        Save
-      </Button>
-    </div>
-  );
-}
-
-function LimitEditor({ budget, onDone }: { budget: Budget; onDone: () => void }) {
-  const [value, setValue] = useState(String(budget.limitAmount / 100));
-  const queryClient = useQueryClient();
-
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const limitAmount = parseRupeesToCents(value);
-      const args = { param: { id: String(budget.id) }, json: { limitAmount } };
-      const res = await apiClient.budgets[":id"].$patch(args);
-      if (!res.ok) throw new Error((await res.text()) || `Failed to update budget (${res.status})`);
-      return res.json();
-    },
-    onSuccess: () => {
-      showSuccess("Budget updated");
-      queryClient.invalidateQueries({ queryKey: ["budgets"] });
-      onDone();
-    },
-    onError: () => showError("Couldn't update that budget."),
-  });
-
-  return (
-    <div className="flex items-center gap-2">
-      <label className="sr-only" htmlFor={`limit-${budget.id}`}>
-        {`Edit limit for ${budget.category}`}
-      </label>
-      <input
-        id={`limit-${budget.id}`}
-        aria-label={`Edit limit for ${budget.category}`}
-        className="rounded-sm border border-mid-grey px-2 py-1 text-[13px]"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-      />
-      <button
-        type="button"
-        className="rounded-sm bg-blackberry px-3 py-1 text-[13px] font-semibold text-hyper-white"
-        onClick={() => mutation.mutate()}
-      >
-        Save
-      </button>
-    </div>
-  );
-}
-
-function BudgetRow({ budget, trends }: { budget: Budget; trends: MonthlyTrends }) {
-  const [editing, setEditing] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const queryClient = useQueryClient();
-
-  const spent = spentFor(budget.category, trends);
-  const pct = budget.limitAmount > 0 ? Math.round((spent / budget.limitAmount) * 100) : 0;
-
-  const deleteMutation = useMutation({
-    mutationFn: async () => {
-      const args = { param: { id: String(budget.id) } };
-      const res = await apiClient.budgets[":id"].$delete(args);
-      if (!res.ok) throw new Error(`Failed to delete budget (${res.status})`);
-    },
-    onSuccess: () => {
-      showSuccess("Budget deleted");
-      queryClient.invalidateQueries({ queryKey: ["budgets"] });
-      setConfirmingDelete(false);
-    },
-    onError: () => showError("Couldn't delete that budget."),
-  });
-
-  return (
-    <Card>
-      <div className="flex items-center justify-between">
-        {editing ? (
-          <LimitEditor budget={budget} onDone={() => setEditing(false)} />
-        ) : (
-          <button type="button" onClick={() => setEditing(true)} className="text-left">
-            <StatDisplay
-              label={budget.category}
-              value={`${formatCents(spent)} / ${formatCents(budget.limitAmount)}`}
-              trailingIcon={<span className="font-body text-[15px] font-semibold">{pct}%</span>}
-            />
-          </button>
-        )}
-        <button
-          type="button"
-          className="rounded-sm border border-mid-grey px-3 py-1 text-[13px]"
-          onClick={() => setConfirmingDelete(true)}
-        >
-          Delete
-        </button>
-      </div>
-      <Modal open={confirmingDelete} onClose={() => setConfirmingDelete(false)}>
-        <div className="flex flex-col gap-4">
-          <p className="font-body text-[15px]">Delete the {budget.category} budget?</p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="rounded-sm bg-hot-red px-4 py-2 text-[13px] font-semibold text-hyper-white"
-              onClick={() => deleteMutation.mutate()}
-            >
-              Confirm
-            </button>
-            <button
-              type="button"
-              className="rounded-sm border border-mid-grey px-4 py-2 text-[13px]"
-              onClick={() => setConfirmingDelete(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </Modal>
-    </Card>
-  );
-}
+// The Budgets page, built from draft D3 "Shelves": three shelves side by side, and a plan opens as a wide sheet
+// that grows out of its card (?plan=<id> in the URL, so browser Back closes it).
 
 export function Budgets() {
-  const [creating, setCreating] = useState(false);
-  const month = currentMonth();
+  const user = useSessionUser();
+  const hour = new Date().getHours();
+  const now = currentMonth();
+  const [month, setMonth] = useState(now);
+  const [form, setForm] = useState<FormTarget | null>(null);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const actions = useBudgetActions();
+  const history = useMonthHistory();
 
   const budgetsQuery = useQuery({
     queryKey: ["budgets"],
     queryFn: async () => {
       const res = await apiClient.budgets.$get();
-      if (!res.ok) throw new Error(`Failed to load budgets (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as Budget[];
     },
   });
-
   const trendsQuery = useQuery({
     queryKey: ["trends", month],
     queryFn: async () => {
       const res = await apiClient.trends.$get({ query: { month } });
-      if (!res.ok) throw new Error(`Failed to load trends (${res.status})`);
+      if (!res.ok) throw await ApiError.fromResponse(res);
       return (await res.json()) as MonthlyTrends;
     },
   });
+  const transactionsQuery = useQuery({ queryKey: ["transactions"], queryFn: fetchTransactions });
 
+  useEffect(() => { if (budgetsQuery.isError) showError(errorText(budgetsQuery.error)); }, [budgetsQuery.isError, budgetsQuery.error]);
+  useEffect(() => { if (trendsQuery.isError) showError(errorText(trendsQuery.error)); }, [trendsQuery.isError, trendsQuery.error]);
+
+  const budgets = budgetsQuery.data;
+  const view: View | null = useMemo(() => (budgets && trendsQuery.data ? buildView(month, budgets, trendsQuery.data) : null), [budgets, trendsQuery.data, month]);
+
+  /* ---------- level 2: ?plan=<id> ---------- */
+  const rawPlan = params.get("plan");
+  const planId = rawPlan && /^\d+$/.test(rawPlan) ? Number(rawPlan) : null;
+  const activePlan = view && planId != null ? view.plans.find((p) => p.id === planId) ?? null : null;
+  const [sheet, setSheet] = useState(false);
+  const last = useRef<{ plan: Plan; view: View } | null>(null);
+  if (activePlan && view) last.current = { plan: activePlan, view };
+  const pushed = useRef(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { if (activePlan) setSheet(true); }, [activePlan]);
+  useEffect(() => { if (planId == null) pushed.current = false; }, [planId]);
+  // A ?plan that matches nothing is dropped once the plans are known.
   useEffect(() => {
-    if (budgetsQuery.isError) showError("Couldn't load your budgets.");
-  }, [budgetsQuery.isError]);
-
+    if (view && planId != null && !activePlan && !sheet) setParams((p) => { const n = new URLSearchParams(p); n.delete("plan"); return n; }, { replace: true });
+  }, [view, planId, activePlan, sheet, setParams]);
   useEffect(() => {
-    if (trendsQuery.isError) showError("Couldn't load this month's spending.");
-  }, [trendsQuery.isError]);
+    pageRef.current?.toggleAttribute("inert", sheet);
+    document.documentElement.classList.toggle("bd-sheet-open", sheet);
+    return () => document.documentElement.classList.remove("bd-sheet-open");
+  }, [sheet]);
 
-  if (budgetsQuery.isPending || trendsQuery.isPending) {
-    return (
-      <div data-testid="budgets-skeleton" className="flex flex-col gap-3">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="h-16 animate-pulse rounded-xl bg-mid-grey" />
-        ))}
-      </div>
+  const openPlan = (plan: Plan) => {
+    pushed.current = true;
+    setParams((p) => { const n = new URLSearchParams(p); n.set("plan", String(plan.id)); return n; });
+  };
+  const closePlan = useCallback(() => {
+    if (pushed.current) { pushed.current = false; navigate(-1); }
+    else setParams((p) => { const n = new URLSearchParams(p); n.delete("plan"); return n; }, { replace: true });
+  }, [navigate, setParams]);
+  const exited = useCallback(() => {
+    setSheet(false);
+    const id = last.current?.plan.id;
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-plan-id="${id}"]`)?.focus({ preventScroll: true }));
+  }, []);
+
+  /* ---------- everything else ---------- */
+  const everLoaded = useRef(false);
+  if (view) everLoaded.current = true;
+  const spend = useMemo(() => Object.fromEntries(history.months.map((m) => [m.month, m.spentCents])), [history.months]);
+  const first = history.first < now ? history.first : now;
+  const sug = useMemo(() => suggestions(history.months, now), [history.months, now]);
+  const categories = useMemo(() => [...(budgets ?? []).map((b) => b.category), ...(view?.unplanned ?? []).map((u) => u.category), ...(sug?.items ?? []).map((s) => s.category)], [budgets, view, sug]);
+  const retry = () => { void budgetsQuery.refetch(); void trendsQuery.refetch(); };
+
+  const quickPlan = async (s: Suggestion) => {
+    try {
+      await actions.create(s.category, s.suggested);
+      showSuccess(`${s.category} plan: ${rs(s.suggested)} a month`);
+    } catch (err) { showError(saveError(err, s.category)); }
+  };
+  const openCreate = (category?: string, amount?: string) => setForm({ kind: "create", category, amount });
+
+  const header = (body: React.ReactNode, canAdd: boolean) => (
+    <header className="nd-head">
+      <div className="nd-head-l">{body}</div>
+      {canAdd && <div className="nd-acts"><button type="button" className="bd-btn primary" onClick={() => openCreate()}><span className="pl-i" aria-hidden="true">+</span> Add a plan</button></div>}
+    </header>
+  );
+
+  const failed = budgetsQuery.isError || trendsQuery.isError;
+  const monthLoading = !!budgets && trendsQuery.isPending && !failed;
+
+  // The whole page is still loading.
+  if (!failed && !everLoaded.current && (budgetsQuery.isPending || trendsQuery.isPending)) {
+    return <div className="nd bd"><BudgetsSkeleton /></div>;
+  }
+
+  const plans = view?.plans ?? [];
+  const ruler = budgets ? (
+    <div className="bd-band"><MonthRuler month={month} first={first} now={now} spend={spend} onChange={setMonth} /></div>
+  ) : null;
+
+  let greeting: React.ReactNode;
+  if (failed) greeting = <Greeting key="err" g={budgetGreeting(view ?? buildView(month, [], undefined), hour, user?.displayName, "error")} />;
+  else if (view) greeting = <Greeting key={month} g={budgetGreeting(view, hour, user?.displayName)} />;
+  else greeting = <span className="bd-sk" style={{ display: "block", height: 30, width: "min(560px,86%)" }} aria-hidden="true" />;
+
+  let body: React.ReactNode;
+  if (failed) {
+    body = <LoadError message={errorText(budgetsQuery.error ?? trendsQuery.error)} onRetry={retry} />;
+  } else if (monthLoading || !view) {
+    body = <ShelvesSkeleton />;
+  } else if (!plans.length) {
+    body = <FirstRun suggestions={sug} onQuick={quickPlan} onPick={() => openCreate()} />;
+  } else {
+    const rb = rebalance(view);
+    const note = transactionsQuery.data ? excludedNote(excludedIn(transactionsQuery.data, month)) : "";
+    body = (
+      <>
+        {view.cur && view.noSpend && <p className="bd-nospend">Nothing has been spent yet this month. Plans fill up as purchases come in.</p>}
+        <Shelves view={view} onOpen={openPlan} onMake={openCreate} />
+        {rb && <RebalanceLine rb={rb} onApply={actions.applyRebalance} />}
+        {note && <p className="bd-note">{note}</p>}
+      </>
     );
   }
 
-  if (budgetsQuery.isError || trendsQuery.isError) {
-    return (
-      <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load your budgets.</p>
-        <button
-          type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
-          onClick={() => {
-            budgetsQuery.refetch();
-            trendsQuery.refetch();
-          }}
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
-  const budgetsList = budgetsQuery.data!;
-  const trends = trendsQuery.data!;
-
+  const shown = sheet ? last.current : null;
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="font-body text-[20px] font-semibold">Budgets</h1>
-        <Button variant="primary" onClick={() => setCreating(true)}>
-          Create budget
-        </Button>
+    <>
+      <div className="nd bd" ref={pageRef} data-busy={monthLoading}>
+        {header(greeting, !failed && !!view && plans.length > 0)}
+        {ruler}
+        {body}
       </div>
-
-      {creating && (
-        <Card>
-          <CreateBudgetForm onDone={() => setCreating(false)} extraCategories={budgetsList.map(budget => budget.category)} />
-        </Card>
+      {createPortal(
+        <div className="nd bd-layer">
+          {shown && (
+            <PlanSheet
+              plan={shown.plan}
+              view={shown.view}
+              open={!!activePlan}
+              tx={{ rows: transactionsQuery.data ?? null, failed: transactionsQuery.isError, retry: () => void transactionsQuery.refetch() }}
+              onClose={closePlan}
+              onExited={exited}
+              onEdit={(focus) => setForm({ kind: "edit", plan: shown.plan, focus })}
+              onDelete={async (p) => {
+                await actions.deletePlan({ id: p.id, category: p.category, limit: p.limit });
+                closePlan();
+              }}
+            />
+          )}
+          {form && <PlanForm target={form} categories={categories} actions={actions} onClose={() => setForm(null)} />}
+        </div>,
+        document.body,
       )}
-
-      {budgetsList.length === 0 ? (
-        <div className="flex min-h-[55vh] items-center justify-center">
-          <EmptyState icon={<BudgetsEmptyIllustration />} message="No budgets yet." />
-        </div>
-      ) : (
-        <ListReveal items={budgetsList.map((b) => (
-            <BudgetRow key={b.id} budget={b} trends={trends} />
-          ))} />
-      )}
-    </div>
+    </>
   );
 }
+

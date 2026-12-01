@@ -19,7 +19,7 @@ describe("requireAuth", () => {
     const res = await createApp().request("/", {}, env);
 
     expect(res.status).toBe(401);
-    expect(await res.text()).toBe("Unauthorized");
+    expect(await res.json()).toMatchObject({ error: { code: "unauthenticated", message: "You're signed out. Sign in again." } });
   });
 
   test("rejects a request with an invalid session cookie", async () => {
@@ -28,7 +28,7 @@ describe("requireAuth", () => {
     }, env);
 
     expect(res.status).toBe(401);
-    expect(await res.text()).toBe("Unauthorized");
+    expect(await res.json()).toMatchObject({ error: { code: "session_expired", message: "Your session expired. Sign in again." } });
   });
 
   test("[Review Focus] rejects a request with an expired session cookie", async () => {
@@ -47,7 +47,7 @@ describe("requireAuth", () => {
     }, env);
 
     expect(res.status).toBe(401);
-    expect(await res.text()).toBe("Unauthorized");
+    expect(await res.json()).toMatchObject({ error: { code: "session_expired", message: "Your session expired. Sign in again." } });
   });
 
   test("attaches the resolved user to context for a valid session", async () => {

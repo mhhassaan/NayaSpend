@@ -1,0 +1,291 @@
+/* Calm dashboard: sentence hero, three glance cards, one tabbed lower area.
+   Uses the shared palette tokens, so light and dark mode follow the app theme. */
+
+.ns-calm-hero {
+  padding: clamp(8px, 1.6vw, 24px) 0 8px;
+}
+
+.ns-calm-hero-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 320px);
+  gap: clamp(20px, 4vw, 80px);
+  align-items: center;
+}
+
+.ns-calm-hero-copy h2 {
+  font-family: var(--font-display);
+  font-size: clamp(26px, 2.8vw, 48px);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--color-blackberry);
+  max-width: 24ch;
+}
+
+.ns-calm-amount {
+  margin: 18px 0 8px;
+  color: var(--color-blackberry);
+  font-size: clamp(36px, 4.4vw, 76px) !important;
+}
+
+.ns-calm-spent {
+  font-size: 16px;
+  color: var(--color-blackberry);
+  opacity: 0.8;
+}
+
+.ns-calm-support {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-blackberry);
+  opacity: 0.72;
+  max-width: 60ch;
+}
+
+.ns-calm-art {
+  width: 100%;
+  max-width: 320px;
+  justify-self: center;
+  height: auto;
+}
+
+/* month rail on the light page */
+.ns-calm-hero .ns-months {
+  border-top: 1px solid var(--color-mid-grey);
+  margin-top: 24px;
+  padding-top: 14px;
+}
+
+.ns-calm-hero .ns-months button {
+  color: var(--color-blackberry);
+}
+
+.ns-calm-hero .ns-months button[aria-selected="true"] {
+  background: var(--color-accent, var(--color-electric-orange));
+  color: var(--color-on-accent, #1e141e);
+}
+
+/* glance cards */
+.ns-calm-glance {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 28px 0 8px;
+}
+
+.ns-glance-card {
+  border-left: 1px solid var(--color-mid-grey);
+  padding: 4px 0 4px clamp(14px, 1.6vw, 24px);
+  min-width: 0;
+}
+
+.ns-glance-card > button:first-child {
+  display: block;
+  width: 100%;
+  text-align: left;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--color-blackberry);
+  transition: transform 150ms var(--ease-out);
+}
+
+.ns-glance-card > button:first-child:active {
+  transform: scale(0.98);
+}
+
+.ns-glance-card small {
+  display: block;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.ns-glance-card b {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-size: clamp(16px, 1.4vw, 24px);
+  font-weight: 500;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ns-glance-meter {
+  display: block;
+  margin-top: 10px;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--color-mid-grey);
+  overflow: hidden;
+}
+
+.ns-glance-meter i {
+  display: block;
+  height: 100%;
+  background: var(--color-electric-orange);
+  transform-origin: left;
+  transition: transform 400ms var(--ease-out);
+}
+
+.ns-glance-meter.is-over i {
+  background: var(--color-hot-red);
+}
+
+.ns-glance-retry {
+  margin-top: 6px;
+  min-height: 36px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* tabs */
+.ns-calm-tabs {
+  margin-top: 28px;
+}
+
+.ns-detail-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--color-silver-frost);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ns-detail-tabs button {
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--color-blackberry);
+  white-space: nowrap;
+  transition: background-color 150ms ease, transform 150ms var(--ease-out);
+}
+
+.ns-detail-tabs button:active {
+  transform: scale(0.97);
+}
+
+.ns-detail-tabs button[aria-selected="true"] {
+  background: var(--color-hyper-white);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(30, 20, 30, 0.12);
+}
+
+.ns-detail-stage {
+  margin-top: 20px;
+  min-width: 0;
+}
+
+/* everyday feed + bills list */
+.ns-feed {
+  max-width: 760px;
+}
+
+.ns-feed > .ns-row h2 {
+  font-size: clamp(20px, 1.6vw, 26px);
+}
+
+.ns-feed-group {
+  margin-top: 16px;
+}
+
+.ns-feed-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-mid-grey);
+}
+
+.ns-feed-head h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ns-feed-head span {
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.ns-feed ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ns-feed li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-silver-frost);
+}
+
+.ns-feed li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.ns-feed li > div strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.ns-feed li > div small {
+  display: block;
+  opacity: 0.75;
+}
+
+.ns-feed li > strong {
+  white-space: nowrap;
+}
+
+.ns-feed li.ns-newest {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-vivid-violet) 14%, transparent);
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+@media (max-width: 760px) {
+  .ns-calm-hero-main {
+    grid-template-columns: 1fr;
+  }
+
+  .ns-calm-art {
+    max-width: 180px;
+    order: -1;
+    justify-self: start;
+  }
+
+  .ns-calm-glance {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .ns-glance-card {
+    border-left: 0;
+    border-top: 1px solid var(--color-mid-grey);
+    padding: 12px 0 0;
+  }
+
+  .ns-detail-tabs {
+    display: flex;
+    width: 100%;
+  }
+
+  .ns-detail-tabs button {
+    flex: 1 0 auto;
+    padding: 0 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ns-glance-meter i {
+    transition: none;
+  }
+}

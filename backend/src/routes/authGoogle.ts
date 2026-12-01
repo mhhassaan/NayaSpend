@@ -1,3 +1,5 @@
+import { googleFetch, googleResponseError } from "../adapters/gmailClient";
+import { logError, logOAuthRedirect, requestErrorHandler } from "../errors";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { and, eq, sql } from "drizzle-orm";
@@ -15,8 +17,9 @@ const STATE_MAX_AGE_SECONDS = 10 * 60;
 // [Phase 8 Task 5] Chained so `typeof authGoogleRoutes` carries every
 // route's schema -- see the identical fix/explanation in index.ts.
 export const authGoogleRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUser } }>()
+  .onError(requestErrorHandler)
   .get("/login", async (c) => {
-    const config = loadConfig(c.env);
+    const config = loadConfig(c.env, ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REDIRECT_URI", "TOKEN_ENCRYPTION_KEY", "FRONTEND_BASE_URL"]);
     const nonce = randomNonce();
     const state = await signState(Date.now(), nonce, config.tokenEncryptionKey);
     setCookie(c, NONCE_COOKIE_NAME, nonce, {
@@ -33,8 +36,9 @@ export const authGoogleRoutes = new Hono<{ Bindings: Env; Variables: { user: Aut
     return c.body(null, 302);
   })
   .get("/callback", async (c) => {
-    const config = loadConfig(c.env);
+    const config = loadConfig(c.env, ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REDIRECT_URI", "TOKEN_ENCRYPTION_KEY", "FRONTEND_BASE_URL"]);
     const toFrontend = (path: string) => {
+      logOAuthRedirect("oauth.google.callback", path);
       c.header("Location", `${config.frontendBaseUrl}${path}`);
       return c.body(null, 302);
     };
@@ -42,6 +46,7 @@ export const authGoogleRoutes = new Hono<{ Bindings: Env; Variables: { user: Aut
     if (!state || !(await verifyState(state, getCookie(c, NONCE_COOKIE_NAME), config.tokenEncryptionKey))) {
       return toFrontend("/login?error=invalid_state");
     }
+  if (c.req.query("error") === "access_denied") return toFrontend("/login?error=access_denied");
     const code = c.req.query("code");
     if (!code) return toFrontend("/login?error=missing_code");
 
@@ -49,7 +54,7 @@ export const authGoogleRoutes = new Hono<{ Bindings: Env; Variables: { user: Aut
     // an unverified id_token. The access token is used only for this call.
     let userinfo: { sub?: unknown; email?: unknown; name?: unknown; picture?: unknown };
     try {
-      const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      const tokenResponse = await googleFetch("https://oauth2.googleapis.com/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -58,17 +63,22 @@ export const authGoogleRoutes = new Hono<{ Bindings: Env; Variables: { user: Aut
           redirect_uri: new URL("/auth/google/callback", config.gmailRedirectUri).toString(),
         }).toString(),
       });
-      if (!tokenResponse.ok) return toFrontend("/login?error=exchange_failed");
+      if (!tokenResponse.ok) {
+        const err = await googleResponseError(tokenResponse, true, [code, config.gmailClientSecret]);
+        logError("oauth.google.exchange", err);
+        return toFrontend(`/login?error=${err.errorType === "unknown" ? "exchange_failed" : err.errorType}`);
+      }
       const token = await tokenResponse.json() as { access_token?: unknown };
       if (typeof token?.access_token !== "string" || !token.access_token.trim()) {
         return toFrontend("/login?error=missing_access_token");
       }
-      const response = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      const response = await googleFetch("https://www.googleapis.com/oauth2/v3/userinfo", {
         headers: { Authorization: `Bearer ${token.access_token}` },
       });
       if (!response.ok) return toFrontend("/login?error=userinfo_failed");
       userinfo = await response.json();
-    } catch {
+    } catch (err) {
+      logError("oauth.google", err);
       return toFrontend("/login?error=oauth_failed");
     }
     if (!userinfo || typeof userinfo.sub !== "string" || !userinfo.sub.trim() ||
@@ -104,7 +114,8 @@ export const authGoogleRoutes = new Hono<{ Bindings: Env; Variables: { user: Aut
         httpOnly: true, secure: true, sameSite: "None", path: "/",
         maxAge: Math.max(0, Math.floor((Date.parse(session.expiresAt) - Date.now()) / 1000)),
       });
-    } catch {
+    } catch (err) {
+      logError("oauth.session", err);
       return toFrontend("/login?error=login_failed");
     }
     return toFrontend("");

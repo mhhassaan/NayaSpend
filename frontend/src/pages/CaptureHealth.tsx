@@ -1,246 +1,431 @@
-import { CaptureHealthEmptyIllustration } from "../components/illustrations";
-import { API_BASE } from "../api/base";
-import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
+import { accountApi, type AccountData } from "../api/account";
+import { API_BASE } from "../api/base";
 import { apiClient } from "../api/client";
-import { Button, Card, EmptyState, Pill, StatDisplay, showError, showSuccess } from "../components";
+import { ApiError, errorText, OAUTH_MESSAGES } from "../api/errors";
+import { showError, showSuccess } from "../components";
+import { Band } from "../components/capture/Band";
+import { Evidence, Overview } from "../components/capture/DetailPane";
+import { CaptureHeader } from "../components/capture/Header";
+import { LastRead } from "../components/capture/LastRead";
+import { ListPane } from "../components/capture/ListPane";
+import { CaptureSkeleton } from "../components/capture/Skeleton";
+import {
+  connectingPoll, daysBefore, displayFor, emailsOf, matchEmail, maskEmail, refreshLine, situationOf, txLink, WINDOW_DAYS,
+  type Act, type CaptureHealthData, type Display,
+} from "../components/capture/model";
+import { fetchCaptureHealth, fetchTransactions } from "../components/nav/queries";
+import { useBackfill, type Backfill } from "../components/capture/useBackfill";
+import { useCheckNow, type CheckNow } from "../components/capture/useCheckNow";
+import type { Greeting as GreetingText } from "../components/dashboard/greetingText";
+import { sentence } from "../components/transactions/model";
+import { useTransactionActions } from "../components/transactions/useTransactionActions";
+import { useSessionUser } from "../lib/session";
+import type { Transaction } from "../types/transaction";
+import "../components/dashboard/month-dashboard.css";
+import "../components/capture/capture.css";
 
-import { CheckIcon, SpinnerIcon, WarningIcon } from "../components/icons";
-import { useReducedMotion } from "motion/react";
+// The Capture Health page, built from draft C3 "Split, like Transactions" (decided 2026-11-28):
+// a status sentence and pill on top, three facts and the connection in miniature, then one card with
+// every email we read on the left and the evidence behind the selected one on the right.
 
-type CaptureHealthData = {
-  runStatus: "success" | "job_did_not_run" | "api_call_failed";
-  lastAttemptedRun: string | null;
-  lastSuccessfulRun: string | null;
-  errorType: "auth_failure" | "rate_limit" | "network_timeout" | "history_expired" | "unknown" | null;
-};
-
-type BackfillTotals = { processed: number; committed: number; quarantined: number; fetchFailed: number };
-
-function backfillSummary(totals: BackfillTotals): string {
-  return `${totals.processed} message${totals.processed === 1 ? "" : "s"} processed, ${totals.committed} added, ${totals.quarantined} need review${totals.fetchFailed > 0 ? `, ${totals.fetchFailed} failed to fetch` : ""}`;
+const WIDE = "(min-width:1000px)";
+function useWide() {
+  const [wide, setWide] = useState(() => typeof matchMedia !== "function" || matchMedia(WIDE).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(WIDE);
+    const on = () => setWide(m.matches);
+    m.addEventListener?.("change", on);
+    return () => m.removeEventListener?.("change", on);
+  }, []);
+  return wide;
 }
 
-// Mirrors the wording the backend's own Watchdog alert uses (watchdog.ts's
-// reasonFor) so the page and the alert that led someone here agree on what
-// went wrong.
-function namedFailureReason(errorType: CaptureHealthData["errorType"]): string {
-  switch (errorType) {
-    case "rate_limit":
-      return "Gmail is rate-limiting requests.";
-    case "network_timeout":
-      return "Gmail sync is failing due to a network timeout.";
-    case "history_expired":
-      return "Gmail's email history watermark expired — a full resync is needed.";
-    default:
-      return "Gmail sync is failing for an unknown reason.";
-  }
-}
-
-// Each of Task 4's six OAuth-callback reason codes (authGmail.ts), mapped
-// to a plain-language sentence for the one-time redirect banner.
-const ERROR_REASON_MESSAGES: Record<string, string> = {
-  invalid_state: "The connection attempt looked invalid — try reconnecting.",
-  missing_code: "Google didn't return an authorization code — try reconnecting.",
-  exchange_failed: "Token exchange failed — try reconnecting.",
-  missing_access_token: "Google didn't return an access token — try reconnecting.",
-  invalid_expiry: "Google returned an invalid token expiry — try reconnecting.",
-  missing_refresh_token: "Google didn't grant offline access — try reconnecting.",
-};
-
-function StatusSection({ health, justConnected }: { health: CaptureHealthData; justConnected: boolean }) {
-  if (health.runStatus === "success") {
-    return <Pill tone="success">Connected</Pill>;
-  }
-
-  // The OAuth callback (authGmail.ts) redirects here with ?connected=1 the
-  // instant the token exchange succeeds -- before the hourly cron has had
-  // a chance to run a first sync, so `health` still reads exactly like a
-  // fresh, never-connected install. Trust the just-happened redirect over
-  // that stale server snapshot instead of showing "not connected yet" and
-  // "Gmail connected" in the same breath.
-  if (justConnected && health.runStatus === "job_did_not_run") {
-    return <Pill tone="success">Connected — first sync pending</Pill>;
-  }
-
-  if (health.errorType === "auth_failure") {
-    return (
-      <div className="flex flex-col items-start gap-4 rounded-lg border border-border bg-silver-frost p-5">
-        <Pill>Needs reconnect</Pill>
-        <h2 className="font-display text-lg font-semibold">Let's reconnect Gmail.</h2>
-        <p className="font-body text-sm">Your Gmail authorization is no longer valid, so email capture is paused. Reconnect with Google to let NayaSpend read transaction emails again.</p>
-        <a href={`${API_BASE}/auth/gmail/reconnect`} className="rounded-md bg-blackberry px-6 py-3 font-body text-[13px] font-semibold text-hyper-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-deep-violet focus-visible:outline-offset-4">
-          Reconnect
-        </a>
-        <p className="text-sm text-text-secondary">Google will guide you through confirming access.</p>
-        <p className="text-sm text-text-secondary">This affects new email capture. Transactions already added remain in your account.</p>
-      </div>
-    );
-  }
-
-  if (health.runStatus === "job_did_not_run" && !health.lastAttemptedRun && !health.lastSuccessfulRun) {
-    return (
-      <EmptyState icon={<CaptureHealthEmptyIllustration />}
-        message="Gmail not connected yet."
-        actionLabel="Connect Gmail"
-        onAction={() => {
-          window.location.href = `${API_BASE}/auth/gmail/connect`;
-        }}
-      />
-    );
-  }
-
-  return <Pill tone="warning">{namedFailureReason(health.errorType)}</Pill>;
-}
+type Tone = GreetingText["tone"];
+const say = (hour: number, name: string | undefined, s: { pre: string; fx: string; post: string; emoji: string }, tone: string): GreetingText =>
+  ({ ...sentence(hour, name, s), tone: tone as Tone });
 
 export function CaptureHealth() {
-  const reduceMotion = useReducedMotion();
+  const user = useSessionUser();
+  const hour = new Date().getHours();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [backfillResult, setBackfillResult] = useState<BackfillTotals | null>(null);
 
-  const connected = searchParams.get("connected") === "1";
+  // The OAuth callback redirects here with ?connected=1. That flag only starts the automatic first read and
+  // the "reconnected, checking" state (which is the one message about it: there is no separate notice); it is
+  // read once and removed from the address.
+  const connectedParam = searchParams.get("connected") === "1";
+  const [justConnected, setJustConnected] = useState(connectedParam);
+  const autoStarted = useRef(false);
   const errorReason = searchParams.get("error");
 
+  // While Gmail waits for its first check after (re)connecting, re-read the server every few seconds so the
+  // page moves on by itself; connectingPoll gives up after 3 minutes and the real state shows.
+  const qc = useQueryClient();
+  const accountQuery = useQuery({ queryKey: ["account"], queryFn: accountApi.get, refetchInterval: () => connectingPoll(qc.getQueryData<CaptureHealthData>(["capture-health"])) });
   const healthQuery = useQuery({
     queryKey: ["capture-health"],
-    queryFn: async () => {
-      const res = await apiClient.capture.health.$get();
-      if (!res.ok) throw new Error(`Failed to load capture health (${res.status})`);
-      return (await res.json()) as CaptureHealthData;
-    },
+    queryFn: fetchCaptureHealth,
+    refetchInterval: (query) => connectingPoll(query.state.data),
+  });
+  // Captured emails are the purchases whose source is gmail_email; held-back ones need a look. Same list Transactions reads.
+  const transactionsQuery = useQuery({
+    queryKey: ["transactions"],
+    queryFn: fetchTransactions,
   });
 
-  const backfillMutation = useMutation({
+  const checkNow = useCheckNow();
+  const backfill = useBackfill(() => { void healthQuery.refetch(); void transactionsQuery.refetch(); });
+
+  // "Refresh status" cannot run a Gmail check from the browser: it re-reads what the server last recorded and says what it found.
+  const checkMutation = useMutation({
     mutationFn: async () => {
-      let totals: BackfillTotals = { processed: 0, committed: 0, quarantined: 0, fetchFailed: 0 };
-      setBackfillResult(totals);
-      let nextPageToken: string | null;
-      const seenPageTokens = new Set<string>();
-      do {
-        // The backend persists the checkpoint; each POST resumes from it.
-        const res = await apiClient.capture.backfill.$post();
-        if (!res.ok) throw new Error(`Backfill failed (${res.status})`);
-        const chunk = (await res.json()) as BackfillTotals & { nextPageToken: string | null };
-        // Gmail list failures can return the unchanged checkpoint with HTTP 200.
-        if (chunk.nextPageToken !== null) {
-          if (seenPageTokens.has(chunk.nextPageToken)) throw new Error("Backfill checkpoint did not advance");
-          seenPageTokens.add(chunk.nextPageToken);
-        }
-        totals = {
-          processed: totals.processed + chunk.processed,
-          committed: totals.committed + chunk.committed,
-          quarantined: totals.quarantined + chunk.quarantined,
-          fetchFailed: totals.fetchFailed + chunk.fetchFailed,
-        };
-        setBackfillResult(totals);
-        nextPageToken = chunk.nextPageToken;
-      } while (nextPageToken !== null);
-      return totals;
+      const [health] = await Promise.all([healthQuery.refetch(), accountQuery.refetch(), transactionsQuery.refetch()]);
+      if (health.isError) throw health.error;
+      return health.data as CaptureHealthData;
     },
     onSuccess: (data) => {
-      showSuccess(`Backfill complete: ${backfillSummary(data)}`);
+      const found = refreshLine(data, Date.now());
+      if (found.ok) showSuccess(found.text);
+      else showError(found.text);
     },
-    onError: () => showError("Couldn't run the backfill."),
+    onError: (err) => showError(errorText(err)),
   });
 
   useEffect(() => {
-    if (healthQuery.isError) showError("Couldn't load Gmail connection status.");
-  }, [healthQuery.isError]);
+    if (healthQuery.isError) showError(errorText(healthQuery.error));
+  }, [healthQuery.isError, healthQuery.error]);
 
-  function dismissRedirectParams() {
+  // Just connected: start reading the inbox straight away instead of waiting for the hourly check.
+  useEffect(() => {
+    if (!connectedParam || autoStarted.current) return;
+    autoStarted.current = true;
+    setJustConnected(true);
     const next = new URLSearchParams(searchParams);
     next.delete("connected");
+    setSearchParams(next, { replace: true });
+    void backfill.start(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectedParam]);
+
+  function dismissError() {
+    const next = new URLSearchParams(searchParams);
     next.delete("error");
-    setSearchParams(next);
+    setSearchParams(next, { replace: true });
   }
+
+  const notices = (
+    <>
+      {errorReason && (
+        <div className="cp-note bad" role="alert">
+          <p><strong>{OAUTH_MESSAGES[errorReason] ?? "Gmail could not be connected. Try again; contact the app owner if it continues."}</strong></p>
+          <button type="button" className="cp-btn sm" onClick={dismissError}>Dismiss</button>
+        </div>
+      )}
+    </>
+  );
 
   if (healthQuery.isPending) {
     return (
-      <div data-testid="capture-health-skeleton" className="flex flex-col gap-3">
-        <div className="h-16 animate-pulse rounded-xl bg-mid-grey" />
+      <div className="nd cap">
+        <CaptureHeader greeting={say(hour, user?.displayName, { pre: "Checking on ", fx: "capture", post: "…", emoji: "⏳" }, "muted")} gkey="load" display={null} checking={false} onAct={() => {}} reviewTo="/transactions" onPast={() => {}} />
+        {notices}
+        <CaptureSkeleton />
       </div>
     );
   }
-
   if (healthQuery.isError) {
     return (
-      <div className="flex flex-col items-center gap-4 p-8 text-center">
-        <p className="font-body text-[18px] text-text-secondary">Couldn't load Gmail connection status.</p>
-        <button
-          type="button"
-          className="rounded-md bg-blackberry px-6 py-3 font-body text-[15px] font-semibold text-hyper-white"
-          onClick={() => healthQuery.refetch()}
-        >
-          Retry
-        </button>
+      <div className="nd cap">
+        <CaptureHeader greeting={say(hour, user?.displayName, { pre: "We couldn't ", fx: "load capture status", post: ".", emoji: "😕" }, "bad")} gkey="err" display={null} checking={false} onAct={() => {}} reviewTo="/transactions" onPast={() => {}} />
+        {notices}
+        <section className="cp-card cp-fail" role="alert">
+          <h2>We couldn’t load Gmail connection status.</h2>
+          <p>{errorText(healthQuery.error)}</p>
+          <p className="cp-failsafe">Your purchases so far are safe. This only affects this page, not your data.</p>
+          <button type="button" className="cp-btn primary" onClick={() => void healthQuery.refetch()}>Try again</button>
+        </section>
       </div>
     );
   }
 
-  const health = healthQuery.data!;
+  return (
+    <Workspace
+      health={healthQuery.data}
+      account={accountQuery.data}
+      transactions={transactionsQuery.data}
+      transactionsFailed={transactionsQuery.isError}
+      retryTransactions={() => void transactionsQuery.refetch()}
+      backfill={backfill}
+      checkNow={checkNow}
+      justConnected={justConnected}
+      checking={checkMutation.isPending}
+      onRefresh={() => checkMutation.mutate()}
+      notices={notices}
+      hour={hour}
+      displayName={user?.displayName}
+    />
+  );
+}
+
+type WorkspaceProps = {
+  health: CaptureHealthData;
+  account: AccountData | undefined;
+  transactions: Transaction[] | undefined;
+  transactionsFailed: boolean;
+  retryTransactions: () => void;
+  backfill: Backfill;
+  checkNow: CheckNow;
+  justConnected: boolean;
+  checking: boolean;
+  onRefresh: () => void;
+  notices: ReactNode;
+  hour: number;
+  displayName?: string;
+};
+
+function Workspace({ health, account, transactions, transactionsFailed, retryTransactions, backfill, checkNow, justConnected, checking, onRefresh, notices, hour, displayName }: WorkspaceProps) {
+  const wide = useWide();
+  const actions = useTransactionActions();
+  const now = Date.now();
+  const [selId, setSelId] = useState<number | null>(null);
+  const [q, setQ] = useState("");
+  const [sheet, setSheet] = useState(false);
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const splitRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const how = useRef<"ptr" | "key">("key");
+
+  /* ---------- the connection, in one sentence ---------- */
+  const emails = useMemo(() => emailsOf(transactions ?? []), [transactions]);
+  const waiting = useMemo(() => emails.filter((e) => e.waiting), [emails]);
+  const sit = situationOf(health, { accountStatus: account?.gmail?.status, justConnected, bf: backfill.status, now });
+  const showAll = backfill.status !== "idle" || sit.key === "connecting";
+  const since = daysBefore(now, WINDOW_DAYS - 1);
+  const shown = useMemo(() => (showAll ? emails : emails.filter((e) => e.date >= since)), [emails, showAll, since]);
+  const rows = useMemo(() => shown.filter((e) => matchEmail(e, q)), [shown, q]);
+  const display: Display = displayFor(sit, { now, waiting: waiting.length, recent: shown.filter((e) => !e.waiting).length, bf: backfill.status, errorDetail: health.errorDetail });
+  const loading = transactions === undefined && !transactionsFailed;
+  const selected = selId != null ? emails.find((e) => e.id === selId) ?? null : null;
+  const mail = sit.key === "never" ? null : maskEmail(account?.profile.email);
+  const reviewTo = waiting[0] ? txLink(waiting[0]) : "/transactions";
+
+  /* ---------- actions ---------- */
+  const readOlder = useCallback(() => {
+    if (display.readBlocked) { showError(display.readBlocked); return; }
+    if (backfill.running) { showSuccess("Already reading your past emails."); return; }
+    void backfill.start(true);
+  }, [display.readBlocked, backfill]);
+
+  const copyDetails = useCallback(async () => {
+    const text = `Capture error: ${health.errorType ?? "unknown"} · ${health.errorDetail ?? "no detail"}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      showSuccess("Copied. Send it to the app owner, they need to fix this.");
+    } catch {
+      showError(`Couldn't copy automatically. Send this to the app owner: ${text}`);
+    }
+  }, [health.errorType, health.errorDetail]);
+
+  const onAct = useCallback((act: Act) => {
+    if (act === "refresh") onRefresh();
+    else if (act === "connect") window.location.href = `${API_BASE}/auth/gmail/connect`;
+    else if (act === "copy") void copyDetails();
+    else if (act === "pause") backfill.pause();
+    else if (act === "resume") void backfill.start(false);
+    else if (act === "past") readOlder();
+  }, [onRefresh, copyDetails, backfill, readOlder]);
+
+  /* ---------- selection ---------- */
+  const rescue = useCallback(() => {
+    const a = document.activeElement;
+    if (a && a !== document.body && document.contains(a)) return;
+    (wide ? listRef.current : closeRef.current)?.focus({ preventScroll: true });
+  }, [wide]);
+
+  const select = useCallback((id: number | null, via: "ptr" | "key" = "key") => { how.current = via; setSelId(id); }, []);
+
+  // A capture that is gone (removed as "not a purchase") takes the selection with it.
+  useEffect(() => {
+    if (selId != null && transactions && !selected) { setSelId(null); setTimeout(rescue, 60); }
+  }, [selId, transactions, selected, rescue]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const wasKey = how.current === "key";
+    if (wasKey) document.getElementById(`cap-r${selected.id}`)?.scrollIntoView?.({ block: "nearest" });
+    if (detailRef.current) detailRef.current.scrollTop = 0;
+  }, [selected?.id]);
+
+  const move = useCallback((delta: number, edge?: "home" | "end") => {
+    if (!rows.length) return;
+    const i = rows.findIndex((e) => e.id === selId);
+    const n = edge === "home" ? 0 : edge === "end" ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, (i < 0 ? (delta > 0 ? -1 : 0) : i) + delta));
+    select(rows[n].id, "key");
+  }, [rows, selId, select]);
+
+  /* ---------- below 1000px the evidence is a sheet ---------- */
+  const openSheet = useCallback(() => {
+    if (wide) return;
+    opener.current = document.activeElement as HTMLElement | null;
+    setSheet(true);
+  }, [wide]);
+  const closeSheet = useCallback((silent = false) => {
+    setSheet((open) => {
+      if (open && !silent) {
+        const back = opener.current && document.contains(opener.current) && opener.current !== document.body ? opener.current : listRef.current;
+        setTimeout(() => back?.focus({ preventScroll: true }), 0);
+      }
+      return false;
+    });
+  }, []);
+  const sheetOpen = sheet && !wide;
+  useEffect(() => { if (wide) setSheet(false); }, [wide]);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    document.body.classList.add("cp-sheet-open");
+    const id = requestAnimationFrame(() => closeRef.current?.focus({ preventScroll: true }));
+    return () => { document.body.classList.remove("cp-sheet-open"); cancelAnimationFrame(id); };
+  }, [sheetOpen]);
+
+  const pick = useCallback((id: number) => {
+    // Pressing the selected row again goes back to the overview (wide screens only).
+    if (wide && id === selId) select(null, "ptr");
+    else select(id, "ptr");
+    if (!wide) { opener.current = listRef.current; setSheet(true); }
+  }, [wide, selId, select]);
+  const overview = useCallback(() => { select(null, "ptr"); }, [select]);
+
+  /* ---------- keyboard ---------- */
+  const keys = useRef<(e: KeyboardEvent) => void>();
+  keys.current = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tg = e.target as HTMLElement;
+    if (sheetOpen) {
+      if (e.key === "Escape") { e.preventDefault(); closeSheet(); }
+      else if (e.key === "Tab" && detailRef.current) {
+        const f = [...detailRef.current.querySelectorAll<HTMLElement>("button:not([disabled]),input:not([disabled]),a[href]")].filter((n) => !n.closest("[aria-hidden=true]"));
+        if (!f.length) return;
+        const a = f[0], z = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+        else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+        else if (!detailRef.current.contains(document.activeElement)) { e.preventDefault(); a.focus(); }
+      }
+      return;
+    }
+    const typing = !!tg.matches?.("input,textarea,select,[contenteditable]");
+    if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return; }
+    if (typing || tg.closest?.(".cp-detail, .nd-more, .cp-pillwrap, .cp-band, .cp-note")) return;
+    if (tg.closest?.("button,a") && tg !== listRef.current) return;
+    const k = e.key;
+    if (k === "ArrowDown" || k === "j") { e.preventDefault(); move(1); }
+    else if (k === "ArrowUp" || k === "k") { e.preventDefault(); move(-1); }
+    else if ((k === "Home" || k === "End") && tg === listRef.current) { e.preventDefault(); move(0, k === "Home" ? "home" : "end"); }
+    else if (k === "Escape" && wide && selId != null) { select(null, "key"); }
+    else if (k === "Enter" && tg === listRef.current) {
+      e.preventDefault();
+      if (!wide) openSheet();
+      else detailRef.current?.querySelector<HTMLElement>("a[href], button:not([disabled])")?.focus();
+    }
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current?.(e);
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  }, []);
+
+  /* ---------- layout: the card fills the screen under the band (desktop); day headings clear the search ---------- */
+  useLayoutEffect(() => {
+    const el = splitRef.current, root = rootRef.current;
+    if (!el || !root) return;
+    const fit = () => {
+      if (!wide || window.innerHeight < 640) { el.style.height = ""; return; }
+      el.style.height = `${Math.max(520, window.innerHeight - el.getBoundingClientRect().top - 16)}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+    ro?.observe(root);
+    return () => { window.removeEventListener("resize", fit); ro?.disconnect(); };
+  }, [wide]);
+  useEffect(() => {
+    const head = document.getElementById("cp-lhead");
+    if (!head) return;
+    const measure = () => rootRef.current?.style.setProperty("--cp-sh", `${head.offsetHeight}px`);
+    measure();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    ro?.observe(head);
+    return () => ro?.disconnect();
+  }, []);
+
+  const greeting = say(hour, displayName, { pre: display.pre, fx: display.fx, post: display.post, emoji: display.emoji }, display.tone);
+  const label = selected ? `Email evidence: ${selected.subject}` : "How the connection works";
+  const gkey = `${sit.key}:${backfill.status === "running" ? "r" : ""}${waiting.length}`;
+  const lastPurchase = emails.find((e) => !e.waiting);
+  const animateIn = how.current === "ptr" && wide;
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="font-body text-[20px] font-semibold">Capture health</h1>
+    <div className="nd cap" ref={rootRef}>
+      <CaptureHeader greeting={greeting} gkey={gkey} display={display} checking={checking} onAct={onAct} reviewTo={reviewTo} onPast={readOlder} />
+      {notices}
+      <Band display={display} stateKey={sit.key} emails={emails} loading={loading} now={now} bf={{ status: backfill.status, totals: backfill.totals, pages: backfill.pages }} mail={mail} onPipe={() => { if (selId != null) select(null, "ptr"); if (!wide) { opener.current = document.activeElement as HTMLElement | null; setSheet(true); } }} />
 
-      {connected && (
-        <Card>
-          <div className="flex items-center justify-between">
-            <p className="font-body text-[15px] font-semibold text-success">Gmail connected</p>
-            <button type="button" onClick={dismissRedirectParams} className="font-body text-[13px] text-text-secondary">
-              Dismiss
+      <LastRead health={health} now={now} check={checkNow} canCheck={sit.key !== "never" && account?.gmail?.status !== "not_connected" && account?.gmail?.status !== "needs_reconnect"} />
+
+      <section className="cp-card cp-split" ref={splitRef} aria-label="Emails we read">
+        <ListPane
+          stateKey={sit.key}
+          display={display}
+          loading={loading}
+          failed={transactionsFailed}
+          onRetry={retryTransactions}
+          shown={shown}
+          rows={rows}
+          waiting={waiting}
+          showAll={showAll}
+          selectedId={selected?.id ?? null}
+          q={q}
+          searchRef={searchRef}
+          listRef={listRef}
+          backfill={backfill}
+          actions={actions}
+          onQuery={setQ}
+          onSelect={pick}
+          onMove={(d) => move(d)}
+          onOpenSheet={openSheet}
+          onPast={readOlder}
+          onResume={() => void backfill.start(false)}
+        />
+        <aside
+          ref={detailRef}
+          className="cp-detail"
+          role={wide ? "region" : "dialog"}
+          aria-modal={wide ? undefined : true}
+          aria-label={label}
+          data-open={sheetOpen}
+        >
+          <div className="cp-dtop">
+            <span className="cp-grab" aria-hidden="true" />
+            <span className="cp-dlabel">{selected ? "Email" : "Connection"}</span>
+            <button ref={closeRef} type="button" className="cp-x" aria-label="Close details" onClick={() => closeSheet()}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>
-        </Card>
-      )}
-
-      {errorReason && (
-        <Card>
-          <div className="flex items-center justify-between">
-            <p className="font-body text-[15px] font-semibold text-danger">
-              {ERROR_REASON_MESSAGES[errorReason] ?? "Something went wrong connecting Gmail — try reconnecting."}
-            </p>
-            <button type="button" onClick={dismissRedirectParams} className="font-body text-[13px] text-text-secondary">
-              Dismiss
-            </button>
+          <div className="cp-dwrap">
+            {selected
+              ? <Evidence key={selected.id} e={selected} emails={emails} actions={actions} animateIn={animateIn} onPick={(id) => select(id, "ptr")} onOverview={overview} />
+              : <Overview key="ov" display={display} stateKey={sit.key} now={now} attempt={sit.attempt} waiting={waiting} lastPurchase={lastPurchase} errorDetail={health.errorDetail ?? null} animateIn={animateIn} onPick={pick} />}
           </div>
-        </Card>
-      )}
-
-      <Card>
-        <div className="flex flex-col gap-4">
-          <StatusSection health={health} justConnected={connected} />
-          <p className="rounded-lg bg-light-purple p-4 font-body text-sm text-text-secondary">Gmail access is read-only, with your explicit consent, to find and parse transaction emails. NayaSpend cannot send, change or delete email.</p>
-
-          {backfillResult && (
-            <Card role="status" aria-label="Backfill progress"
-              className={`border ${backfillMutation.isPending ? "border-border" : backfillMutation.isError ? "border-danger" : "border-success"}`}>
-              <div className={`mb-4 flex items-center gap-2 ${backfillMutation.isPending ? "text-accent" : backfillMutation.isError ? "text-danger" : "text-success"}`}>
-                {backfillMutation.isPending
-                  ? <SpinnerIcon data-testid="pending-icon" aria-hidden="true" className={reduceMotion ? "" : "animate-spin"} />
-                  : backfillMutation.isError
-                    ? <WarningIcon data-testid="error-icon" aria-hidden="true" />
-                    : <CheckIcon data-testid="success-icon" aria-hidden="true" />}
-                <h2 className="font-display text-[18px] font-bold">
-                  {backfillMutation.isPending ? "Scanning your inbox..." : backfillMutation.isError ? "Backfill stopped" : "Backfill complete"}
-                </h2>
-              </div>
-              <div className={`grid grid-cols-3 gap-2 [&>div>div>span:last-child]:text-[24px] ${backfillResult.fetchFailed > 0 ? "sm:grid-cols-4" : ""}`}>
-                <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Scanned" value={String(backfillResult.processed)} /></div>
-                <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Added" value={String(backfillResult.committed)} /></div>
-                <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Needs review" value={String(backfillResult.quarantined)} /></div>
-                {backfillResult.fetchFailed > 0 && <div className="min-w-0 rounded-md bg-silver-frost p-3"><StatDisplay label="Failed to fetch" value={String(backfillResult.fetchFailed)} /></div>}
-              </div>
-            </Card>
-          )}
-          {!backfillMutation.isPending && (
-            <div>
-              <Button variant="secondary" onClick={() => backfillMutation.mutate()}>Run backfill now</Button>
-            </div>
-          )}
-        </div>
-      </Card>
+        </aside>
+      </section>
+      <div className="cp-scrim" data-open={sheetOpen} onClick={() => closeSheet()} />
     </div>
   );
 }

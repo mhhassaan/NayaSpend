@@ -8,7 +8,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "bg-blackberry text-hyper-white rounded-md",
+  primary: "bg-accent text-[var(--color-on-accent,#1e141e)] rounded-md",
   secondary: "bg-hyper-white text-blackberry rounded-sm border border-mid-grey",
   danger: "bg-hot-red text-hyper-white rounded-md",
 };
@@ -20,7 +20,7 @@ export function Button({ variant = "primary", className = "", children, ...rest 
   return (
     <button
       {...rest}
-      className={`${VARIANT_CLASSES[variant]} px-6 py-3 font-body font-semibold text-[15px] transition-transform active:scale-[0.96] ${className}`}
+      className={`${VARIANT_CLASSES[variant]} px-6 py-3 font-body font-semibold text-[15px] transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] disabled:active:scale-100 motion-reduce:transition-none ${className}`}
     >
       {children}
     </button>
