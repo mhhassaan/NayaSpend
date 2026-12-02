@@ -7,7 +7,7 @@ import { catVar } from "../transactions/model";
 import { CatChip } from "../transactions/CatChip";
 import { CANONICAL_CATEGORIES } from "../../../../shared/categories";
 import { addDays, relDay } from "./dates";
-import { longDate } from "../dateMath";
+import { shortDate } from "../dateMath";
 import { rs, suggest, type Dir, type Look, type Place, lookText } from "./model";
 import type { Entry } from "./useDeferredLog";
 
@@ -116,14 +116,14 @@ export function DateRow({ date, today, message, onChange }: { date: string; toda
   return (
     <div className="lt-fld">
       <span className="lt-lb" id="lt-when">When</span>
-      <div className="lt-chips">
+      <div className="lt-chips lt-when">
         <div className="lt-chips" role="radiogroup" aria-labelledby="lt-when">
           <button type="button" className="lt-chip" role="radio" aria-checked={date === today} onClick={() => onChange(today)}>Today</button>
           <button type="button" className="lt-chip" role="radio" aria-checked={date === y} onClick={() => onChange(y)}>Yesterday</button>
         </div>
         <DateField
           variant="chip" label="Date" value={date} max={today} on={other} invalid={!!message}
-          chipText={(d) => (d === today || d === y ? "Other date" : longDate(d))} onChange={onChange}
+          chipText={(d) => (d === today || d === y ? "Other date" : shortDate(d))} onChange={onChange}
         />
       </div>
       <p className="lt-msg" role="alert">{message}</p>

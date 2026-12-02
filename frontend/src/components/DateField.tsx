@@ -143,7 +143,7 @@ export function DateField({ value, onChange, label, min, max, id, name, invalid,
   const popover = { popover: "manual" } as Record<string, string>;
 
   return (
-    <div className={`df ${variant}${className ? ` ${className}` : ""}`} data-open={open} data-empty={!valid}>
+    <div className={`df ${variant === "chip" ? "df-chip" : variant}${className ? ` ${className}` : ""}`} data-open={open} data-empty={!valid}>
       <button
         type="button" ref={setBtn} id={id} className="df-btn" data-on={variant === "chip" ? !!on : undefined}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? `${uid}-d` : undefined}

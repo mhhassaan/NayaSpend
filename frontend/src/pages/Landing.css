@@ -219,7 +219,7 @@ html.nayaspend-landing-scroll::-webkit-scrollbar{display:none}
 .landing .fin-brand{display:inline-flex;align-items:center;gap:14px;margin:0 auto 20px;color:#fcf9fb;font:600 clamp(28px,3.2vw,42px) Poppins;letter-spacing:-.05em;line-height:1}
 .landing .fin-brand svg{width:clamp(46px,5vw,64px);height:auto;display:block}
 .landing .fin-in,.landing .finc>footer{position:relative;z-index:1}
-.landing .fin-wm{position:absolute;left:50%;bottom:-.2em;transform:translateX(-50%);font:600 clamp(120px,21vw,320px) Poppins;letter-spacing:-.07em;line-height:1;color:#ffffff0c;white-space:nowrap;pointer-events:none;user-select:none;z-index:0}
+.landing .fin-wm{position:absolute;left:50%;bottom:.14em;transform:translateX(-50%);font:600 min(17.4vw,320px) Poppins;letter-spacing:-.07em;line-height:1;color:#ffffff0c;white-space:nowrap;pointer-events:none;user-select:none;z-index:0}
 .landing .btn.cta{background:var(--orange);border-color:var(--orange);color:#1e141e;font-weight:700}
 @media(hover:hover) and (pointer:fine){
  .landing .btn.cta:hover{background:#ff6a3d;border-color:#ff6a3d}

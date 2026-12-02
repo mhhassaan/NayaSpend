@@ -262,7 +262,7 @@ describe("Log a transaction: category chips and the calendar", () => {
     expect(within(cal).getByRole("button", { name: "Monday, 30 November 2026" })).toBeEnabled();
     expect(within(cal).getByRole("button", { name: "Next month" })).toBeDisabled();
     await u.click(within(cal).getByRole("button", { name: "Monday, 23 November 2026" }));
-    expect(screen.getByRole("button", { name: "Mon, 23 Nov 2026" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mon, 23 Nov" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Today" })).toHaveAttribute("aria-checked", "false");
     await entry(u, "250", "Tea stall");
     await u.click(logBtn());

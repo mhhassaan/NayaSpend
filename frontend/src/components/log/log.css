@@ -37,6 +37,14 @@ html[data-mode="dark"] .lt { --link: #ff8a5c; --amber: #f2bd5c; --bad: #ff8f7e; 
 }
 .lt .lt-chips, .lt .lt-usual { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .lt .lt-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 500; transition: transform 140ms var(--ease-out), background-color 160ms ease, border-color 160ms ease; }
+/* When: Today, Yesterday and the calendar chip share one row (never wrap); the calendar chip takes what is left and trims its text */
+.lt .lt-when { flex-wrap: nowrap; }
+.lt .lt-when .lt-chip { white-space: nowrap; }
+.lt .lt-when > .lt-chips { flex: none; flex-wrap: nowrap; }
+.lt .lt-when > .df { flex: 1 1 0; min-width: 0; }
+.lt .lt-when .df-btn { width: 100%; justify-content: center; padding: 0 12px; }
+.lt .lt-when .df-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 420px) { .lt .lt-when { gap: 6px; } .lt .lt-when .lt-chip { padding: 0 11px; } .lt .lt-when .df-btn { padding: 0 8px; } }
 .lt .lt-chip[aria-checked="true"] { background: var(--chip-on); border-color: transparent; color: var(--chip-on-ink); font-weight: 600; }
 /* a category: its own art on a tile in its own colour (--cc, the same colour Transactions uses) */
 .lt .lt-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 12px; border-radius: 99px; font-size: 14px; font-weight: 600; line-height: 1; white-space: nowrap; color: var(--ink); border: 1px solid color-mix(in oklab, var(--cc, var(--muted)) 55%, var(--border)); background: color-mix(in oklab, var(--cc, var(--muted)) 13%, var(--surface)); }

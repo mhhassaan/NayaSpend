@@ -17,9 +17,9 @@
 @media (hover: hover) and (pointer: fine) { .df-btn:hover { background: var(--nd-tint); } }
 
 /* a chip in a row of chips (Log a transaction): same look as its neighbours */
-.df.chip .df-btn { gap: 6px; min-height: 44px; border-radius: 14px; background: var(--nd-surface); font-size: 14px; font-weight: 500; }
-.df.chip .df-btn[data-on="true"] { background: var(--nd-chip); border-color: transparent; color: var(--color-chip-on-ink, #2c1a3d); font-weight: 600; }
-.df.chip .df-btn[data-on="true"] svg { color: inherit; }
+.df.df-chip .df-btn { gap: 6px; min-height: 44px; border-radius: 14px; background: var(--nd-surface); font-size: 14px; font-weight: 500; }
+.df.df-chip .df-btn[data-on="true"] { background: var(--nd-chip); border-color: transparent; color: var(--color-chip-on-ink, #2c1a3d); font-weight: 600; }
+.df.df-chip .df-btn[data-on="true"] svg { color: inherit; }
 
 /* ---------- the calendar ---------- */
 .df-pop { position: fixed; inset: auto; top: 0; left: 0; margin: 0; width: 332px; max-width: calc(100vw - 16px); height: auto; overflow: visible; padding: 12px; box-sizing: border-box; border: 1px solid var(--nd-border); border-radius: 20px; background: var(--nd-surface); color: var(--nd-ink); font-family: inherit; box-shadow: 0 18px 48px -16px rgba(56, 16, 42, 0.28), 0 2px 6px rgba(56, 16, 42, 0.08); animation: df-in 160ms var(--df-ease); }

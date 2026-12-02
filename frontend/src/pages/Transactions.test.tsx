@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { useLocation } from "react-router-dom";
@@ -242,6 +242,17 @@ describe("Transactions", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     await userEvent.click(row(/Transfer to/));
     expect(screen.queryByRole("link", { name: /open this email in gmail/i })).not.toBeInTheDocument();
+    setSessionUser(null);
+  });
+
+  test("Open in Gmail uses the connected Gmail address, not the sign-in email, and falls back to the sign-in email when it is unknown", async () => {
+    setSessionUser({ id: 1, email: "sara.k@gmail.com", displayName: "Sara", gmailAddress: "sara.mail@gmail.com" });
+    installApi([tx({ gmailMessageId: "18c2f0a9b7e1d234" })]);
+    await ready();
+    await userEvent.click(row("Starbucks"));
+    expect(within(detail("Starbucks")).getByRole("link", { name: /open this email in gmail/i })).toHaveAttribute("href", "https://mail.google.com/mail/u/?authuser=sara.mail%40gmail.com#all/18c2f0a9b7e1d234");
+    act(() => setSessionUser({ id: 1, email: "sara.k@gmail.com", displayName: "Sara", gmailAddress: null }));
+    expect(within(detail("Starbucks")).getByRole("link", { name: /open this email in gmail/i })).toHaveAttribute("href", "https://mail.google.com/mail/u/?authuser=sara.k%40gmail.com#all/18c2f0a9b7e1d234");
     setSessionUser(null);
   });
 
@@ -557,13 +568,27 @@ describe("Transactions", () => {
     const dialog = reviewDialog();
     expect(within(dialog).getByText("1 of 10")).toBeInTheDocument();
     const bar = within(dialog).getByRole("progressbar", { name: "Review progress" });
-    expect(bar).toHaveAttribute("aria-valuenow", "0");
-    expect(bar.querySelector("i")).toHaveStyle({ width: "0%" });
+    expect(bar).toHaveAttribute("aria-valuenow", "1");
+    expect(bar).toHaveAttribute("aria-valuemax", "10");
+    expect(bar).toHaveAttribute("aria-valuetext", "1 of 10");
+    expect(bar.querySelectorAll("i")).toHaveLength(10);
+    expect(bar.querySelectorAll("i.past")).toHaveLength(0);
+    expect(bar.querySelectorAll("i.cur")).toHaveLength(1);
+    expect(bar.querySelector("i")).toHaveClass("cur");
     const prev = within(dialog).getByRole("button", { name: "Previous purchase" });
     const next = within(dialog).getByRole("button", { name: "Next purchase" });
     expect(prev).toBeDisabled();
     await userEvent.click(next);
     expect(within(dialog).getByText("2 of 10")).toBeInTheDocument();
+    {
+      const segs = within(dialog).getByRole("progressbar", { name: "Review progress" }).querySelectorAll("i");
+      expect(segs[0]).toHaveClass("past");
+      expect(segs[1]).toHaveClass("cur");
+      expect(segs[2]).not.toHaveClass("past");
+      expect(segs[2]).not.toHaveClass("cur");
+    }
+    expect(within(dialog).queryByRole("button", { name: "Keyboard shortcuts" })).toBeNull();
+    expect(dialog.querySelector("kbd")).toBeNull();
     expect(prev).toBeEnabled();
     await userEvent.click(prev);
     expect(within(dialog).getByText("1 of 10")).toBeInTheDocument();
@@ -574,8 +599,6 @@ describe("Transactions", () => {
     expect(api.writes("POST", "resolve-review")).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "Yes, count it" }));
     await waitFor(() => expect(api.writes("POST", "resolve-review")).toHaveLength(1));
-    await waitFor(() => expect(within(dialog).getByRole("progressbar", { name: "Review progress" })).toHaveAttribute("aria-valuenow", "1"));
-    expect(within(dialog).getByRole("progressbar", { name: "Review progress" }).querySelector("i")).toHaveStyle({ width: "10%" });
   });
 
   test("a failed Yes explains itself inside the card, toasts, and the card stays", async () => {

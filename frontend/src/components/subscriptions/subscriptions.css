@@ -68,7 +68,7 @@ html[data-mode="dark"] .sp { --late: #ff8a63; --k-stream: #ff7d52; --k-music: #5
 .sp .sp-k-wifi{--k:var(--k-wifi)}
 .sp .sp-k-ride{--k:var(--k-ride)}
 .sp .sp-k-wallet{--k:var(--k-wallet)}
-.sp #sp-view>*{animation:sp-enter 360ms var(--ease-out) both}
+.sp #sp-view>*{animation:sp-enter 360ms var(--ease-out) backwards}
 .sp #sp-view>*:nth-child(2){animation-delay:50ms}
 .sp #sp-view>*:nth-child(3){animation-delay:90ms}
 .sp .sp-hero{display:flex;flex-direction:column;gap:clamp(14px,1.5vw,20px);padding:clamp(16px,1.8vw,24px) clamp(18px,2.2vw,32px) clamp(14px,1.4vw,18px);background:linear-gradient(115deg,color-mix(in oklab,var(--accent) 7%,var(--surface)),var(--surface) 62%)}
@@ -335,7 +335,7 @@ html[data-mode="dark"] .sp { --late: #ff8a63; --k-stream: #ff7d52; --k-music: #5
 }
 @media (prefers-reduced-motion:reduce){@keyframes sp-din{from{opacity:0}}
 .sp .sp-r:active,.sp .sp-chip:active,.sp .sp-next:active,.sp .sp-seg button:active,.sp .sp-btn.sp-sm:active{transform:none}
-.sp #sp-view>*{animation:sp-fade 200ms ease both}
+.sp #sp-view>*{animation:sp-fade 200ms ease backwards}
 .sp .sp-split-meter i{transition:none}
 }
 @media (prefers-reduced-motion:reduce) and (max-width:999px){.sp .sp-detail,.sp .sp-detail[data-open=true]{transform:none}
@@ -499,7 +499,7 @@ html[data-mode="dark"] .sp .sp-tc.sp-today .sp-mr{color:var(--name)}
 
 /* ---------- additions for the real page ---------- */
 .sp .sp-view { display: block; }
-.sp .sp-view > * { animation: sp-enter 360ms var(--ease-out) both; }
+.sp .sp-view > * { animation: sp-enter 360ms var(--ease-out) backwards; }
 .sp .sp-view > *:nth-child(2) { animation-delay: 50ms; }
 .sp .sp-view > *:nth-child(3) { animation-delay: 90ms; }
 @media (prefers-reduced-motion: reduce) { .sp .sp-view > * { animation: sp-fade 200ms ease both; } }

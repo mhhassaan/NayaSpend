@@ -63,7 +63,7 @@
   .landing .np-line{bottom:9px}
   .landing .np-walker{bottom:12px}
   .landing .np-ticks{bottom:7px}
-  .landing .np-bubble{font-size:13px;padding:8px 12px}
+  .landing .np-bubble{display:none}
   .landing .np-tag{display:none}
 }
 /* reduced motion: a still runner, nothing loops, instant jumps */

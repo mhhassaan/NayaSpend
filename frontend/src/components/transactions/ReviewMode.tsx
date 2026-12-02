@@ -13,7 +13,7 @@ import { dirOf, dshort, MINUS, monthOf, nameOf, parseProvenance, plural, signed,
 import { cleanEmailText, guessDirection, guessWho, isSenderLike } from "./reviewText";
 
 // Review: a full-screen focus mode over the whole page. One wide card at a time: the email as evidence on the left,
-// the one question and its buttons on the right. "2 of 4" and a slim progress bar sit in the top bar, and Previous /
+// the one question and its buttons on the right. "2 of 4" and a stories-style segmented progress bar sit in the top bar, and Previous /
 // Next arrows flank the card. Everything works with the mouse; keys are a shortcut (Enter yes, N not mine, left
 // arrow later, Esc leaves).
 // It grows out of the strip that opened it and shrinks back into it (one animation, so it can turn around mid-flight).
@@ -21,6 +21,8 @@ import { cleanEmailText, guessDirection, guessWho, isSenderLike } from "./review
 const EASE = "cubic-bezier(.32,.72,0,1)";
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const CARD_MS = 200;
+// More items than this and the stories-style segments would get thinner than ~3px: one continuous bar with a marker instead.
+const MAX_SEGS = 36;
 // The importer's quarantine reasons, in plain words. Anything unrecognised is not shown (it would be jargon).
 const REASON_TEXT: Record<string, string> = {
   "unparseable amount": "We couldn't read the amount on that statement row.",
@@ -95,7 +97,6 @@ export function ReviewMode({ open, items, rows, categories, actions, startKey, o
     setLater((l) => l.filter((x) => x !== k));
     setPos(i);
   }
-  const decided = keys.filter((k) => !byKey.has(k)).length;
   const afterDecision = (item: ReviewItem) => (ok: boolean) => { if (ok) leave(item, "r"); };
   const doLater = () => { if (!live || busy) return; setLater((l) => [...l, live.key]); leave(live, "l"); };
 
@@ -182,32 +183,24 @@ export function ReviewMode({ open, items, rows, categories, actions, startKey, o
           {shown && (
             <>
               <b className="tx-rcount">{place} of {keys.length}</b>
-              {keys.length <= 8 ? (
-                <span className="tx-pips">
-                  {keys.map((k, i) => {
-                    const qi = q.indexOf(k);
-                    const can = qi >= 0 && byKey.has(k) && k !== shown.key;
-                    return (
-                      <button key={k} type="button" className={k === shown.key ? "on" : !byKey.has(k) && !later.includes(k) ? "done" : ""} disabled={!can || busy} aria-label={`Go to purchase ${i + 1}`} aria-current={k === shown.key ? "step" : undefined} onClick={() => go(qi)}>
-                        <i />
-                      </button>
-                    );
-                  })}
-                </span>
-              ) : (
-                <div className="tx-pbar" onClick={seek}>
-                  <div className="tx-ptrack" role="progressbar" aria-label="Review progress" aria-valuemin={0} aria-valuemax={keys.length} aria-valuenow={decided}>
-                    <i style={{ width: `${(decided / keys.length) * 100}%` }} />
+              <div className="tx-prog" onClick={seek}>
+                {keys.length <= MAX_SEGS ? (
+                  <div className="tx-segs" role="progressbar" aria-label="Review progress" aria-valuemin={0} aria-valuemax={keys.length} aria-valuenow={place} aria-valuetext={`${place} of ${keys.length}`}>
+                    {keys.map((k, i) => (
+                      <i key={i === place - 1 ? `${k}:cur` : k} className={i < place - 1 ? "past" : i === place - 1 ? "cur" : ""} />
+                    ))}
                   </div>
-                </div>
-              )}
+                ) : (
+                  <div className="tx-ptrack" role="progressbar" aria-label="Review progress" aria-valuemin={0} aria-valuemax={keys.length} aria-valuenow={place} aria-valuetext={`${place} of ${keys.length}`}>
+                    <i style={{ width: `${(place / keys.length) * 100}%` }} />
+                    <b style={{ left: `${((place - 0.5) / keys.length) * 100}%` }} />
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>
-        <span className="tx-help">
-          <button type="button" className="tx-btn tx-help-b" aria-label="Keyboard shortcuts" aria-describedby="tx-help-tip">?</button>
-          <span id="tx-help-tip" role="tooltip" className="tx-help-tip"><kbd>Enter</kbd> yes · <kbd>N</kbd> not mine · <kbd>←</kbd> later · <kbd>Esc</kbd> done for now</span>
-        </span>
+        <span aria-hidden="true" />
       </div>
       <div className="tx-rhost" aria-live="polite">
         {shown ? (
@@ -327,10 +320,9 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
         : `We found it in ${sourceNoun(t.source)}. It counts in ${month} once you say yes.`;
 
   const notMine = (
-    <button type="button" className="tx-btn tx-rv-no" data-notmine disabled={busy} onClick={() => setSure(true)}>Not mine<kbd aria-hidden="true">N</kbd></button>
+    <button type="button" className="tx-btn tx-rv-no" data-notmine disabled={busy} onClick={() => setSure(true)}>Not mine</button>
   );
-  const later = <button type="button" className="tx-btn tx-rv-later" disabled={busy} onClick={onLater}>Later<kbd aria-hidden="true">←</kbd></button>;
-  const hint = <kbd aria-hidden="true">Enter</kbd>;
+  const later = <button type="button" className="tx-btn tx-rv-later" disabled={busy} onClick={onLater}>Later</button>;
 
   const marks = [
     { kind: "a" as const, pattern: amountPattern(t.amount) },
@@ -395,6 +387,7 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
       </div>
 
       <div className="tx-rv-r">
+        <div className="tx-rv-body">
         <p className="tx-rv-q">{question}</p>
         <p className="tx-rv-why">{why}{reason ? <span className="tx-rvsub">{reason}</span> : null}</p>
 
@@ -443,6 +436,14 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
           </div>
         )}
 
+        {pick && !sure && type === "suggest" && (
+          <div className="tx-pick" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setPick(false); } }}>
+            <CategoryList current={t.category} rows={rows} exceptId={t.id} categories={categories} disabled={busy} autoFocus expandAs="popover" onPick={(c) => void run(actions.confirmIn(t, c))} />
+          </div>
+        )}
+        {error && <p className="tx-err" role="alert">{error}</p>}
+        </div>
+
         {sure ? (
           <div className="tx-rv-sure" role="group" aria-label="Remove this purchase">
             <p>Remove this purchase? It won’t count anywhere, and it can’t be brought back from here.</p>
@@ -456,14 +457,14 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
             {isForm && (
               <>
                 <button type="button" className="tx-btn primary" data-primary data-autofocus={type === "confirm" ? "" : undefined} disabled={busy || signedCents === null} onClick={save}>
-                  {type === "amount" || dirty ? "Save and next" : "Yes, count it"}{hint}
+                  {type === "amount" || dirty ? "Save and next" : "Yes, count it"}
                 </button>
                 {notMine}{later}
               </>
             )}
             {type === "suggest" && sugCat && (
               <>
-                <button type="button" className="tx-btn primary" data-primary data-autofocus disabled={busy} onClick={() => void run(actions.confirmIn(t, sugCat))}>Use {sugCat}{hint}</button>
+                <button type="button" className="tx-btn primary" data-primary data-autofocus disabled={busy} onClick={() => void run(actions.confirmIn(t, sugCat))}>Use {sugCat}</button>
                 <button type="button" className="tx-btn" aria-expanded={pick} disabled={busy} onClick={() => setPick((o) => !o)}>Pick another</button>
                 {notMine}{later}
               </>
@@ -477,12 +478,6 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
           </div>
         )}
 
-        {pick && !sure && type === "suggest" && (
-          <div className="tx-pick" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setPick(false); } }}>
-            <CategoryList current={t.category} rows={rows} exceptId={t.id} categories={categories} disabled={busy} autoFocus expandAs="popover" onPick={(c) => void run(actions.confirmIn(t, c))} />
-          </div>
-        )}
-        {error && <p className="tx-err" role="alert">{error}</p>}
       </div>
     </article>
   );

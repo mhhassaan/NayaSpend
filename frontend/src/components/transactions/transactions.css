@@ -240,23 +240,17 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-rhead { display: grid; justify-items: center; gap: 2px; min-width: 0; }
 .tx .tx-rhead .tx-label { font: 500 13px var(--font-body); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .tx .tx-rcount { font: 500 24px var(--font-display); letter-spacing: -0.03em; white-space: nowrap; }
-.tx .tx-pbar { width: min(320px, 56vw); padding: 9px 0; cursor: pointer; }
-.tx .tx-ptrack { height: 6px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.tx .tx-prog { width: 100%; max-width: 320px; min-width: 0; padding: 9px 0; cursor: pointer; }
+.tx .tx-segs { display: flex; gap: 2px; height: 6px; }
+.tx .tx-segs i { position: relative; flex: 1 1 0; min-width: 3px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.tx .tx-segs i.past::after, .tx .tx-segs i.cur::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--accent); transform-origin: left center; }
+.tx .tx-segs i.cur::after { animation: tx-seg-in 300ms var(--ease-out) both; }
+@keyframes tx-seg-in { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .tx .tx-segs i.cur::after { animation: none; } }
+.tx .tx-ptrack { position: relative; height: 6px; border-radius: 99px; background: var(--track); }
 .tx .tx-ptrack i { display: block; height: 100%; border-radius: 99px; background: var(--accent); transition: width 260ms var(--ease-out); }
-.tx .tx-pips { display: flex; gap: 4px; }
-.tx .tx-pips button { padding: 9px 3px; cursor: pointer; }
-.tx .tx-pips button:disabled { cursor: default; }
-.tx .tx-pips i { display: block; width: clamp(22px, 5vw, 36px); height: 6px; border-radius: 99px; background: var(--track); transition: background-color 200ms ease; }
-.tx .tx-pips .on i { background: var(--accent); }
-.tx .tx-pips .done i { background: var(--chip-on); }
-.tx .tx-help { position: relative; justify-self: end; }
-.tx .tx-rtop .tx-help-b { width: 48px; padding: 0; border-radius: 99px; font-size: 18px; color: var(--muted); }
-.tx .tx-help-tip { position: absolute; top: calc(100% + 8px); right: 0; z-index: 3; width: max-content; max-width: min(340px, calc(100vw - 28px)); padding: 10px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 12px 30px -12px var(--shadow); font-size: 13.5px; color: var(--muted); line-height: 1.7; opacity: 0; visibility: hidden; transition: opacity 140ms ease, visibility 140ms; pointer-events: none; }
-.tx .tx-help:hover .tx-help-tip, .tx .tx-help:focus-within .tx-help-tip { opacity: 1; visibility: visible; }
-.tx .tx-help-tip kbd, .tx .tx-review .tx-btn kbd { padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); font: inherit; font-size: 12px; color: var(--muted); }
-.tx .tx-review .tx-btn kbd { margin-left: 4px; font-weight: 500; }
-.tx .tx-review .tx-btn.primary kbd { border-color: color-mix(in oklab, var(--nd-accent-ink) 40%, transparent); background: transparent; color: inherit; opacity: 0.85; }
-@media (hover: none) { .tx .tx-review .tx-btn kbd, .tx .tx-help { display: none; } }
+.tx .tx-ptrack b { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 99px; background: var(--accent); box-shadow: 0 0 0 3px var(--surface); transition: left 260ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .tx .tx-ptrack i, .tx .tx-ptrack b { transition: none; } }
 
 .tx .tx-rhost { flex: 1; min-height: 0; padding: 12px clamp(12px, 2.5vw, 32px) max(18px, env(safe-area-inset-bottom)); display: grid; overflow: auto; overscroll-behavior: contain; }
 .tx .tx-rstage { width: min(1200px, 100%); height: min(760px, calc(100dvh - 110px)); margin: 0 auto; align-self: center; display: grid; grid-template-columns: 68px minmax(0, 1fr) 68px; gap: clamp(8px, 1.4vw, 20px); align-items: center; }
@@ -276,6 +270,8 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-rv.out-l { transform: translateX(-70px) rotate(-4deg); opacity: 0; pointer-events: none; }
 .tx .tx-rv-l { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 22px; padding: clamp(22px, 3vw, 40px); overflow: hidden; background: color-mix(in oklab, var(--accent) 4%, var(--bg)); border-right: 1px solid var(--line); }
 .tx .tx-rv-r { min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: flex-start; gap: 14px; padding: clamp(22px, 2.2vw, 32px) clamp(22px, 3vw, 40px); overflow: hidden; }
+.tx .tx-rv-r > * { flex: none; }
+.tx .tx-rv-r > .tx-rv-body { flex: 1 1 auto; }
 .tx .tx-rv-top { flex: none; display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 16px; align-items: center; }
 .tx .tx-rv-art > img { width: 56px; height: 56px; border-radius: 16px; object-fit: cover; display: block; }
 .tx .tx-rv-id { min-width: 0; }
@@ -300,23 +296,26 @@ html.tx-lock { overflow: hidden; }
 @media (max-width: 899px) {
   .tx .tx-rhost { align-content: start; }
   .tx .tx-rstage { height: auto; grid-template-columns: 1fr 1fr; grid-template-areas: "card card" "prev next"; gap: 12px; align-items: stretch; }
-  .tx .tx-stk { grid-area: card; height: max(640px, calc(100dvh - 210px)); padding-bottom: 0; }
+  .tx .tx-stk { grid-area: card; height: max(440px, calc(100dvh - 196px)); padding-bottom: 0; }
   .tx .tx-back1, .tx .tx-back2 { display: none; }
   .tx .tx-rnav { width: auto; height: auto; min-height: 56px; border-radius: 16px; }
   .tx .tx-rnav.prev { grid-area: prev; } .tx .tx-rnav.next { grid-area: next; }
   .tx .tx-rnav span { position: static; width: auto; height: auto; clip-path: none; }
-  .tx .tx-rv { height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(180px, 1fr); }
-  .tx .tx-rv-r { order: -1; max-height: 70%; padding-bottom: 8px; }
+  .tx .tx-rv { height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(88px, 20%); }
+  /* the question and form scroll inside this column; the actions stay in a footer at its bottom, never over the fields */
+  .tx .tx-rv-r { order: -1; min-height: 0; max-height: none; padding-bottom: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .tx .tx-rv-r > * { flex: none; }
   .tx .tx-rv-l { border-right: 0; border-top: 1px solid var(--line); border-radius: 0 0 32px 32px; }
 }
 @media (max-width: 600px) {
   .tx .tx-rtop { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .tx .tx-rtop .tx-btn:not(.tx-help-b) { padding: 0 14px 0 10px; font-size: 14px; }
+  .tx .tx-rtop .tx-btn { padding: 0 14px 0 10px; font-size: 14px; }
   .tx .tx-rhost { padding: 8px 0 max(14px, env(safe-area-inset-bottom)); }
   .tx .tx-rstage { gap: 10px; padding: 0 12px; }
   .tx .tx-rv { border-radius: 24px; }
   .tx .tx-rv-l { border-radius: 0 0 24px 24px; }
-  .tx .tx-rv-acts .tx-btn { flex: 1 1 100%; }
+  .tx .tx-rv-acts .tx-btn { flex: 1 1 0; padding: 0 12px; }
+  .tx .tx-rv-acts .tx-btn.primary { flex: 1 1 100%; }
 }
 .tx .tx-rv-sure p { margin: 0 0 12px; font-size: 15px; color: var(--muted); text-wrap: pretty; }
 .tx .tx-pair { display: grid; gap: 8px; }
@@ -347,9 +346,26 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-fld > input { min-height: 48px; padding: 0 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--ink); font: 500 16px var(--font-body); }
 .tx .tx-fld > input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
 /* The actions sit below the form as a normal row at the bottom of the column (not pinned over it). */
-.tx .tx-rv-r .tx-rv-acts { flex: none; margin-top: auto; padding-top: 10px; }
-.tx .tx-rv-r .tx-rvform { flex: 0 1 auto; min-height: 0; }
+/* Desktop: the question and form scroll in .tx-rv-body; the actions are a footer below it, so nothing ever sits under them. */
+.tx .tx-rv-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 14px; margin: 0 -8px; padding: 0 8px 18px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.tx .tx-rv-body > * { flex: none; }
+.tx .tx-rv-r .tx-rv-acts, .tx .tx-rv-r .tx-rv-sure { flex: none; margin-top: 0; padding-top: 4px; }
+.tx .tx-rv-r .tx-rvform { flex: none; }
 .tx .tx-rv-r .tx-rv-acts .tx-btn { min-height: 54px; }
+/* wide enough for one row of actions: it frees a row for the form */
+@media (min-width: 1200px) and (min-width: 900px) {
+  .tx .tx-rv-r .tx-rv-acts { flex-wrap: nowrap; gap: 10px; }
+  .tx .tx-rv-r .tx-rv-acts .tx-btn { padding: 0 14px; }
+  .tx .tx-rv-r .tx-rv-acts .tx-btn.primary { flex: 1.6 1 auto; }
+  .tx .tx-rv-r .tx-rv-acts .tx-rv-no, .tx .tx-rv-r .tx-rv-acts .tx-rv-later { flex: 1 1 auto; }
+}
+@media (max-width: 899px) {
+  .tx .tx-rv-r .tx-rvform { flex: none; padding-bottom: 16px; }
+  .tx .tx-rv-body { display: contents; }
+  .tx .tx-rv-r .tx-rv-acts { position: sticky; bottom: 0; z-index: 2; margin: auto -6px 0; padding: 10px 6px max(10px, env(safe-area-inset-bottom)); background: linear-gradient(to bottom, transparent, var(--surface) 10px); }
+  .tx .tx-rv-r .tx-rv-acts .tx-btn { min-height: 44px; font-size: 16px; }
+  .tx .tx-rv-r .tx-rv-acts .tx-btn.primary { min-height: 52px; }
+}
 .tx .tx-done { grid-row: 2; align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
 .tx .tx-done p { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: 26px; letter-spacing: -0.025em; }
 .tx .tx-done .tx-eart { width: 140px; height: 140px; }
@@ -376,13 +392,10 @@ html.tx-lock { overflow: hidden; }
   .tx .tx-lhead { padding: 12px 12px 10px; }
   .tx .tx-sug { left: 12px; right: 12px; }
   .tx .tx-foot { margin-left: 12px; margin-right: 12px; }
-  .tx .nd-acts { width: 100%; justify-content: flex-start; }
-  .tx .nd-acts .nd-btn.is-primary { margin-left: auto; }
   .tx .tx-rv-top { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; }
   .tx .tx-rv-art > img { width: 48px; height: 48px; }
   .tx .tx-rv-art .ml { width: 48px; height: 48px; }
 }
-@media (max-width: 420px) { .tx .nd-acts .nd-btn.is-primary { padding: 0 14px; } }
 
 /* ---------- first run ---------- */
 .tx .tx-first { display: grid; grid-template-columns: minmax(280px, 44fr) minmax(0, 56fr); overflow: clip; }
