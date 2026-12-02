@@ -195,6 +195,7 @@ The full runbook is in [`DEPLOYMENT.md`](DEPLOYMENT.md). In short:
 - **Frontend:** Cloudflare Pages builds from Git (root `frontend`, output `dist`). `main` is production and other branches get preview builds.
 - **API:** the Worker's Git build runs `npx wrangler@4 d1 migrations apply nayaspend --remote && npx wrangler@4 deploy` on every push to `main`, so migrations ship with the code. A separate dev Worker does the same for `dev` against its own database.
 - Worker secrets live in Cloudflare and are untouched by deploys. Resend email templates are published separately with `npm run email:templates`.
+- Merchant logos live in R2 (`nayaspend-logos`, `nayaspend-logos-dev`) because NayaPay blocks Workers; fill them from your PC with `npm run logos:seed` (see "R2 logo store" in `DEPLOYMENT.md`).
 - GitHub Actions only runs checks. It does not deploy.
 
 ## Design notes

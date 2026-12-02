@@ -22,6 +22,13 @@ binding = "DB"
 database_name = "nayaspend"
 database_id = "7c683cc8-ebe2-471f-8ffe-9a53393661c0"
 
+# R2 logo store: NayaPay refuses requests from Cloudflare Workers, so each merchant
+# logo is stored once here (filled by `npm run logos:seed`, see DEPLOYMENT.md) and
+# served to every user by routes/logos.ts.
+[[r2_buckets]]
+binding = "LOGOS"
+bucket_name = "nayaspend-logos"
+
 # Capture Scheduler retry queue: on a Gmail API failure, a retry message
 # is enqueued with a delaySeconds of 60/300/900 (1/5/15 min) instead of
 # an in-process sleep, since a single Worker invocation has a bounded
@@ -72,6 +79,10 @@ DEEPSEEK_MODEL = "deepseek-flash"
 binding = "DB"
 database_name = "nayaspend-dev"
 database_id = "63d7c0d0-2622-4839-8460-61d2f27bc292"
+
+[[env.dev.r2_buckets]]
+binding = "LOGOS"
+bucket_name = "nayaspend-logos-dev"
 
 [[env.dev.queues.producers]]
 queue = "capture-retry-dev"

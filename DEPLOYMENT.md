@@ -118,6 +118,26 @@ Dev config lives in `backend/wrangler.toml` under `[env.dev]` (deploy by hand wi
 
 **Migrations are the one thing that does not roll back.** They apply to the production database on every deploy of `main`, so a migration always reaches the dev database first (on a `dev` deploy) and gets checked there before the release merge.
 
+## R2 logo store
+NayaPay refuses requests that come from Cloudflare Workers, so the Worker cannot fetch merchant logos itself. Each logo is stored once in Cloudflare R2 and served to every user by `GET /logos?f=<fileId>`.
+
+| | Bucket | Binding |
+|---|---|---|
+| Production | `nayaspend-logos` | `LOGOS` (top level of `backend/wrangler.toml`) |
+| Dev | `nayaspend-logos-dev` | `LOGOS` (`[env.dev]`) |
+
+**Serving order:** Workers cache -> R2 -> NayaPay (works only when NayaPay allows it). A NayaPay success is copied into R2. A failure leaves an empty marker object `missing/<fileId>` in the bucket and the request answers 404 (the app shows its placeholder). Without the `LOGOS` binding the route behaves as before.
+
+**Seeding (run on your PC, where NayaPay answers).** Needs `npx wrangler login` once. From `backend/`:
+```bash
+npm run logos:seed -- --dry-run                  # production: what would be uploaded
+npm run logos:seed                               # production: upload
+npm run logos:seed -- --env dev --dry-run        # dev bucket and database
+```
+Flags: `--env dev|prod` (default `prod`), `--dry-run`, `--limit N`, `--force` (re-upload ids already in the bucket). The script reads the distinct `logo_file_id` values from D1 (`--remote`), skips ids already in the bucket, validates each id, downloads it from NayaPay (PNG, at most 200 KB), uploads it with `wrangler r2 object put`, and prints counts only. It uses 2 workers with a short pause between downloads.
+
+**When to re-run:** after the first deploy, and any time new merchants have appeared (new capture or a statement import), for example weekly or when logos show the placeholder. It is safe to repeat. `wrangler r2 object` cannot list a bucket, so the `missing/` markers are visible in the Cloudflare dashboard (R2 -> bucket -> `missing/`) but the script relies on the D1 list.
+
 ## Known follow-ups
 - Notification emails are sent from `alerts@nayaspend.app` (domain verified in Resend); `EMAIL_FROM` in `backend/wrangler.toml` sets it (see Email templates above).
 - No `og:image` yet: add a 1200x630 image and `<meta property="og:image">` for link previews.

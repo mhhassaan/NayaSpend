@@ -5,5 +5,6 @@ declare module "cloudflare:test" {
     DB: D1Database;
     TEST_MIGRATIONS: D1Migration[];
     CAPTURE_RETRY_QUEUE: Queue;
+    LOGOS?: R2Bucket;
   }
 }

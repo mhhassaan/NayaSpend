@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { requireAuth, type AuthUser } from "../middleware/auth";
 import { legacyError, requestErrorHandler } from "../errors";
+
+/** Why a logo could not be served: upstream facts only (the file id is a public NayaPay asset path). */
+function logUnavailable(fileId: string, reason: string) {
+  console.warn(JSON.stringify({ scope: "logos.upstream", fileId, reason }));
+}
 import { isValidLogoFileId } from "../adapters/nayapayLogo";
 import type { ConfigEnv } from "../config";
 
@@ -17,6 +22,25 @@ function pngResponse(body: ArrayBuffer): Response {
   return new Response(body, { headers: { "Content-Type": "image/png", "Cache-Control": CACHE_CONTROL, "X-Content-Type-Options": "nosniff" } });
 }
 
+type LogoContext = { readonly executionCtx: { waitUntil(p: Promise<unknown>): void } };
+
+/** Runs a side effect after the response; never lets it fail the request. */
+function background(c: LogoContext, work: Promise<unknown>) {
+  const safe = work.catch(() => undefined);
+  try { c.executionCtx.waitUntil(safe); } catch { /* no execution context in tests */ }
+}
+
+/** Leaves `missing/<fileId>` in R2 so the seed script / owner can see what upstream refused. */
+function recordMiss(c: LogoContext, bucket: R2Bucket | undefined, fileId: string) {
+  if (!bucket) return;
+  try { background(c, bucket.put(`missing/${fileId}`, "", { customMetadata: { at: new Date().toISOString() } })); } catch { /* recording must never fail the request */ }
+}
+
+function remember(c: LogoContext, cache: Cache | undefined, cacheKey: Request, response: Response): Response {
+  if (cache) background(c, cache.put(cacheKey, response.clone()));
+  return response;
+}
+
 export const logosRoutes = new Hono<{ Bindings: ConfigEnv; Variables: { user: AuthUser } }>()
   .onError(requestErrorHandler)
   .use(requireAuth)
@@ -29,16 +53,39 @@ export const logosRoutes = new Hono<{ Bindings: ConfigEnv; Variables: { user: Au
     const cacheKey = new Request(`https://logos.nayaspend.invalid/${fileId}`);
     try { const hit = await cache?.match(cacheKey); if (hit) return hit; } catch { /* cache is an optimisation only */ }
 
+    // R2 logo store: the durable copy, filled by the seed script and by upstream successes below.
+    const bucket = c.env?.LOGOS;
+    if (bucket) {
+      try {
+        const stored = await bucket.get(fileId);
+        if (stored) {
+          const body = await stored.arrayBuffer();
+          if (body.byteLength > 0) return remember(c, cache, cacheKey, pngResponse(body));
+        }
+      } catch { /* R2 is an optimisation here: fall through to upstream */ }
+    }
+
     let upstream: Response;
     try { upstream = await fetch(upstreamUrl(fileId), { redirect: "error" }); }
-    catch { return legacyError(c, "Logo not available.", 404, "logo_unavailable"); }
+    catch (err) {
+      logUnavailable(fileId, `fetch failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
+      recordMiss(c, bucket, fileId);
+      return legacyError(c, "Logo not available.", 404, "logo_unavailable");
+    }
     const type = upstream.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
     const declared = Number(upstream.headers.get("Content-Length") ?? 0);
-    if (!upstream.ok || type !== "image/png" || declared > MAX_LOGO_BYTES) return legacyError(c, "Logo not available.", 404, "logo_unavailable");
+    if (!upstream.ok || type !== "image/png" || declared > MAX_LOGO_BYTES) {
+      logUnavailable(fileId, `upstream ${upstream.status} type=${type ?? "none"} length=${declared}`);
+      recordMiss(c, bucket, fileId);
+      return legacyError(c, "Logo not available.", 404, "logo_unavailable");
+    }
     const body = await upstream.arrayBuffer();
-    if (body.byteLength === 0 || body.byteLength > MAX_LOGO_BYTES) return legacyError(c, "Logo not available.", 404, "logo_unavailable");
+    if (body.byteLength === 0 || body.byteLength > MAX_LOGO_BYTES) {
+      logUnavailable(fileId, `body ${body.byteLength} bytes`);
+      recordMiss(c, bucket, fileId);
+      return legacyError(c, "Logo not available.", 404, "logo_unavailable");
+    }
 
-    const response = pngResponse(body);
-    try { c.executionCtx.waitUntil(cache?.put(cacheKey, response.clone()) ?? Promise.resolve()); } catch { /* no execution context in tests */ }
-    return response;
+    if (bucket) background(c, bucket.put(fileId, body, { httpMetadata: { contentType: "image/png" } }));
+    return remember(c, cache, cacheKey, pngResponse(body));
   });

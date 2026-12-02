@@ -7,7 +7,8 @@ import { RAW_EMAILS } from "./fixtures/rawEmails";
 import { loadRawEmail, getMessageFromJson, syntheticGmailJson } from "./helpers/gmailRaw";
 import { seedUserAndSession } from "./helpers/authedRequest";
 
-const routeEnv = env as unknown as Parameters<typeof logosRoutes.request>[2];
+// No R2 binding by default (the real miniflare R2 locks sqlite files on Windows); the "R2 logo store" tests inject a fake.
+const routeEnv = { ...env, LOGOS: undefined } as unknown as Parameters<typeof logosRoutes.request>[2];
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 describe("logo fileId extraction", () => {
@@ -56,7 +57,10 @@ describe("logo fileId extraction", () => {
     expect((await loadRawEmail("received-money")).logoFileId).toBe("UPLOAD_DIRECTORY/BANKICONS/UNIL.png");
     expect((await loadRawEmail("spend-pos-golahore")).logoFileId ?? null).toBeNull();
     expect((await loadRawEmail("failed-transaction")).logoFileId ?? null).toBeNull();
-    expect(Object.keys(RAW_EMAILS)).toHaveLength(12);
+    expect((await loadRawEmail("bill-paid")).logoFileId).toBe("UPLOAD_DIRECTORY/MERCHANT/ROUND/5ecf8447a1bc536926c9d86c.png");
+    expect((await loadRawEmail("traffic-challan")).logoFileId).toBe("UPLOAD_DIRECTORY/MERCHANT/ROUND/65a7abe5ebe50a24409df2f2.png");
+    expect((await loadRawEmail("refund")).logoFileId ?? null).toBeNull(); // its only image is NayaPay chrome (EMAILASSETS)
+    expect(Object.keys(RAW_EMAILS)).toHaveLength(15);
   });
 
   test("a plain-text-only message has no logo", async () => {
@@ -70,6 +74,8 @@ describe("GET /logos proxy", () => {
   beforeEach(async () => {
     ({ cookie } = await seedUserAndSession(drizzle(env.DB)));
     vi.unstubAllGlobals();
+    // The Workers cache is stubbed: real cache writes lock miniflare's sqlite files on Windows and break storage isolation.
+    vi.stubGlobal("caches", { default: { match: async () => undefined, put: async () => undefined } });
   });
   const get = (query: string, auth: string | null = cookie) => logosRoutes.request(`/${query}`, { headers: auth ? { Cookie: auth } : {} }, routeEnv);
   const png = (headers: Record<string, string> = {}, status = 200, body: BodyInit = PNG) => new Response(body, { status, headers: { "Content-Type": "image/png", ...headers } });
@@ -114,6 +120,83 @@ describe("GET /logos proxy", () => {
       const res = await get(`?f=UPLOAD_DIRECTORY/BANKICONS/FAIL_${name.toUpperCase()}.png`);
       expect(res.status, name).toBe(404);
     }
+  });
+
+  describe("R2 logo store", () => {
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => { pending.push(p); }, passThroughOnException() {} } as unknown as ExecutionContext;
+    const getWith = (query: string, bindings: Record<string, unknown>) =>
+      logosRoutes.request(`/${query}`, { headers: { Cookie: cookie } }, { ...(routeEnv as object), LOGOS: fakeR2, ...bindings } as typeof routeEnv, ctx);
+    // In-memory R2 stand-in (miniflare's R2 sqlite files lock on Windows and break storage isolation).
+    const store = new Map<string, { body: ArrayBuffer; contentType?: string }>();
+    const fakeR2 = {
+      get: async (k: string) => { const o = store.get(k); return o ? { arrayBuffer: async () => o.body, httpMetadata: { contentType: o.contentType } } : null; },
+      head: async (k: string) => (store.has(k) ? {} : null),
+      put: async (k: string, v: ArrayBuffer | Uint8Array | string, o?: { httpMetadata?: { contentType?: string } }) => {
+        store.set(k, { body: typeof v === "string" ? new TextEncoder().encode(v).buffer as ArrayBuffer : (v instanceof Uint8Array ? v.slice().buffer : v), contentType: o?.httpMetadata?.contentType });
+      },
+    };
+    beforeEach(() => { store.clear(); });
+    const settle = async () => { await Promise.all(pending.splice(0)); };
+
+    test("an R2 hit is served without calling upstream", async () => {
+      const id = "UPLOAD_DIRECTORY/THIRDPARTY/ROUND/r2hit.png";
+      await fakeR2.put(id, PNG);
+      const fetchSpy = vi.fn(async () => png());
+      vi.stubGlobal("fetch", fetchSpy);
+      const res = await getWith(`?f=${id}`, {});
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("image/png");
+      expect(res.headers.get("Cache-Control")).toContain("max-age=31536000");
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(PNG);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    test("an R2 miss with upstream ok stores the logo and serves it", async () => {
+      const id = "UPLOAD_DIRECTORY/THIRDPARTY/ROUND/r2store.png";
+      vi.stubGlobal("fetch", vi.fn(async () => png()));
+      const res = await getWith(`?f=${id}`, {});
+      expect(res.status).toBe(200);
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(PNG);
+      await settle();
+      const stored = await fakeR2.get(id);
+      expect(new Uint8Array(await stored!.arrayBuffer())).toEqual(PNG);
+      expect(stored!.httpMetadata.contentType).toBe("image/png");
+    });
+
+    test("an upstream failure records a missing/ marker and returns 404", async () => {
+      const id = "UPLOAD_DIRECTORY/THIRDPARTY/ROUND/r2gone.png";
+      vi.stubGlobal("fetch", vi.fn(async () => png({}, 403)));
+      const res = await getWith(`?f=${id}`, {});
+      expect(res.status).toBe(404);
+      await settle();
+      expect(await fakeR2.head(`missing/${id}`)).not.toBeNull();
+      expect(await fakeR2.head(id)).toBeNull();
+    });
+
+    test("a failing R2 never breaks the request", async () => {
+      const broken = { get: async () => { throw new Error("r2 down"); }, put: async () => { throw new Error("r2 down"); } };
+      vi.stubGlobal("fetch", vi.fn(async () => png()));
+      expect((await getWith("?f=UPLOAD_DIRECTORY/THIRDPARTY/ROUND/r2broken.png", { LOGOS: broken })).status).toBe(200);
+      vi.stubGlobal("fetch", vi.fn(async () => png({}, 404)));
+      expect((await getWith("?f=UPLOAD_DIRECTORY/THIRDPARTY/ROUND/r2broken2.png", { LOGOS: broken })).status).toBe(404);
+      await settle();
+    });
+
+    test("without the LOGOS binding it behaves as before", async () => {
+      const fetchSpy = vi.fn(async () => png());
+      vi.stubGlobal("fetch", fetchSpy);
+      const res = await getWith("?f=UPLOAD_DIRECTORY/THIRDPARTY/ROUND/nobinding.png", { LOGOS: undefined });
+      expect(res.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    test("an invalid id never touches R2", async () => {
+      const bucket = { get: vi.fn(), put: vi.fn() };
+      expect((await getWith("?f=UPLOAD_DIRECTORY/BANKICONS/../../etc.png", { LOGOS: bucket })).status).toBe(400);
+      expect(bucket.get).not.toHaveBeenCalled(); expect(bucket.put).not.toHaveBeenCalled();
+    });
   });
 
   test("does not follow redirects off the fixed host", async () => {
