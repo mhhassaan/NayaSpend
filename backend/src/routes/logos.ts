@@ -7,7 +7,7 @@ function logUnavailable(fileId: string, reason: string) {
   console.warn(JSON.stringify({ scope: "logos.upstream", fileId, reason }));
 }
 import { isValidLogoFileId } from "../adapters/nayapayLogo";
-import type { ConfigEnv } from "../config";
+import type { ConfigEnv, LogoBucket } from "../config";
 
 const MAX_LOGO_BYTES = 200 * 1024;
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -31,7 +31,7 @@ function background(c: LogoContext, work: Promise<unknown>) {
 }
 
 /** Leaves `missing/<fileId>` in R2 so the seed script / owner can see what upstream refused. */
-function recordMiss(c: LogoContext, bucket: R2Bucket | undefined, fileId: string) {
+function recordMiss(c: LogoContext, bucket: LogoBucket | undefined, fileId: string) {
   if (!bucket) return;
   try { background(c, bucket.put(`missing/${fileId}`, "", { customMetadata: { at: new Date().toISOString() } })); } catch { /* recording must never fail the request */ }
 }
