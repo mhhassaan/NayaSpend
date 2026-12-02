@@ -20,7 +20,7 @@ export type ConfigEnv = {
   /** "live" or "dev"; shown in owner emails. */
   ENV_NAME?: string;
   /** R2 bucket holding NayaPay logo images (see routes/logos.ts). Absent in tests/old environments. */
-  LOGOS?: R2Bucket;
+  LOGOS?: LogoBucket;
 };
 
 export type AppConfig = {
@@ -85,3 +85,14 @@ export function loadConfig(env: Partial<ConfigEnv>, keys: readonly (typeof REQUI
     frontendBaseUrl: env.FRONTEND_BASE_URL as string,
   };
 }
+
+/**
+ * The slice of an R2 bucket the logo route uses. Declared here instead of the Workers global
+ * `R2Bucket` because the frontend's type-check also reads this file and has no Workers types.
+ * The real binding satisfies it.
+ */
+export interface LogoBucket {
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  put(key: string, value: ArrayBuffer | string, options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
+}
+
