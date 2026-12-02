@@ -19,6 +19,8 @@ export type ConfigEnv = {
   APP_URL?: string;
   /** "live" or "dev"; shown in owner emails. */
   ENV_NAME?: string;
+  /** R2 bucket holding NayaPay logo images (see routes/logos.ts). Absent in tests/old environments. */
+  LOGOS?: R2Bucket;
 };
 
 export type AppConfig = {

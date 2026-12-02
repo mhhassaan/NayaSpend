@@ -19,6 +19,11 @@ export const byNewest = (a: Transaction, b: Transaction) => b.date.localeCompare
 // Statement descriptions can carry account numbers: masked everywhere this page shows a name.
 export const nameOf = (t: Transaction) => (t.source === "statement_import" ? maskAccountNumbers(t.vendorRaw) : t.vendorRaw);
 
+/** The mailbox the emails were read from: the connected Gmail address, else the sign-in email (a Google sign-in is usually the same inbox). */
+export function mailboxOf(user: { email: string; gmailAddress?: string | null } | null | undefined): string | undefined {
+  return user?.gmailAddress || user?.email || undefined;
+}
+
 /**
  * The original email in Gmail. Only the message id and the account's address go to Google; opening it needs that
  * Google sign-in, so nobody else can read it. authuser picks the right inbox when several Google accounts are signed in.

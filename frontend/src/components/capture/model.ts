@@ -33,7 +33,7 @@ export function backfillSummary(totals: BackfillTotals): string {
 }
 
 /** The subjects the server looks for. Mirrors NAYAPAY_QUERY in backend/src/adapters/gmailClient.ts (a test keeps them in step). */
-export const SUBJECTS = ["You spent", "You sent", "You got", "You subscribed", "You topped up", "You recharged", "Cash withdrawal", "reversed", "Card Authorization"];
+export const SUBJECTS = ["You spent", "You sent", "You got", "You subscribed", "You topped up", "You recharged", "Cash withdrawal", "reversed", "Card Authorization", "You paid", "Refund for your transaction"];
 export const STALE_HOURS = 30;
 export const WINDOW_DAYS = 14;
 

@@ -26,10 +26,6 @@ function failingClient(): GmailClient {
     getMessage: async () => {
       throw new Error("unused");
     },
-    listHistory: async () => {
-      throw new Error("unused");
-    },
-    getCurrentHistoryId: async () => "unused",
   };
 }
 
@@ -46,10 +42,6 @@ describe("runCaptureScheduler", () => {
       getMessage: async () => {
         throw new Error("unused");
       },
-      listHistory: async () => {
-        throw new Error("unused");
-      },
-      getCurrentHistoryId: async () => "unused",
     };
     const queue = fakeQueue();
 
@@ -130,10 +122,6 @@ describe("runCaptureScheduler", () => {
     const client: GmailClient = {
       listMessages: async () => ({ messages: [{ id: "m-clean" }] }),
       getMessage: async () => cleanTransactionEmail,
-      listHistory: async () => {
-        throw new Error("unused");
-      },
-      getCurrentHistoryId: async () => "unused",
     };
     const queue = fakeQueue();
 
@@ -157,10 +145,6 @@ describe("runCaptureScheduler", () => {
       getMessage: async () => {
         throw new Error("unused");
       },
-      listHistory: async () => {
-        throw new Error("unused");
-      },
-      getCurrentHistoryId: async () => "unused",
     };
     const queue = fakeQueue();
 

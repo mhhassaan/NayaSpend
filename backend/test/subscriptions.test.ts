@@ -87,8 +87,7 @@ describe("subscriptions routes", () => {
   });
   test("rescan returns paged results using fake Gmail only", async () => {
     const email = authorizationEmail();
-    const client: GmailClient = { listMessages: vi.fn(async () => ({ messages: [{ id: email.id }], nextPageToken: "next" })), getMessage: async () => email,
-      getCurrentHistoryId: async () => "100", listHistory: async () => ({ addedMessageIds: [], newHistoryId: "100" }) };
+    const client: GmailClient = { listMessages: vi.fn(async () => ({ messages: [{ id: email.id }], nextPageToken: "next" })), getMessage: async () => email };
     vi.mocked(getGmailClient).mockResolvedValue(client);
     const res = await request("/rescan", "POST", { pageToken: "previous" });
     expect(await res.json()).toEqual({ fetched: 1, newAuthorizations: 1, nextPageToken: "next" });

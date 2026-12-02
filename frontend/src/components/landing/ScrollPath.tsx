@@ -106,7 +106,15 @@ export function ScrollPath({ reduce, lenis }: { reduce: boolean; lenis: RefObjec
     let raf = 0, lastT = 0, lastY = window.scrollY, v = 0, walking = false, facing = 1, lastTick = -1, lastPct = -1, lastIdx = -1, lastCount = 0;
     let hideTimer = 0, pending = false, hoverIdx = -1;
 
-    const showBubble = (ms: number) => { setBubbleOn(true); window.clearTimeout(hideTimer); hideTimer = window.setTimeout(() => setBubbleOn(false), ms); };
+    // Phones keep the runner's own reaction and no bubble (it would sit on the section heading). Elsewhere a bubble is
+    // skipped while the section's heading is up under the path, where the bubble hangs.
+    const phone = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width:768px)").matches;
+    const coversHeading = () => {
+      const el = document.getElementById(SECTIONS[lastIdx]?.id ?? "");
+      const top = el ? el.getBoundingClientRect().top : 9999;
+      return top > off - 40 && top < off + 110;
+    };
+    const showBubble = (ms: number) => { if (phone() || coversHeading()) return; setBubbleOn(true); window.clearTimeout(hideTimer); hideTimer = window.setTimeout(() => setBubbleOn(false), ms); };
     const place = () => {
       const bw = bubble.offsetWidth || 160, cx = L + x.x * (R - L), bx = clamp(cx - bw / 2, 8, vw - bw - 8);
       bubble.style.setProperty("--bx", `${bx.toFixed(1)}px`);
@@ -141,8 +149,8 @@ export function ScrollPath({ reduce, lenis }: { reduce: boolean; lenis: RefObjec
       let on = 0;
       for (let i = 0; i < tickEls.length; i++) if (sectionP(i + 1) <= p + 1e-6) on = i + 1;
       if (on !== lastTick) { tickEls.forEach((el, j) => el.classList.toggle("on", j < on)); lastTick = on; }
-      // which section the viewport is in (a quarter of the way down, under the header)
-      const ref = y + off + vh * .25;
+      // which section the viewport is in: it counts once its top is past 60% of the way down, so the reaction lands as it arrives
+      const ref = y + off + vh * .6;
       let idx = 0;
       for (let i = 0; i < tops.length; i++) if (tops[i] <= ref) idx = i;
       if (max - y < 4) idx = tops.length - 1; // the very end of the page is the last section even when it is short

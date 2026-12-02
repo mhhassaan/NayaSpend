@@ -13,8 +13,6 @@ function clientFor(emails: GmailMessage[]): GmailClient {
   return {
     async listMessages() { return { messages: emails.map(({ id }) => ({ id })) }; },
     async getMessage(id) { return emails.find(email => email.id === id)!; },
-    async getCurrentHistoryId() { return "100"; },
-    async listHistory() { return { addedMessageIds: emails.map(email => email.id), newHistoryId: "200" }; },
   };
 }
 
@@ -30,8 +28,8 @@ describe("expanded NayaPay capture", () => {
       const row = rows.find(row => row.gmailMessageId === fixture.email.id)!;
       expect(row).toMatchObject({ amount: fixture.direction === "in" ? fixture.amountCents : -fixture.amountCents,
         vendorRaw: fixture.vendorRaw, date: fixture.date, reviewStatus: "committed" });
-      expect(row.category).toBe(fixture.kind === "spent" ? "Groceries" : fixture.kind === "mtag" ? "Transport"
-        : fixture.kind === "bundle" || fixture.kind === "topup" ? "Utilities" : "Transfers");
+      expect(row.category).toBe(fixture.kind === "spent" ? "Groceries" : fixture.kind === "mtag" || fixture.vendorRaw === "Traffic challan" ? "Transport"
+        : fixture.kind === "bundle" || fixture.kind === "topup" || fixture.kind === "bill_paid" ? "Utilities" : "Transfers");
     }
     await db.update(captureRuns).set({ backfillCompletedAt: null, backfillPageToken: null });
     await runBackfill(db, client, userId);

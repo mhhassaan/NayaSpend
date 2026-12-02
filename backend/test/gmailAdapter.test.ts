@@ -214,12 +214,6 @@ function fakeClient(
       }
       return bodies[id];
     },
-    async listHistory(_startHistoryId, _maxResults, _pageToken) {
-      return { addedMessageIds: [], newHistoryId: "unused" };
-    },
-    async getCurrentHistoryId() {
-      return "unused";
-    },
   };
 }
 
@@ -434,14 +428,6 @@ describe("runBackfill", () => {
     expect((await db.select().from(captureSkippedMessages)).map((r) => r.reason).sort()).toEqual(["sender_not_nayapay", "unmatched_subject"]);
   });
 
-  test("backfill does not seed or use the history cursor", async () => {
-    const db = drizzle(env.DB);
-    const client = fakeClient({ first: { messages: [{ id: "m-clean" }] } }, { "m-clean": cleanTransactionEmail });
-    client.getCurrentHistoryId = async () => { throw new Error("history is no longer used"); };
-    await runBackfill(db, client, userId);
-    expect((await db.select().from(captureRuns))[0].pollingHistoryId).toBeNull();
-  });
-
   test("[I1] a whole-page Gmail API failure does not advance or clear the checkpoint, and records the error type", async () => {
     const db = drizzle(env.DB);
     await db.insert(captureRuns).values({ userId, runStatus: "job_did_not_run", backfillPageToken: "page5token" });
@@ -556,8 +542,6 @@ function sweepClient(ids: string[], bodies: Record<string, GmailMessage>, option
       if (failure) throw failure;
       return bodies[id];
     },
-    async listHistory() { throw new Error("history must not be used for detection"); },
-    async getCurrentHistoryId() { throw new Error("history must not be used for detection"); },
   };
 }
 
@@ -581,7 +565,6 @@ describe("runCaptureSweep", () => {
     const run = await runRow();
     expect(run).toMatchObject({ runStatus: "success", errorType: null, lastRunScanned: 1, lastRunCommitted: 1, lastRunQuarantined: 0, lastRunSkipped: 0, lastRunFetchFailed: 0 });
     expect(run.lastReceiptAt).toBe(new Date(Number(cleanTransactionEmail.internalDate)).toISOString());
-    expect(run.pollingHistoryId).toBeNull(); // the history cursor is no longer used
   });
 
   test("first window is 7 days; later windows trail the last complete sweep by a day", async () => {
@@ -766,7 +749,7 @@ describe("runCaptureSweep", () => {
   test("a long gap heals by itself: the window starts at the stored bound and the missed receipt is captured (replaces history_expired)", async () => {
     const db = drizzle(env.DB);
     const old = new Date(Date.now() - 20 * 86_400_000).toISOString();
-    await db.insert(captureRuns).values({ userId, runStatus: "success", sweepAfter: old, pollingHistoryId: "expired-and-ignored" });
+    await db.insert(captureRuns).values({ userId, runStatus: "success", sweepAfter: old });
     const client = sweepClient(["m-clean"], { "m-clean": cleanTransactionEmail });
     await runCaptureSweep(db, client, userId);
     expect(client.queries[0]).toBe(`from:nayapay.com after:${Math.floor(Date.parse(old) / 1000)}`);
@@ -801,7 +784,7 @@ describe("runCaptureSweep", () => {
 test("[Review Focus] runCaptureSweep scoped to one user never reads or changes another user's capture state", async () => {
   const db = drizzle(env.DB);
   const other = await seedUserAndSession(db);
-  const [original] = await db.insert(captureRuns).values({ userId: other.userId, runStatus: "success", sweepAfter: "2026-10-01T00:00:00.000Z", pollingHistoryId: "other-history" }).returning();
+  const [original] = await db.insert(captureRuns).values({ userId: other.userId, runStatus: "success", sweepAfter: "2026-10-01T00:00:00.000Z" }).returning();
   await db.insert(captureSkippedMessages).values({ userId: other.userId, gmailMessageId: "m-clean", reason: "unmatched_subject", subject: "s", subjectKey: "s", seenAt: "2026-10-01" });
   const client = sweepClient(["m-clean"], { "m-clean": cleanTransactionEmail });
   await runCaptureSweep(db, client, userId);
@@ -826,23 +809,20 @@ test("[Review Focus] two users may each hold a skip record for the same message 
 test("[Review Focus] runBackfill scoped to one user's capture_runs row never reads or advances another user's checkpoint", async () => {
   const db = drizzle(env.DB);
   const other = await seedUserAndSession(db);
-  const [original] = await db.insert(captureRuns).values({ userId: other.userId, runStatus: "success", backfillPageToken: "other-page", backfillCompletedAt: "2026-10-01", pollingHistoryId: "other-history" }).returning();
+  const [original] = await db.insert(captureRuns).values({ userId: other.userId, runStatus: "success", backfillPageToken: "other-page", backfillCompletedAt: "2026-10-01" }).returning();
   const client = fakeClient({ first: { messages: [] } }, {});
-  client.listHistory = async () => { throw new Error("must not read another user's history"); };
   await runBackfill(db, client, userId);
   const rows = await db.select().from(captureRuns);
   expect(rows).toHaveLength(2);
   expect(rows.find(r => r.userId === other.userId)).toEqual(original);
   const own = rows.find(r => r.userId === userId)!;
   expect(own.runStatus).toBe("success");
-  expect(own.pollingHistoryId).toBeNull();
 });
 test("[Review Focus] every transaction row runBackfill inserts has the calling user's userId", async () => {
   const db = drizzle(env.DB);
 
   const low = { ...quarantineBait, id: "low", from: cleanTransactionEmail.from };
   const client = fakeClient({ first: { messages: [{ id: "high" }, { id: "low" }] } }, { high: cleanTransactionEmail, low });
-  client.listHistory = async () => ({ addedMessageIds: ["high", "low"], newHistoryId: "200" });
   await runBackfill(db, client, userId);
   const rows = await db.select().from(transactions);
   expect(rows.map(r => r.reviewStatus).sort()).toEqual(["committed", "pending_review"]);

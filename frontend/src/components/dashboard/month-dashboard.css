@@ -40,6 +40,7 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd .nd-greet { margin: 0; font-size: clamp(20px, 1.6vw, 24px); font-weight: 500; letter-spacing: -0.03em; line-height: 1.3; text-wrap: pretty; color: var(--nd-ink); animation: nd-in 320ms var(--nd-ease); }
 .nd-name { color: var(--nd-name); font-weight: 600; }
 .nd-say { color: var(--nd-muted); font-weight: 400; }
+.nd-glue { white-space: nowrap; }
 .nd-greet { --tone: var(--nd-accent); }
 .nd-greet[data-tone="good"] { --tone: var(--nd-good); }
 .nd-greet[data-tone="warn"] { --tone: var(--nd-warn); }
@@ -54,6 +55,12 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd-btn:active { transform: scale(0.97); }
 .nd-btn.is-primary { background: var(--nd-accent); border-color: var(--nd-accent); color: var(--nd-accent-ink); font-weight: 600; }
 .nd-btn.is-icon { width: 44px; padding: 0; }
+/* phones: the header action row spans the width, the primary button takes what the icon button leaves */
+@media (max-width: 699px) {
+  .nd:not(.cap) .nd-head > .nd-acts { width: 100%; margin-left: 0; flex-wrap: nowrap; justify-content: stretch; }
+  .nd:not(.cap) .nd-head > .nd-acts > :is(.nd-btn.is-primary, .sp-btn.sp-primary, .bd-btn.primary) { flex: 1 1 0; min-width: 0; margin-left: 0; padding-left: 14px; padding-right: 14px; }
+  .nd:not(.cap) .nd-head > .nd-acts > .nd-more { flex: none; }
+}
 @media (hover: hover) and (pointer: fine) { .nd-btn:not(.is-primary):hover { background: var(--nd-tint); } }
 
 .nd-more { position: relative; }
@@ -98,7 +105,8 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd-review p { flex: 1; min-width: 220px; margin: 0; font-size: 14px; }
 .nd-review b { font-weight: 600; }
 .nd-review span { color: var(--nd-muted); }
-.nd-review .nd-btn { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.nd-review .nd-btn { min-height: 40px; min-width: 96px; padding: 0 22px; font-size: 14px; }
+@media (max-width: 560px) { .nd-review { padding: 14px 16px; gap: 12px; } .nd-review p { flex: 1 1 100%; min-width: 0; } .nd-review .nd-btn { flex: 1 1 100%; min-height: 44px; } }
 
 /* ---------- month ruler ---------- */
 .nd-ruler { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; gap: 2px; }
@@ -128,8 +136,8 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd-m.is-ahead i { width: 22px; height: 0; background: none; border-top: 2px dashed var(--nd-border); }
 
 /* ---------- tabs: full-width segmented control, one gliding thumb ---------- */
-.nd .nd-seg { position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; padding: 4px; border-radius: 16px; background: var(--nd-track); overflow: visible; }
-.nd .nd-seg button { position: relative; min-height: 44px; border-radius: 12px; font-weight: 500; color: var(--nd-muted); background: transparent; box-shadow: none; transition: color 160ms ease; }
+.nd .nd-seg { position: relative; isolation: isolate; display: grid; gap: 0; overflow-x: visible; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; padding: 4px; border-radius: 16px; background: var(--nd-track); overflow: visible; }
+.nd .nd-seg button { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; min-width: 0; flex: none; padding: 0 2px; min-height: 44px; border-radius: 12px; font-weight: 500; color: var(--nd-muted); background: transparent; box-shadow: none; transition: color 160ms ease; }
 .nd .nd-seg button[aria-selected="true"] { color: var(--nd-ink); font-weight: 600; background: transparent; box-shadow: none; }
 .nd-thumb { position: absolute; z-index: -1; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 4); border-radius: 12px; background: var(--nd-surface); box-shadow: 0 1px 2px rgba(56, 29, 42, 0.12), 0 4px 12px -6px rgba(56, 29, 42, 0.2); transform: translateX(calc(var(--i, 0) * 100%)); transition: transform 320ms var(--nd-ease-io); }
 .nd-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: 16px 2px 6px; animation: nd-fade 200ms var(--nd-ease); }

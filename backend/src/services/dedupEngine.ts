@@ -139,7 +139,7 @@ export async function previewEmailMatches(
     const match = near.find((c) => diceCoefficient(subject.vendorNormalized, c.vendorNormalized) >= VENDOR_SIMILARITY_THRESHOLD);
     if (match) {
       used.add(match.id);
-      result.set(subject.key, { emailId: match.id, vendor: match.vendorRaw, date: match.date, logoFileId: match.logoFileId ?? null });
+      result.set(subject.key, { emailId: match.id, vendor: match.vendorRaw, date: match.date, logoFileId: match.logoFileId || null });
     }
   }
   return result;
