@@ -21,6 +21,10 @@ const ROWS: Record<string, Expected> = {
   "received-money": { amountCents: 250000, direction: "in", vendorRaw: "Sara Malik", date: "2026-11-29", kind: "got", logoFileId: "UPLOAD_DIRECTORY/BANKICONS/UNIL.png" },
   "mtag-recharge": { amountCents: 50000, direction: "out", vendorRaw: "M-Tag Recharge", date: "2026-11-28", kind: "mtag", logoFileId: "UPLOAD_DIRECTORY/MERCHANT/ROUND/65604e0cadc06705cc46e27a.png" },
   "bundle-subscription": { amountCents: 150000, direction: "out", vendorRaw: "Jazz Mobile Bundle", date: "2026-11-29", kind: "bundle", logoFileId: "UPLOAD_DIRECTORY/DASHBOARDICONS/JAZZ.png" },
+  // Bill paid, traffic challan and refund (Total Amount Refunded) from real mails; the refund's only image is NayaPay chrome, so no logo.
+  "bill-paid": { amountCents: 589000, direction: "out", vendorRaw: "PTCL bill", date: "2026-11-17", kind: "bill_paid", logoFileId: "UPLOAD_DIRECTORY/MERCHANT/ROUND/5ecf8447a1bc536926c9d86c.png" },
+  "traffic-challan": { amountCents: 201500, direction: "out", vendorRaw: "Traffic challan", date: "2026-08-05", kind: "bill_paid", logoFileId: "UPLOAD_DIRECTORY/MERCHANT/ROUND/65a7abe5ebe50a24409df2f2.png" },
+  refund: { amountCents: 522900, direction: "in", vendorRaw: "Refund: ALFA PAYMENT GATEWAY", date: "2026-02-10", kind: "refund", logoFileId: null },
 };
 
 describe("real NayaPay emails (redacted raw Gmail JSON)", () => {
@@ -46,6 +50,15 @@ describe("real NayaPay emails (redacted raw Gmail JSON)", () => {
     const message = await loadRawEmail("failed-transaction");
     expect(decideScope(message)).toMatchObject({ inScope: true, kind: "failed" });
     expect(parseNayaPayEmail(message)).toMatchObject({ confidence: "skip", code: "failed_transaction" });
+  });
+
+  test("a refund whose table has no refunded total is a pending review with the merchant and money-in filled, not a guess", async () => {
+    const message = await loadRawEmail("refund");
+    const noTotal = { ...message, bodyText: message.bodyText.replace(/Total Amount Refunded\s+Rs\.\s*[\d,]+/i, "Total Amount Refunded") };
+    expect(parseNayaPayEmail(noTotal)).toMatchObject({
+      confidence: "low", reason: expect.stringContaining("Refund amount not in the email"),
+      hint: { vendorRaw: "Refund: ALFA PAYMENT GATEWAY", direction: "in", kind: "refund", date: "2026-02-10" },
+    });
   });
 
   test("a new-bill notice is not a payment: skipped as bill_notice", async () => {

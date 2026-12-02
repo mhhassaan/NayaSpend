@@ -22,7 +22,7 @@ describe("NayaPay receipt kinds", () => {
     expect(parseNayaPayEmail({ ...cleanTransactionEmail, subject }).confidence).toBe("low");
   });
   test("query contains every scope phrase", () => {
-    expect(NAYAPAY_QUERY).toBe('from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"Cash withdrawal" OR subject:"reversed" OR subject:"Card Authorization")');
+    expect(NAYAPAY_QUERY).toBe('from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"Cash withdrawal" OR subject:"reversed" OR subject:"Card Authorization" OR subject:"You paid" OR subject:"Refund for your transaction")');
   });
   test("preserves existing spends and PKR amounts", () => {
     expect(parseNayaPayEmail(cleanTransactionEmail)).toEqual({ confidence: "high", kind: "spent", direction: "out", amountCents: 125000, vendorRaw: "Starbucks", date: "2026-10-27" });

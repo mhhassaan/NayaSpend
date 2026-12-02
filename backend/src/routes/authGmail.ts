@@ -1,4 +1,4 @@
-import { googleFetch, googleResponseError } from "../adapters/gmailClient";
+import { fetchGmailAddress, googleFetch, googleResponseError } from "../adapters/gmailClient";
 import { logError, logOAuthRedirect, requestErrorHandler } from "../errors";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
@@ -10,6 +10,7 @@ import { decryptToken, encryptToken } from "../security";
 import { requireAuth, type AuthUser } from "../middleware/auth";
 import { validateSession } from "../services/sessionStore";
 import { randomNonce, signState, verifyState } from "../oauthState";
+import { resetCaptureStateStatement } from "../services/captureReset";
 
 type Env = {
   DB: D1Database;
@@ -159,16 +160,31 @@ export const authGmailRoutes = new Hono<{ Bindings: Env; Variables: { user: Auth
   const encryptedRefreshToken = await encryptToken(refreshTokenToStore, config.tokenEncryptionKey);
   const expiresAt = new Date(Date.now() + tokenJson.expires_in * 1000).toISOString();
 
+  // Which mailbox this is (Gmail users/me/profile, allowed by gmail.readonly). Best effort: if Google
+  // does not answer, the connection still works and the address is filled in at the next capture.
+  let gmailAddress: string | null = null;
+  try { gmailAddress = await fetchGmailAddress(tokenJson.access_token); }
+  catch (err) { logError("oauth.gmail.profile", err, { userId }); }
+
+  // Reconnecting a DIFFERENT mailbox: the capture cursors (sweep window, backfill page and completion,
+  // last receipt, counters) describe the old mailbox, so they are reset and the new one is read from
+  // scratch. Captured rows stay. An unknown address on either side is not a change.
+  const previousAddress = existing?.gmailAddress ?? null;
+  const mailboxChanged = !!gmailAddress && !!previousAddress && gmailAddress !== previousAddress;
+
   // Remembered so an auth error recorded before this moment is not mistaken
   // for a problem with the fresh login (see services/captureState.ts).
   const connectedAt = new Date().toISOString();
   if (existing) {
-    await db
+    const save = db
       .update(gmailCredentials)
-      .set({ encryptedAccessToken, encryptedRefreshToken, expiresAt, connectedAt })
+      .set({ encryptedAccessToken, encryptedRefreshToken, expiresAt, connectedAt, ...(gmailAddress ? { gmailAddress } : {}) })
       .where(eq(gmailCredentials.id, existing.id));
+    // Atomic: the new address is never stored without the reset it calls for.
+    if (mailboxChanged) await db.batch([save, resetCaptureStateStatement(db, userId)]);
+    else await save;
   } else {
-    await db.insert(gmailCredentials).values({ userId, encryptedAccessToken, encryptedRefreshToken, expiresAt, connectedAt });
+    await db.insert(gmailCredentials).values({ userId, encryptedAccessToken, encryptedRefreshToken, expiresAt, connectedAt, gmailAddress });
   }
 
   // Check Gmail now rather than at the next hourly cron, so the page's "Checking your inbox now" is true

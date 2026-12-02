@@ -9,7 +9,7 @@ import type { TransactionActions } from "./useTransactionActions";
 import { CategoryList } from "./CategoryList";
 import { useSessionUser } from "../../lib/session";
 import {
-  catVar, categoryContext, dirOf, dshort, flagged, gmailLink, MINUS, merchantContext, monthOf, nameOf, parseProvenance, plural, rs, rsWhole, signed, SOURCE_LABEL, weekday,
+  catVar, categoryContext, dirOf, dshort, flagged, gmailLink, mailboxOf, MINUS, merchantContext, monthOf, nameOf, parseProvenance, plural, rs, rsWhole, signed, SOURCE_LABEL, weekday,
 } from "./model";
 
 export type BudgetsState = { data: Budget[] | null; loading: boolean; failed: boolean; retry: () => void };
@@ -54,7 +54,7 @@ export function PurchaseDetail({ t, rows, categories, budgets, actions, onJump, 
   const excerpt = prov?.bodyExcerpt ? maskAccountNumbers(prov.bodyExcerpt) : null;
   const subject = prov?.subject ? maskAccountNumbers(prov.subject) : null;
   const user = useSessionUser();
-  const mail = t.source === "gmail_email" && t.gmailMessageId ? gmailLink(t.gmailMessageId, user?.email) : null;
+  const mail = t.source === "gmail_email" && t.gmailMessageId ? gmailLink(t.gmailMessageId, mailboxOf(user)) : null;
   const evidence = t.source === "gmail_email" && (subject || excerpt || mail);
 
   function pickKeys(e: KeyboardEvent) {

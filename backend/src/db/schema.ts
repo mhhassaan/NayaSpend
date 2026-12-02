@@ -7,6 +7,7 @@ import {
   sqliteTable,
   text,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable("users", {
@@ -62,12 +63,13 @@ export const transactions = sqliteTable("transactions", {
   // NULLs under UNIQUE, so this is safe for other sources). Re-inserting
   // the same Gmail message (e.g. a retried/resumed backfill chunk) is a
   // no-op via onConflictDoNothing rather than a duplicate transaction.
-  gmailMessageId: text("gmail_message_id").unique(),
-  // Idempotency key for statement_import rows only: "<fileRef>:<rowIndex>".
-  // Re-importing the same file (a retried/resumed import, or the user
-  // re-uploading the same statement) is a no-op per row via
-  // onConflictDoNothing, not a duplicate transaction.
-  statementRowKey: text("statement_row_key").unique(),
+  // Unique per user (migration 0013): two accounts may hold the same message id.
+  gmailMessageId: text("gmail_message_id"),
+  // Idempotency key for statement_import rows only, unique per user (migration 0013).
+  // Built from the row's own content (see statementRowKeys in statementAdapter.ts),
+  // so the same purchase in an overlapping statement uploaded as another file is the
+  // same row. Rows imported before that change keep their old "<fileRef>:<rowIndex>" key.
+  statementRowKey: text("statement_row_key"),
   suggestion: text("suggestion", { mode: "json" }).$type<TransactionSuggestion>(),
   suggestionStatus: text("suggestion_status", { enum: ["pending", "dismissed"] }),
   // NayaPay's merchant/service logo fileId for gmail_email rows (migration 0012), served via /logos.
@@ -77,6 +79,8 @@ export const transactions = sqliteTable("transactions", {
     "amount_is_integer",
     sql`${table.amount} = CAST(${table.amount} AS INTEGER)`
   ),
+  userGmailMessageUnique: uniqueIndex("transactions_user_gmail_message_id_unique").on(table.userId, table.gmailMessageId),
+  userStatementRowKeyUnique: uniqueIndex("transactions_user_statement_row_key_unique").on(table.userId, table.statementRowKey),
 }));
 
 export const captureRuns = sqliteTable("capture_runs", {
@@ -95,6 +99,8 @@ export const captureRuns = sqliteTable("capture_runs", {
   // otherwise leave backfillPageToken null, causing a finished backfill
   // to silently restart from page one on the next call.
   backfillCompletedAt: text("backfill_completed_at"),
+  // No longer read or written: history polling was replaced by the sweep (migration 0012).
+  // Kept because dropping a column needs a table rebuild that buys nothing.
   pollingHistoryId: text("polling_history_id"),
   // Watchdog alert memory (migration 0010): "runStatus:errorType" of the last problem
   // emailed and when, so a broken connection is not re-announced every hour.
@@ -113,6 +119,9 @@ export const captureRuns = sqliteTable("capture_runs", {
   lastRunFetchFailed: integer("last_run_fetch_failed"),
   // JSON {ruleKey: lastAlertedAtIso} for the owner-only drift rules (review ratio, silence).
   driftAlerts: text("drift_alerts"),
+  // Per-user capture lease (migration 0014): ISO time until which one run (cron, queue,
+  // manual check or backfill) owns this user. NULL or in the past means free.
+  leaseUntil: text("lease_until"),
 });
 
 // Every Gmail message capture looked at and deliberately turned into no row:
@@ -143,6 +152,9 @@ export const gmailCredentials = sqliteTable("gmail_credentials", {
   expiresAt: text("expires_at").notNull(),
   // When the user last (re)connected Gmail; null on rows from before this column existed.
   connectedAt: text("connected_at"),
+  // The Gmail address behind these tokens (users/me/profile), read at connect time (migration 0014).
+  // Null on rows from before the column existed, until the next capture fills it in.
+  gmailAddress: text("gmail_address"),
 }, (table) => ({
   userIdUnique: unique().on(table.userId),
 }));
@@ -192,7 +204,7 @@ export const bills = sqliteTable("bills", {
 export const cardAuthorizations = sqliteTable("card_authorizations", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull().references(() => users.id),
-  gmailMessageId: text("gmail_message_id").notNull().unique(),
+  gmailMessageId: text("gmail_message_id").notNull(),
   merchantRaw: text("merchant_raw").notNull(),
   originalRaw: text("original_raw").notNull(),
   merchantNormalized: text("merchant_normalized").notNull(),
@@ -201,6 +213,7 @@ export const cardAuthorizations = sqliteTable("card_authorizations", {
   isHold: integer("is_hold").notNull().default(0),
   createdAt: text("created_at").notNull(),
 }, table => ({ userMerchant: index("authorizations_user_merchant").on(table.userId, table.merchantNormalized),
+  userGmailMessageUnique: uniqueIndex("card_authorizations_user_gmail_message_id_unique").on(table.userId, table.gmailMessageId),
   holdFlag: check("authorization_hold_flag", sql`${table.isHold} IN (0, 1)`),
 }));
 

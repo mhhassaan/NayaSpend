@@ -5,6 +5,10 @@ export type NayaPayEmailKind =
   | "spent" | "sent" | "got" | "bundle" | "topup" | "mtag" | "reversal" | "authorization"
   // Cash withdrawn at an ATM: money out of the wallet, so a row.
   | "withdrawal"
+  // A bill, tax or traffic challan paid from the wallet (money out): "You paid your PTCL bill ...", "You paid a traffic challan of Rs. N".
+  | "bill_paid"
+  // A merchant refund (money in): the amount is usually in the table as "Total Amount Refunded".
+  | "refund"
   // Not money movement: a declined/failed attempt and a "new bill is ready" notice.
   | "failed" | "bill";
 
@@ -19,17 +23,29 @@ export type ParsedTransaction = {
 /** Why a matched email deliberately produces no row. Each is recorded and counted by the adapter, never silently dropped. */
 export type SkipCode = "failed_transaction" | "bill_notice" | "no_money_token";
 
+/**
+ * What a low-confidence parse still knows for sure, so the review row can start from it
+ * (a refund is money in from a known merchant even when its amount is missing).
+ */
+export type QuarantineHint = { vendorRaw: string; direction: "in" | "out"; kind: NayaPayEmailKind; date?: string };
+
 export type ParsedEmailResult =
   | ({ confidence: "high" } & ParsedTransaction)
-  | { confidence: "low"; reason: string }
+  | { confidence: "low"; reason: string; hint?: QuarantineHint }
   | { confidence: "skip"; code: SkipCode; reason: string };
 
 const LEADING_YOU = /^\s*you\b/i;
+const BILL_PAID_SUBJECT = /^\s*You paid your\s+(.+?)\s+bill\b/i;
+const CHALLAN_SUBJECT = /^\s*You paid a traffic challan of\s+(?:Rs\.?|PKR)/i;
+const REFUND_SUBJECT = /^\s*Refund for your transaction at\s+(.+)$/i;
 
 // The subject is the only scope key the Gmail query and the local rule share,
 // so keep them aligned with NAYAPAY_QUERY in gmailClient.ts.
 export function classifyNayaPaySubject(subject: string): NayaPayEmailKind | null {
   if (/^Card Authorization$/i.test(subject.trim())) return "authorization";
+  // Checked before every keyword rule below: a biller or merchant name can contain "failed", "reversed" or "bill".
+  if (BILL_PAID_SUBJECT.test(subject) || CHALLAN_SUBJECT.test(subject)) return "bill_paid";
+  if (REFUND_SUBJECT.test(subject)) return "refund";
   if (/\breversed\b/i.test(subject)) return "reversal";
   if (/\bnew bill\b/i.test(subject) || /\bbill from\b/i.test(subject)) return "bill";
   // "You spent Rs. 5 at FAILED BANK" is a spend: only subjects that do not open
@@ -46,6 +62,7 @@ export function classifyNayaPaySubject(subject: string): NayaPayEmailKind | null
 
 const MONEY = String.raw`\s+(?:Rs\.?|PKR)\s*([\d,]+)(?:\.(\d+))?`;
 const MONEY_TOKEN = /\b(?:Rs\.?|PKR)\s*\d/i;
+const MERCHANT_DETAILS_VALUE = /Merchant Details\s+(.+?)(?:\n|$)/i;
 const MERCHANT_DETAILS_PATTERN = /Merchant Details\s+([\s\S]*?)\s*Merchant UIC/i;
 const VENDOR_PATTERN = /\b(?:at|to)\s+([A-Za-z0-9][A-Za-z0-9 &'-]*?)(?:\s+on\s|\.|,|$)/;
 // Subjects end in an emoji ("... 🎉"); a vendor must never keep it.
@@ -140,6 +157,7 @@ const AMOUNT_LABEL: Record<NayaPayEmailKind, string> = {
   sent: "Amount Sent", got: "Amount Received", withdrawal: "Amount Withdrawn", reversal: "Amount Paid|Amount Reversed|of",
   spent: "Amount Paid|spent", bundle: "Amount Paid", topup: "Amount Paid", mtag: "Amount Paid",
   authorization: "Amount Paid", failed: "Amount Paid", bill: "Amount",
+  bill_paid: "Amount Paid|Transaction Amount", refund: "Total Amount Refunded|Amount Refunded|Refunded Amount|Refund Amount",
 };
 
 type AmountResult = { cents: number } | { reason: string };
@@ -200,6 +218,42 @@ function lineAboveDate(body: string): string | undefined {
   return index > 1 ? all[index - 2] : undefined; // [merchant] [type] [timestamp]
 }
 
+// Tax and government billers read better as their own name ("PITB Token Tax"), not "<name> bill".
+const TAX_OR_GOVERNMENT = /\b(?:tax|fbr|revenue|government|govt|pitb|excise)\b/i;
+
+/** "PTCL" -> "PTCL bill"; tax/government billers and aggregators that already say bill keep their name; the FBR gets its usual short name. */
+function billPaidVendor(subjectText: string, bodyText: string): string | undefined {
+  if (CHALLAN_SUBJECT.test(subjectText)) return "Traffic challan";
+  const biller = subjectText.match(BILL_PAID_SUBJECT)?.[1]
+    ?? bodyText.match(/Destination Acc\. Title\s+(.+?)(?:\n|$)/i)?.[1];
+  const name = biller?.replace(/\s+/g, " ").trim().replace(/\s+(?:invoice|voucher)(?:\s*\/\s*(?:invoice|voucher))?$/i, "");
+  if (!name) return undefined;
+  if (/^federal board of revenue$/i.test(name)) return "FBR";
+  return TAX_OR_GOVERNMENT.test(name) || /bill/i.test(name) ? name : name + " bill";
+}
+
+/** "Refund: <merchant>", the merchant from the subject (the body's Merchant Details as a fallback). */
+function refundVendor(subjectText: string, bodyText: string): string | undefined {
+  const merchant = (subjectText.match(REFUND_SUBJECT)?.[1] ?? bodyText.match(MERCHANT_DETAILS_VALUE)?.[1])?.replace(/\s+/g, " ").trim();
+  return merchant ? "Refund: " + merchant : undefined;
+}
+
+/**
+ * The category a kind starts with before the user's own rules and keyword rules get a say:
+ * money moving between people and returned money is "Transfers", taxes and government fees are
+ * left for the user ("Uncategorized"), traffic challans and vehicle token tax are "Transport",
+ * every other bill is "Utilities". Undefined means "let the keyword rules decide".
+ */
+export function defaultCategoryFor(parsed: Pick<ParsedTransaction, "kind" | "vendorRaw">): string | undefined {
+  switch (parsed.kind) {
+    case "sent": case "got": case "reversal": case "withdrawal": case "refund": return "Transfers";
+    case "bill_paid":
+      if (/challan|token tax/i.test(parsed.vendorRaw)) return "Transport";
+      return TAX_OR_GOVERNMENT.test(parsed.vendorRaw) ? "Uncategorized" : "Utilities";
+    default: return undefined;
+  }
+}
+
 function vendorFor(kind: NayaPayEmailKind, email: GmailMessage, amountIndex: number): string | undefined {
   const { subject, bodyText } = email;
   const subjectText = cleanSubject(subject);
@@ -228,6 +282,8 @@ function vendorFor(kind: NayaPayEmailKind, email: GmailMessage, amountIndex: num
     const operator = lineAbove(bodyText, kind === "bundle" ? /^Bundle subscribed$/i : /^Mobile Top[ -]?Up$/i);
     return operator ? `${operator} ${kind === "bundle" ? "Mobile Bundle" : "Mobile Top-Up"}` : undefined;
   }
+  if (kind === "bill_paid") return billPaidVendor(subjectText, bodyText);
+  if (kind === "refund") return refundVendor(subjectText, bodyText);
   if (kind === "mtag") return /\bM[ -]?Tag Recharge\b/i.test(bodyText) ? "M-Tag Recharge" : undefined;
   if (kind === "withdrawal") {
     const all = lines(bodyText);
@@ -243,12 +299,32 @@ function vendorFor(kind: NayaPayEmailKind, email: GmailMessage, amountIndex: num
     ?? bodyText.slice(amountIndex).match(VENDOR_PATTERN)?.[1];
 }
 
+const REFUND_NO_AMOUNT = "Refund amount not in the email. Enter the refunded amount from your NayaPay wallet history.";
+
+/**
+ * A refund is money in from a merchant. Newer mails print "Total Amount Refunded Rs. N" in the
+ * table (the sentence above it quotes the ORIGINAL charge, which is not the refund); when that
+ * line is missing the row still exists, as a pending review with the merchant filled in and no amount.
+ */
+function parseRefund(email: GmailMessage): ParsedEmailResult {
+  const vendorRaw = refundVendor(cleanSubject(email.subject), email.bodyText) ?? "Refund";
+  const date = extractDate(email);
+  const hint: QuarantineHint = { vendorRaw, direction: "in", kind: "refund", ...("date" in date ? { date: date.date } : {}) };
+  const amount = amountOf(labelledMatch(email.bodyText, AMOUNT_LABEL.refund));
+  if (amount && "tooPrecise" in amount) return { confidence: "low", reason: "The refund amount has more than two decimal places. Check your wallet history and enter the refunded amount in rupees.", hint };
+  const cents = centsOf(amount);
+  if (cents === null || cents <= 0) return { confidence: "low", reason: REFUND_NO_AMOUNT, hint };
+  if ("reason" in date) return { confidence: "low", reason: date.reason, hint };
+  return { confidence: "high", kind: "refund", amountCents: cents, direction: "in", date: date.date, vendorRaw };
+}
+
 export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
   const kind = classifyNayaPaySubject(email.subject);
   if (!kind) return { confidence: "low", reason: "Unrecognised email layout: the subject does not match a supported NayaPay transaction." };
   if (kind === "failed") return { confidence: "skip", code: "failed_transaction", reason: "A failed or declined attempt: no money moved, so there is nothing to record." };
   if (kind === "bill") return { confidence: "skip", code: "bill_notice", reason: "A bill-ready notice, not a payment: nothing was paid yet." };
   if (kind === "authorization") return { confidence: "low", reason: "Card authorizations carry no amount and are stored separately." };
+  if (kind === "refund") return parseRefund(email);
   // Scope tightening: a matching subject with no money anywhere is a promo or
   // security notice ("You got 20% cashback", "Your card was reversed"), not a receipt.
   if (!MONEY_TOKEN.test(`${email.subject}\n${email.bodyText}`)) {

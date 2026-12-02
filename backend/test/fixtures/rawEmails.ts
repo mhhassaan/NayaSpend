@@ -14,6 +14,9 @@ import spendFoodpanda from "./raw/spend-foodpanda.json";
 import spendPosGoLahore from "./raw/spend-pos-golahore.json";
 import bundleSubscription from "./raw/bundle-subscription.json";
 import ptclBill from "./raw/ptcl-bill.json";
+import billPaid from "./raw/bill-paid.json";
+import trafficChallan from "./raw/traffic-challan.json";
+import refund from "./raw/refund.json";
 
 export const RAW_EMAILS = {
   "failed-transaction": failedTransaction,
@@ -28,6 +31,9 @@ export const RAW_EMAILS = {
   "spend-pos-golahore": spendPosGoLahore,
   "bundle-subscription": bundleSubscription,
   "ptcl-bill": ptclBill,
+  "bill-paid": billPaid,
+  "traffic-challan": trafficChallan,
+  refund,
 } as const;
 
 export type RawEmailName = keyof typeof RAW_EMAILS;

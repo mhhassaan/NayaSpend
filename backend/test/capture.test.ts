@@ -65,7 +65,7 @@ test("[Review Focus] GET /health only returns the authenticated user's own captu
   await db.insert(captureRuns).values({ userId: other.userId, runStatus: "api_call_failed", errorType: "auth_failure" });
   const res = await captureRoutes.request("/health", { headers: { Cookie: cookie } }, testEnv);
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null, errorDetail: null, connectedAt: null, awaitingFirstCheck: false, lastEmail: null });
+  expect(await res.json()).toEqual({ runStatus: "job_did_not_run", lastAttemptedRun: null, lastSuccessfulRun: null, errorType: null, errorDetail: null, connectedAt: null, gmailAddress: null, awaitingFirstCheck: false, lastEmail: null });
 });
 test("[Review Focus] POST /backfill with no Gmail account connected for this user still returns 409 even if another user has one connected", async () => {
   const db = drizzle(env.DB);
@@ -195,7 +195,7 @@ describe("POST /check", () => {
     await drizzle(env.DB).insert(gmailCredentials).values({ userId,
       encryptedAccessToken: await encryptToken("real-token", testEnv.TOKEN_ENCRYPTION_KEY),
       encryptedRefreshToken: await encryptToken("real-refresh", testEnv.TOKEN_ENCRYPTION_KEY),
-      expiresAt: "2099-01-01T00:00:00.000Z",
+      expiresAt: "2099-01-01T00:00:00.000Z", gmailAddress: "sara.k@gmail.com", // known, so no profile lookup is mixed into the Gmail calls counted below
     });
   };
   const check = () => captureRoutes.request("/check", { method: "POST", headers: { Cookie: cookie } }, testEnv);

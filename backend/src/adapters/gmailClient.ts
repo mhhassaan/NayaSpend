@@ -9,7 +9,7 @@ import { extractLogoFileId } from "./nayapayLogo";
 // all NayaPay mail in a short window so an unrecognised subject is seen, counted
 // and reported instead of never being listed at all.
 export const NAYAPAY_SENDER_QUERY = "from:nayapay.com";
-export const NAYAPAY_QUERY = 'from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"Cash withdrawal" OR subject:"reversed" OR subject:"Card Authorization")';
+export const NAYAPAY_QUERY = 'from:nayapay.com (subject:"You spent" OR subject:"You sent" OR subject:"You got" OR subject:"You subscribed" OR subject:"You topped up" OR subject:"You recharged" OR subject:"Cash withdrawal" OR subject:"reversed" OR subject:"Card Authorization" OR subject:"You paid" OR subject:"Refund for your transaction")';
 
 export type GmailErrorType =
   | "token_revoked"
@@ -143,13 +143,22 @@ export type GmailClient = {
     query?: string
   ): Promise<{ messages: GmailMessageSummary[]; nextPageToken?: string }>;
   getMessage(id: string): Promise<GmailMessage>;
-  listHistory(
-    startHistoryId: string,
-    maxResults: number,
-    pageToken?: string
-  ): Promise<{ addedMessageIds: string[]; newHistoryId: string; nextPageToken?: string }>;
-  getCurrentHistoryId(): Promise<string>;
 };
+
+/**
+ * The address of the mailbox behind an access token (Gmail users/me/profile, allowed by
+ * gmail.readonly), lower-cased. Null when Google answers without one. Throws a GmailApiError
+ * on a failed request, so callers decide whether that matters (connect and the lazy fill both treat it as best effort).
+ */
+export async function fetchGmailAddress(accessToken: string): Promise<string | null> {
+  const response = await googleFetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) await throwForFailedResponse(response);
+  const json = await readGoogleJson<{ emailAddress?: unknown }>(response);
+  const address = typeof json.emailAddress === "string" ? json.emailAddress.trim().toLowerCase() : "";
+  return address.includes("@") ? address : null;
+}
 
 function base64UrlToBytes(data: string): Uint8Array {
   // atob tolerates missing padding; Gmail's base64url omits it.
@@ -345,52 +354,6 @@ export function createGmailClient(accessToken: string): GmailClient {
         logoFileId: findLogoFileId(json.payload),
         authenticationResults: findHeader(json.payload.headers, "Authentication-Results") || undefined,
       };
-    },
-
-    async listHistory(startHistoryId, maxResults, pageToken) {
-      const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/history");
-      url.searchParams.set("startHistoryId", startHistoryId);
-      url.searchParams.set("maxResults", String(maxResults));
-      url.searchParams.set("historyTypes", "messageAdded");
-      // Scoped to INBOX as a cheap first filter -- the authoritative
-      // NayaPay-sender/subject check still happens per-message in
-      // gmailAdapter.ts, since history.list cannot take a `q` search.
-      url.searchParams.set("labelId", "INBOX");
-      if (pageToken) url.searchParams.set("pageToken", pageToken);
-
-      const response = await googleFetch(url.toString(), { headers: authHeaders });
-      if (!response.ok) {
-        // A too-old startHistoryId (long outage, expired watermark) comes
-        // back as 404, distinct from every other failure -- the caller
-        // can't just retry this one, it must reseed its watermark.
-        if (response.status === 404) {
-          throw new GmailApiError(404, "history_expired", "Gmail history watermark is no longer valid");
-        }
-        await throwForFailedResponse(response);
-      }
-
-      const json = (await readGoogleJson<{
-        history?: { messagesAdded?: { message: { id: string } }[] }[];
-        historyId?: string;
-        nextPageToken?: string;
-      }>(response));
-
-      const addedMessageIds = (json.history ?? []).flatMap(
-        (entry) => entry.messagesAdded?.map((added) => added.message.id) ?? []
-      );
-
-      return { addedMessageIds, newHistoryId: json.historyId ?? startHistoryId, nextPageToken: json.nextPageToken };
-    },
-
-    async getCurrentHistoryId() {
-      const response = await googleFetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
-        headers: authHeaders,
-      });
-      if (!response.ok) await throwForFailedResponse(response);
-
-      const json = await readGoogleJson<{ historyId: string }>(response);
-      if (typeof json.historyId !== "string" || !json.historyId) throw new GmailApiError(response.status, "unknown", "Google returned no inbox position. Try the backfill again.", "Google profile missing historyId");
-      return json.historyId;
     },
   };
 }

@@ -5,6 +5,8 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { captureRuns } from "../db/schema";
 import { runBackfill, runCaptureSweep } from "../adapters/gmailAdapter";
 import { safeGoogleDetail, type GmailClient } from "../adapters/gmailClient";
+import { withCaptureLease } from "./captureLease";
+import { runPostSweepCatchUp } from "./postSweepCatchUp";
 
 export type QueueSender = {
   // Cloudflare's real Queue.send() resolves with a QueueSendResponse;
@@ -23,6 +25,10 @@ const RETRY_DELAYS_SECONDS = [60, 300, 900]; // 1 min, 5 min, 15 min
  * Queue message with exponential backoff -- never an in-process sleep -- up to
  * 3 attempts; beyond that, the already-recorded state is left for the
  * Watchdog's own cron to find.
+ *
+ * Runs under the user's capture lease: if another run for this user (a manual
+ * check or backfill, a queued retry) is in progress, this tick skips the user
+ * instead of racing it on the same checkpoint. The next hourly tick covers it.
  */
 export async function runCaptureScheduler(
   db: DrizzleD1Database,
@@ -31,6 +37,18 @@ export async function runCaptureScheduler(
   userId: number,
   attempt = 1,
   suggestions?: SuggestionOptions
+): Promise<void> {
+  const leased = await withCaptureLease(db, userId, () => runLeased(db, client, queue, userId, attempt, suggestions));
+  if (!leased.ran) console.log(JSON.stringify({ path: "scheduler", userId, skipped: "capture_already_running" }));
+}
+
+async function runLeased(
+  db: DrizzleD1Database,
+  client: GmailClient,
+  queue: QueueSender,
+  userId: number,
+  attempt: number,
+  suggestions: SuggestionOptions | undefined
 ): Promise<void> {
   const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, userId));
 
@@ -41,6 +59,9 @@ export async function runCaptureScheduler(
     const sweep = await runCaptureSweep(db, client, userId, suggestions);
     if (sweep.outcome === "success" && !run?.backfillCompletedAt) {
       await runBackfill(db, client, userId, suggestions);
+    } else if (sweep.outcome === "success") {
+      // Re-read of pending rows, then logo catch-up, on what the sweep left of the run's fetch budget; never on a run that also backfilled.
+      await runPostSweepCatchUp(db, client, userId, sweep.fetchBudgetLeft, suggestions);
     }
   } catch (err) {
     logError("capture.scheduler", err, { userId });

@@ -10,7 +10,7 @@ import { categorize, normalize } from "../services/categorizationEngine";
 import { runDedupCheck } from "../services/dedupEngine";
 import { GmailApiError, NAYAPAY_QUERY, NAYAPAY_SENDER_QUERY } from "./gmailClient";
 import type { GmailClient, GmailMessage } from "./gmailClient";
-import { parseNayaPayEmail, type ParsedTransaction } from "./parseNayaPayEmail";
+import { defaultCategoryFor, parseNayaPayEmail, type ParsedTransaction, type QuarantineHint } from "./parseNayaPayEmail";
 import { decideScope, matchesNayaPayScope, subjectKey } from "./nayapayScope";
 import { karachiDateFromInternalDate, karachiToday } from "../utils/karachiDate";
 
@@ -21,7 +21,7 @@ export { matchesNayaPayScope };
 // subrequests (50 on the free plan), and a sweep also pays list calls, so the
 // per-run fetch budget is deliberately small; whatever is left over is picked up
 // by the next hourly tick (the sweep window only moves forward once it is empty).
-const DEFAULT_SWEEP_FETCH_BUDGET = 20;
+export const DEFAULT_SWEEP_FETCH_BUDGET = 20;
 const SWEEP_LIST_PAGE_SIZE = 100;
 const SWEEP_MAX_LIST_PAGES = 5;
 const SWEEP_FIRST_WINDOW_MS = 7 * 24 * 3_600_000;
@@ -39,7 +39,9 @@ const FIRST_BACKFILL_PAGE_SIZE = 10;
 const LATER_BACKFILL_PAGE_SIZE = 25;
 const BODY_EXCERPT_LENGTH = 500;
 const SUBJECT_STORE_LENGTH = 200;
-const PARSER_VERSION = 2;
+// Bump whenever the parser or the scope rule starts reading emails it used to quarantine or skip:
+// the post-sweep re-read (services/rereadPending.ts) retries each pending row once per version.
+export const PARSER_VERSION = 3;
 
 type TransactionInsert = typeof transactions.$inferInsert;
 type SkipInsert = typeof captureSkippedMessages.$inferInsert;
@@ -63,7 +65,12 @@ function receivedAtOf(message: GmailMessage): { receivedAt?: string } {
   return Number.isFinite(ms) && ms > 0 ? { receivedAt: new Date(ms).toISOString() } : {};
 }
 
-function buildCommittedRow(message: GmailMessage, category: string, parsed: ParsedTransaction): Omit<TransactionInsert, "userId"> {
+/** The client always reports a logo (id or null); null is stored as '' = "checked, none" so catch-up never refetches it. */
+export function capturedLogo(message: GmailMessage): string | null {
+  return message.logoFileId === undefined ? null : message.logoFileId ?? "";
+}
+
+export function buildCommittedRow(message: GmailMessage, category: string, parsed: ParsedTransaction): Omit<TransactionInsert, "userId"> {
   return {
     amount: parsed.direction === "out" ? -parsed.amountCents : parsed.amountCents,
     date: parsed.date,
@@ -73,7 +80,7 @@ function buildCommittedRow(message: GmailMessage, category: string, parsed: Pars
     source: "gmail_email",
     reviewStatus: "committed",
     gmailMessageId: message.id,
-    logoFileId: message.logoFileId ?? null,
+    logoFileId: capturedLogo(message),
     provenance: JSON.stringify({
       gmailMessageId: message.id,
       threadId: message.threadId,
@@ -86,23 +93,36 @@ function buildCommittedRow(message: GmailMessage, category: string, parsed: Pars
   };
 }
 
-function buildQuarantinedRow(message: GmailMessage, reason: string): Omit<TransactionInsert, "userId"> {
+/** The category a freshly parsed email starts with (the user's own vendor rule still wins, see categorize). */
+export function categoryFor(db: DrizzleD1Database, userId: number, parsed: Pick<ParsedTransaction, "kind" | "vendorRaw">): Promise<string> {
+  return categorize(db, parsed.vendorRaw, userId, defaultCategoryFor(parsed));
+}
+
+// A quarantined row starts as the sender and the receive date, or, when the parser knows more
+// (a refund: merchant, money in), from its hint. What capture stored is also written to
+// provenance (capturedVendor/capturedDate) so the re-read can tell an untouched row from an edited one.
+function buildQuarantinedRow(message: GmailMessage, reason: string, hint?: QuarantineHint): Omit<TransactionInsert, "userId"> {
+  const vendorRaw = hint?.vendorRaw ?? message.from;
+  const date = hint?.date ?? karachiDateFromInternalDate(message.internalDate) ?? karachiToday();
   return {
     amount: 0,
-    date: karachiDateFromInternalDate(message.internalDate) ?? karachiToday(),
-    vendorRaw: message.from,
-    vendorNormalized: normalize(message.from),
+    date,
+    vendorRaw,
+    vendorNormalized: normalize(vendorRaw),
     category: "Uncategorized",
     source: "gmail_email",
     reviewStatus: "pending_review",
     gmailMessageId: message.id,
-    logoFileId: message.logoFileId ?? null,
+    logoFileId: capturedLogo(message),
     provenance: JSON.stringify({
       gmailMessageId: message.id,
       threadId: message.threadId,
       ...receivedAtOf(message),
       parserVersion: PARSER_VERSION,
       quarantineReason: reason,
+      capturedVendor: vendorRaw,
+      capturedDate: date,
+      ...(hint ? { kind: hint.kind, expectedDirection: hint.direction } : {}),
       subject: message.subject,
       bodyExcerpt: message.bodyText.slice(0, BODY_EXCERPT_LENGTH),
     }),
@@ -190,13 +210,12 @@ async function fetchAndBuildRows(db: DrizzleD1Database, client: GmailClient, use
     if (parsed.confidence === "skip") {
       result.skips.push(skipRow(userId, message, parsed.code));
     } else if (parsed.confidence === "high") {
-      const transfer = parsed.kind === "sent" || parsed.kind === "got" || parsed.kind === "reversal" || parsed.kind === "withdrawal";
-      const category = await categorize(db, parsed.vendorRaw, userId, transfer ? "Transfers" : undefined);
+      const category = await categoryFor(db, userId, parsed);
       result.rows.push({ ...buildCommittedRow(message, category, parsed), userId });
       result.committedCount++;
       noteReceipt(message);
     } else {
-      result.rows.push({ ...buildQuarantinedRow(message, parsed.reason), userId });
+      result.rows.push({ ...buildQuarantinedRow(message, parsed.reason, parsed.hint), userId });
       result.quarantinedCount++;
       noteReceipt(message);
     }
@@ -237,11 +256,11 @@ async function commitChunk(
   db: DrizzleD1Database, userId: number, runId: number, built: BuildResult, checkpoint: CheckpointValues, options?: SuggestionOptions
 ): Promise<void> {
   const insertStatements = built.rows.map((values) =>
-    db.insert(transactions).values(values).onConflictDoNothing({ target: transactions.gmailMessageId })
+    db.insert(transactions).values(values).onConflictDoNothing({ target: [transactions.userId, transactions.gmailMessageId] })
       .returning({ id: transactions.id, reviewStatus: transactions.reviewStatus })
   );
   const authorizationStatements = built.authorizations.map((values) =>
-    db.insert(cardAuthorizations).values(values).onConflictDoNothing({ target: cardAuthorizations.gmailMessageId }).returning({ id: cardAuthorizations.id })
+    db.insert(cardAuthorizations).values(values).onConflictDoNothing({ target: [cardAuthorizations.userId, cardAuthorizations.gmailMessageId] }).returning({ id: cardAuthorizations.id })
   );
   const skipStatements = built.skips.map((values) =>
     db.insert(captureSkippedMessages).values(values).onConflictDoNothing({ target: [captureSkippedMessages.userId, captureSkippedMessages.gmailMessageId] })
@@ -362,10 +381,12 @@ export type SweepResult = {
   fetchFailed: number;
   /** True when the sweep listed and handled everything in its window, so the window moved forward. */
   complete: boolean;
+  /** What is left of this run's Gmail message-fetch budget after the sweep's own fetches. */
+  fetchBudgetLeft: number;
   authorizationCount?: number;
 };
 
-const EMPTY_SWEEP: Omit<SweepResult, "outcome" | "complete"> = { processed: 0, scanned: 0, committed: 0, quarantined: 0, skipped: 0, fetchFailed: 0 };
+const EMPTY_SWEEP: Omit<SweepResult, "outcome" | "complete" | "fetchBudgetLeft"> = { processed: 0, scanned: 0, committed: 0, quarantined: 0, skipped: 0, fetchFailed: 0 };
 
 /**
  * Live capture. Every tick lists NayaPay mail received since the sweep window
@@ -399,7 +420,7 @@ export async function runCaptureSweep(
     await db.update(captureRuns)
       .set({ lastAttemptedRun: attemptedAt, runStatus: "api_call_failed", errorType: captureErrorType(err), errorDetail: captureErrorDetail(err) })
       .where(and(eq(captureRuns.id, run.id), eq(captureRuns.userId, userId)));
-    return { ...EMPTY_SWEEP, outcome: "failed", complete: false };
+    return { ...EMPTY_SWEEP, outcome: "failed", complete: false, fetchBudgetLeft: 0 };
   }
 
   const listed: string[] = [];
@@ -452,6 +473,8 @@ export async function runCaptureSweep(
     processed: built.committedCount + built.quarantinedCount + built.authorizations.length,
     scanned: built.scannedCount, committed: built.committedCount, quarantined: built.quarantinedCount,
     skipped: built.skips.length, fetchFailed: built.fetchFailedCount, complete,
+    // Every getMessage call made: examined + gone (404) + the one that failed.
+    fetchBudgetLeft: Math.max(0, fetchBudget - (built.scannedCount + built.notFoundCount + built.fetchFailedCount)),
     ...(built.authorizations.length ? { authorizationCount: built.authorizations.length } : {}),
   };
 }

@@ -8,7 +8,7 @@ export type AccountSession = { handle: string; device: string; createdAt: string
 export type AccountRule = { id: number; vendor: string; category: string };
 export type AccountData = {
   profile: { id: number; email: string; displayName: string; avatarUrl: string | null; createdAt: string };
-  gmail: { status: GmailStatus; lastSuccessfulRun: string | null; errorType: string | null; errorDetail: string | null };
+  gmail: { status: GmailStatus; address?: string | null; lastSuccessfulRun: string | null; errorType: string | null; errorDetail: string | null };
   notifications: NotificationPrefs;
   sessions: AccountSession[];
   rules: AccountRule[];

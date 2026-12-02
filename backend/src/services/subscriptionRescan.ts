@@ -18,7 +18,7 @@ export async function rescanAuthorizations(db: DrizzleD1Database, client: GmailC
   let newAuthorizations = 0;
   for (const row of rows) {
     const inserted = await db.insert(cardAuthorizations).values(row)
-      .onConflictDoNothing({ target: cardAuthorizations.gmailMessageId }).returning({ id: cardAuthorizations.id });
+      .onConflictDoNothing({ target: [cardAuthorizations.userId, cardAuthorizations.gmailMessageId] }).returning({ id: cardAuthorizations.id });
     newAuthorizations += inserted.length;
   }
   await refreshSubscriptions(db, userId, today);

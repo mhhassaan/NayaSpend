@@ -2,7 +2,7 @@ import { logError } from "../errors";
 import { queueSuggestions, type SuggestionOptions } from "../services/llmSuggestionService";
 import Papa from "papaparse";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { and, eq, gte, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { transactions } from "../db/schema";
 import { categorize, normalize } from "../services/categorizationEngine";
 import { previewEmailMatches, runDedupCheck } from "../services/dedupEngine";
@@ -145,9 +145,95 @@ export function parseStatementCsv(csvText: string, _fileRef: string): ParsedCsvR
   });
 }
 
-// Every row key of one file is "<fileRef>:<rowIndex>". A range, not LIKE: D1 refuses LIKE patterns longer than 50 bytes and a
-// file reference is 64.
-const fromFile = (fileRef: string) => and(gte(transactions.statementRowKey, `${fileRef}:`), lt(transactions.statementRowKey, `${fileRef};`));
+// ---------------------------------------------------------------------------
+// Statement row keys (per user, built from the row's own content)
+//
+// A row's identity used to be "<fileRef>:<rowIndex>", so the same purchase in an
+// overlapping statement exported as a different file (another date range, hence another
+// file hash) was added twice. The key is now the row's content:
+//
+//   high-confidence row  c1|<date>|<signed amount in cents>|<normalised description>|<n>
+//   unreadable row       u1|<normalised raw cells>|<n>
+//
+// "normalised" is trimmed, lower-cased, inner whitespace collapsed, cut to 200 characters.
+// <n> is the occurrence index among identical rows IN THIS FILE (0, 1, 2 ... in file order).
+//
+// Collision trade-off. Two genuinely identical purchases (same day, amount and description)
+// in one file get n = 0 and 1, so they stay two rows. Across files the key carries no file
+// identity, so the n-th identical row of any file is "the same row" as the n-th identical row
+// of an earlier one. That is what makes overlapping statements dedupe, and it has one cost:
+// if a later file reports FEWER identical rows than an earlier one for the same day, the
+// missing ones are simply not re-added, and if it reports more, only the extra ones are new.
+// Uniqueness is per user (user_id, statement_row_key), so two users uploading the same file
+// never see each other's rows.
+//
+// Rows imported before this change keep their old "<fileRef>:<rowIndex>" key. They are still
+// recognised: a row counts as already there if the user holds an old-style row with the same
+// date, amount and normalised description (as many times as the file repeats it), or the old
+// key of this very file (that also covers old unreadable rows on an identical re-upload).
+// ---------------------------------------------------------------------------
+
+const KEY_TEXT_MAX = 200;
+const OLD_STYLE_KEY = /^[0-9a-f]{64}:\d+$/;
+
+/** Trimmed, lower-cased, whitespace-collapsed, bounded: the comparable form of a description or raw row. */
+export function keyText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ").slice(0, KEY_TEXT_MAX);
+}
+
+const contentOf = (date: string, amountCents: number, description: string) => `${date}|${amountCents}|${keyText(description)}`;
+
+/** One key per parsed row, in row order. `rawRows` is aligned with `rows` (the file's cells, used for unreadable rows). */
+export function statementRowKeys(rows: ParsedCsvRow[], rawRows: Record<string, string>[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const content = row.confidence === "high"
+      ? `c1|${contentOf(row.date, row.amountCents, row.vendorRaw)}`
+      : `u1|${keyText(Object.values(rawRows[row.rowIndex] ?? {}).map((v) => String(v ?? "")).join("|"))}`;
+    const n = seen.get(content) ?? 0;
+    seen.set(content, n + 1);
+    return `${content}|${n}`;
+  });
+}
+
+const provenanceField = (path: string) =>
+  sql<string | number | null>`CASE WHEN json_valid(${transactions.provenance}) THEN json_extract(${transactions.provenance}, ${path}) END`;
+
+/**
+ * What this user already holds, read once per upload (one query). `isAlready(position)` is the single
+ * rule the dry run and the real import share.
+ */
+async function loadExisting(db: DrizzleD1Database, userId: number, fileRef: string, rows: ParsedCsvRow[], rawRows: Record<string, string>[]) {
+  const held = await db
+    .select({
+      key: transactions.statementRowKey, amount: transactions.amount, date: transactions.date, vendor: transactions.vendorRaw, reviewStatus: transactions.reviewStatus,
+      origAmount: provenanceField("$.original.amount"), origDate: provenanceField("$.original.date"), origVendor: provenanceField("$.original.vendorRaw"),
+    })
+    .from(transactions)
+    .where(and(eq(transactions.userId, userId), eq(transactions.source, "statement_import"), isNotNull(transactions.statementRowKey)));
+
+  const keys = new Set<string>();
+  const oldContent = new Map<string, number>();
+  for (const r of held) {
+    const key = r.key as string;
+    keys.add(key);
+    if (!OLD_STYLE_KEY.test(key)) continue;
+    // What the upload wrote (provenance.original), so a row the user edited since still counts. Without it only a committed row can be read.
+    const hasOriginal = r.origAmount !== null && r.origDate !== null && r.origVendor !== null;
+    if (!hasOriginal && r.reviewStatus !== "committed") continue;
+    const content = hasOriginal ? contentOf(String(r.origDate), Number(r.origAmount), String(r.origVendor)) : contentOf(r.date, r.amount, r.vendor);
+    oldContent.set(content, (oldContent.get(content) ?? 0) + 1);
+  }
+
+  const rowKeys = statementRowKeys(rows, rawRows);
+  const occurrence = (key: string) => Number(key.slice(key.lastIndexOf("|") + 1));
+  const already = rows.map((row, i) => {
+    if (keys.has(rowKeys[i]) || keys.has(`${fileRef}:${row.rowIndex}`)) return true;
+    if (row.confidence !== "high") return false;
+    return (oldContent.get(contentOf(row.date, row.amountCents, row.vendorRaw)) ?? 0) > occurrence(rowKeys[i]);
+  });
+  return { rowKeys, isAlready: (position: number) => already[position] };
+}
 
 function readRawRows(csvText: string): Record<string, string>[] {
   const tableText = csvText.split(/\r?\n/).slice(Math.max(0, findHeaderLineIndex(csvText))).join("\n");
@@ -205,7 +291,8 @@ function excerptOf(raw: Record<string, string> | undefined): string {
 /**
  * Dry run: the same parse and the same matching as importStatementCsv, writing nothing. Per row it says whether the upload would
  * add it (new), add it and pair it with an email (matched), skip it because its row key exists (already) or save it under Needs
- * review (unreadable). Reads only this user's emails; a row key held by anyone counts as "already", exactly as the insert would skip it.
+ * review (unreadable). Reads only this user's own rows. A row is "already" under the same rule as the real import: its content key
+ * exists for this user, or this user holds an older-format row with the same date, amount and description (see the key notes above).
  */
 export async function previewStatementCsv(
   db: DrizzleD1Database,
@@ -215,16 +302,9 @@ export async function previewStatementCsv(
 ): Promise<{ counts: StatementCounts; rows: StatementPreviewRow[] }> {
   const parsed = parseStatementCsv(csvText, fileRef);
   const rawRows = readRawRows(csvText);
-  const existing = new Set(
-    (
-      await db
-        .select({ key: transactions.statementRowKey })
-        .from(transactions)
-        .where(fromFile(fileRef))
-    ).map((r) => r.key)
-  );
+  const existing = await loadExisting(db, userId, fileRef, parsed, rawRows);
 
-  const fresh = parsed.filter((r) => !existing.has(`${fileRef}:${r.rowIndex}`));
+  const fresh = parsed.filter((_, i) => !existing.isAlready(i));
   const matches = await previewEmailMatches(
     db,
     userId,
@@ -232,9 +312,9 @@ export async function previewStatementCsv(
   );
 
   const counts: StatementCounts = { total: parsed.length, added: 0, matched: 0, alreadyThere: 0, needsReview: 0 };
-  const rows = parsed.map((r): StatementPreviewRow => {
+  const rows = parsed.map((r, i): StatementPreviewRow => {
     const known = r.confidence === "high" ? { date: r.date, vendor: r.vendorRaw, amountCents: r.amountCents } : {};
-    if (existing.has(`${fileRef}:${r.rowIndex}`)) {
+    if (existing.isAlready(i)) {
       counts.alreadyThere++;
       return r.confidence === "high"
         ? { rowIndex: r.rowIndex, outcome: "already", ...known }
@@ -267,12 +347,15 @@ export async function importStatementCsv(
   const rawRows = readRawRows(csvText);
   let matched = 0;
   let needsReview = 0;
+  const existing = await loadExisting(db, userId, fileRef, rows, rawRows);
 
-  for (const row of rows) {
-    // Idempotent on (fileRef, rowIndex): re-importing the same file (a
-    // retry after a partial failure, or the user re-uploading the same
-    // statement) inserts nothing for a row already present.
-    const statementRowKey = `${fileRef}:${row.rowIndex}`;
+  for (const [position, row] of rows.entries()) {
+    // Idempotent per user on the row's content (see the key notes above): re-importing the same file
+    // (a retry after a partial failure, an accidental double submit) or an overlapping one inserts
+    // nothing for a row this user already has. This is the same rule the dry run reports. The unique
+    // index on (user_id, statement_row_key) still backstops a concurrent upload.
+    if (existing.isAlready(position)) continue;
+    const statementRowKey = existing.rowKeys[position];
 
     if (row.confidence === "high") {
       const category = await categorize(db, row.vendorRaw, userId);
@@ -291,7 +374,7 @@ export async function importStatementCsv(
           provenance: JSON.stringify({ fileRef, rowIndex: row.rowIndex, original: { amount: row.amountCents, date: row.date, vendorRaw: row.vendorRaw, category } }),
           statementRowKey,
         })
-        .onConflictDoNothing({ target: transactions.statementRowKey })
+        .onConflictDoNothing({ target: [transactions.userId, transactions.statementRowKey] })
         .returning({ id: transactions.id });
       if (inserted) {
         insertedIds.push(inserted.id);
@@ -322,7 +405,7 @@ export async function importStatementCsv(
           }),
           statementRowKey,
         })
-        .onConflictDoNothing({ target: transactions.statementRowKey })
+        .onConflictDoNothing({ target: [transactions.userId, transactions.statementRowKey] })
         .returning({ id: transactions.id });
       if (inserted) {
         insertedIds.push(inserted.id);
@@ -354,7 +437,7 @@ export type UndoResult = {
 
 /**
  * Undo an upload: soft-delete the rows it added, but only the ones nobody has touched since. The safe rule, per row of this
- * user's statement_import rows whose key starts with `fileRef:` and that are not already deleted:
+ * user's statement_import rows whose provenance.fileRef is `fileRef` (and that still hold a row key) and that are not already deleted:
  *   - a committed row is removed only if its amount, date, vendor and category still equal what the upload wrote (kept in
  *     provenance.original) and Dedup Review has not resolved it (dedupResolution is null or "pending");
  *   - an unreadable row (pending_review) is removed only if it is still pending_review with amount 0 and "(unrecognized)", i.e. not fixed yet;
@@ -365,10 +448,13 @@ export type UndoResult = {
  * Returns null when this user has no rows from that file at all.
  */
 export async function undoStatementImport(db: DrizzleD1Database, fileRef: string, userId: number): Promise<UndoResult | null> {
+  // An upload's rows are the ones whose provenance names its fileRef (every statement row records it) and that still hold a
+  // row key (undo clears the key). Row keys no longer carry the fileRef, and rows an earlier overlapping upload already added
+  // belong to that upload, so they are not found here.
   const rows = await db
     .select()
     .from(transactions)
-    .where(and(eq(transactions.userId, userId), eq(transactions.source, "statement_import"), fromFile(fileRef)));
+    .where(and(eq(transactions.userId, userId), eq(transactions.source, "statement_import"), isNotNull(transactions.statementRowKey), sql`${provenanceField("$.fileRef")} = ${fileRef}`));
   if (rows.length === 0) return null;
 
   const removable = rows.filter((row) => {

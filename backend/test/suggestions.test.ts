@@ -140,9 +140,7 @@ test("Gmail backfill and poll remain successful when the model fails", async () 
   const { userId } = await seedUserAndSession(db);
   let messageId = "backfill";
   const client: GmailClient = {
-    getCurrentHistoryId: async () => "1",
     listMessages: async () => ({ messages: [{ id: messageId }] }),
-    listHistory: async () => ({ addedMessageIds: [messageId], newHistoryId: "2" }),
     getMessage: async () => ({ ...cleanTransactionEmail, id: messageId }),
   };
   const fetcher = vi.fn().mockResolvedValue(new Response("fail", { status: 500 }));

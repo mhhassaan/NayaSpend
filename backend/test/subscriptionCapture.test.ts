@@ -11,8 +11,7 @@ import * as subscriptionService from "../src/services/subscriptionService";
 
 function clientFor(emails: GmailMessage[]): GmailClient {
   return { listMessages: vi.fn(async () => ({ messages: emails.map(({ id }) => ({ id })) })),
-    getMessage: vi.fn(async id => emails.find(e => e.id === id)!),
-    getCurrentHistoryId: async () => "100", listHistory: async () => ({ addedMessageIds: emails.map(e => e.id), newHistoryId: "200" }) };
+    getMessage: vi.fn(async id => emails.find(e => e.id === id)!) };
 }
 describe("authorization capture", () => {
   test("scope and Gmail query include authorizations", () => {

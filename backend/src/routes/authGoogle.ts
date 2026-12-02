@@ -6,7 +6,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { loadConfig, type ConfigEnv } from "../config";
 import { requireAuth, type AuthUser } from "../middleware/auth";
-import { authIdentities, users } from "../db/schema";
+import { authIdentities, gmailCredentials, users } from "../db/schema";
 import { randomNonce, signState, verifyState } from "../oauthState";
 import { createSession, deleteSession } from "../services/sessionStore";
 
@@ -131,5 +131,9 @@ export const authGoogleRoutes = new Hono<{ Bindings: Env; Variables: { user: Aut
     return c.body(null, 204);
   })
   .get("/me", requireAuth, async (c) => {
-    return c.json(c.get("user"));
+    const user = c.get("user");
+    // The connected Gmail address, so "Open in Gmail" opens the mailbox the emails came from
+    // (null when Gmail is not connected or the address is not known yet).
+    const [credentials] = await drizzle(c.env.DB).select({ gmailAddress: gmailCredentials.gmailAddress }).from(gmailCredentials).where(eq(gmailCredentials.userId, user.id));
+    return c.json({ ...user, gmailAddress: credentials?.gmailAddress ?? null });
   });

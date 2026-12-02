@@ -9,6 +9,7 @@ import {
   notificationPreferences, sessions, subscriptions, transactions, users,
 } from "../db/schema";
 import { isStaleAuthError } from "../services/captureState";
+import { resetCaptureStateStatement } from "../services/captureReset";
 import {
   NOTIFICATION_KEYS, getPreferences, savePreferences, type NotificationKey,
 } from "../services/notificationPreferences";
@@ -43,7 +44,7 @@ export const accountRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
     const user = c.get("user");
     const currentToken = getCookie(c, "session") ?? "";
     const [profile] = await db.select().from(users).where(eq(users.id, user.id));
-    const [credentials] = await db.select({ id: gmailCredentials.id, connectedAt: gmailCredentials.connectedAt }).from(gmailCredentials).where(eq(gmailCredentials.userId, user.id));
+    const [credentials] = await db.select({ id: gmailCredentials.id, connectedAt: gmailCredentials.connectedAt, gmailAddress: gmailCredentials.gmailAddress }).from(gmailCredentials).where(eq(gmailCredentials.userId, user.id));
     const [run] = await db.select().from(captureRuns).where(eq(captureRuns.userId, user.id));
 
     // An auth error from before the latest (re)connect is history, not the state of the new login.
@@ -67,6 +68,8 @@ export const accountRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
       profile: { id: profile.id, email: profile.email, displayName: profile.displayName, avatarUrl: profile.avatarUrl, createdAt: profile.createdAt },
       gmail: {
         status: gmailStatus,
+        // The mailbox behind the connection (null until known, or when not connected).
+        address: credentials?.gmailAddress ?? null,
         lastSuccessfulRun: run?.lastSuccessfulRun ?? null,
         errorType: gmailStatus === "needs_reconnect" ? run?.errorType ?? null : null,
         errorDetail: gmailStatus === "needs_reconnect" ? run?.errorDetail ?? null : null,
@@ -136,7 +139,10 @@ export const accountRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
     const userId = c.get("user").id;
     const [credentials] = await db.select({ id: gmailCredentials.id }).from(gmailCredentials).where(eq(gmailCredentials.userId, userId));
     if (!credentials) return legacyError(c, "Gmail is not connected, so there is nothing to disconnect.", 409, "conflict", "Connect Gmail first.");
-    await db.delete(gmailCredentials).where(eq(gmailCredentials.userId, userId));
+    // The capture cursors belong to the mailbox being disconnected, and its address is forgotten with the
+    // credentials, so a later connection could not tell whether it is the same mailbox. Clear the cursors
+    // now: whichever mailbox is connected next is read from scratch (captured rows stay, duplicates are absorbed).
+    await db.batch([db.delete(gmailCredentials).where(eq(gmailCredentials.userId, userId)), resetCaptureStateStatement(db, userId)]);
     return c.body(null, 204);
   })
   .get("/export", async (c) => {
