@@ -82,7 +82,7 @@ describe("authGmail routes", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 }), { status: 200 })));
     const { state, cookie } = await freshFlow();
     const res = await callback(`code=good-code&state=${encodeURIComponent(state)}`, cookie);
-    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?connected=1");
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/?connected=1");
     const [row] = await drizzle(env.DB).select().from(gmailCredentials);
     expect(row.userId).toBe(userId);
     expect(Math.abs(Date.now() - Date.parse(row.connectedAt!))).toBeLessThan(10_000);
@@ -172,7 +172,7 @@ describe("authGmail routes", () => {
     expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?error=invalid_state");
   });
 
-  test("GET /callback with a valid state and cookie, successful exchange, redirects to capture-health?connected=1", async () => {
+  test("GET /callback with a valid state and cookie, successful first exchange, lands on the dashboard (?connected=1)", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 }), { status: 200 }))
@@ -183,9 +183,36 @@ describe("authGmail routes", () => {
     const res = await callback(`code=fake-code&state=${encodeURIComponent(state)}`, cookie);
 
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?connected=1");
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/?connected=1");
     // The first check runs now, not at the next hourly cron.
     expect(queued).toEqual([{ attempt: 1, userId: expect.any(Number) }]);
+  });
+
+  test("a reconnect (credentials already stored) returns to Capture Health, not the dashboard", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 }), { status: 200 })));
+    const first = await freshFlow();
+    await callback(`code=one&state=${encodeURIComponent(first.state)}`, first.cookie);
+    const again = await freshFlow();
+    const res = await callback(`code=two&state=${encodeURIComponent(again.state)}`, again.cookie);
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?connected=1");
+  });
+
+  test("declining Gmail on the first connection goes back to the setup with ?gmail=declined", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const { state, cookie } = await freshFlow();
+    const res = await callback(`error=access_denied&state=${encodeURIComponent(state)}`, cookie);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/setup?gmail=declined");
+    expect(await drizzle(env.DB).select().from(gmailCredentials)).toHaveLength(0);
+  });
+
+  test("declining a reconnect (a connection already exists) goes back to Capture Health", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 }), { status: 200 })));
+    const first = await freshFlow();
+    await callback(`code=one&state=${encodeURIComponent(first.state)}`, first.cookie);
+    const again = await freshFlow();
+    const res = await callback(`error=access_denied&state=${encodeURIComponent(again.state)}`, again.cookie);
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?error=access_denied");
   });
 
   test("GET /callback with an expired (>10 minutes old) state redirects with an error", async () => {
@@ -219,7 +246,7 @@ describe("authGmail routes", () => {
     const { state, cookie } = await freshFlow();
     const res = await callback(`code=fake-auth-code&state=${encodeURIComponent(state)}`, cookie);
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?connected=1");
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/?connected=1");
 
     const db = drizzle(env.DB);
     const [row] = await db.select().from(gmailCredentials);

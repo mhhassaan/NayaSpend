@@ -19,6 +19,7 @@ import { useSubscriptionActions, type Say } from "../components/subscriptions/us
 import { worstCaseData } from "../components/subscriptions/worstCase";
 import "../components/dashboard/month-dashboard.css";
 import "../components/subscriptions/subscriptions.css";
+import { PageHint } from "../components/onboarding/PageHint";
 
 // The Subscriptions page, built from draft S6 "Calendar in the hero" (chosen 2026-11-28): the NayaPay card
 // with what is charged to it and the next 30 days, then tabs over a list and the selected subscription.
@@ -240,6 +241,7 @@ function Workspace({ data, demo, hour, displayName }: { data: SubscriptionData; 
         <button type="button" className="nd-btn is-primary" onClick={() => setAddOpen(true)}>+ Add a subscription</button>
         <HeaderMenu connected={data.connected} resumable={resumable} onScan={() => void startScan()} onEnded={showEnded} />
       </Header>
+      <PageHint page="subscriptions" when={view === "filled" && !demo} />
 
       <div className="sp-view" id="sp-view">
         {hero}

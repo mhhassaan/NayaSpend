@@ -46,6 +46,9 @@ export function errorText(err: unknown, fallbackAction = "Try again. If it conti
   return hint && !message.includes(hint) ? `${message} ${hint}` : message;
 }
 
+/** Declining Google's Gmail screen is a normal answer, not a sign-in problem (OAUTH_MESSAGES.access_denied is the sign-in wording). */
+export const GMAIL_DECLINED_MESSAGE = "No problem — NayaSpend can't read anything until you say yes. Connect Gmail again whenever you like.";
+
 export const OAUTH_MESSAGES: Record<string, string> = {
   invalid_state: "This sign-in attempt expired or could not be verified. Start again with Google.",
   missing_code: "Google did not return permission to continue. Start again with Google.",

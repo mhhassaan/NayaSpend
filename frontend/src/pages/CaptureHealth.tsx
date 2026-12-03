@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { accountApi, type AccountData } from "../api/account";
-import { API_BASE } from "../api/base";
 import { apiClient } from "../api/client";
-import { ApiError, errorText, OAUTH_MESSAGES } from "../api/errors";
+import { ApiError, errorText, GMAIL_DECLINED_MESSAGE, OAUTH_MESSAGES } from "../api/errors";
 import { showError, showSuccess } from "../components";
 import { Band } from "../components/capture/Band";
 import { Evidence, Overview } from "../components/capture/DetailPane";
@@ -120,7 +119,7 @@ export function CaptureHealth() {
     <>
       {errorReason && (
         <div className="cp-note bad" role="alert">
-          <p><strong>{OAUTH_MESSAGES[errorReason] ?? "Gmail could not be connected. Try again; contact the app owner if it continues."}</strong></p>
+          <p><strong>{errorReason === "access_denied" ? GMAIL_DECLINED_MESSAGE : OAUTH_MESSAGES[errorReason] ?? "Gmail could not be connected. Try again; contact the app owner if it continues."}</strong></p>
           <button type="button" className="cp-btn sm" onClick={dismissError}>Dismiss</button>
         </div>
       )}
@@ -188,6 +187,7 @@ type WorkspaceProps = {
 
 function Workspace({ health, account, transactions, transactionsFailed, retryTransactions, backfill, checkNow, justConnected, checking, onRefresh, notices, hour, displayName }: WorkspaceProps) {
   const wide = useWide();
+  const navigate = useNavigate();
   const actions = useTransactionActions();
   const now = Date.now();
   const [selId, setSelId] = useState<number | null>(null);
@@ -236,12 +236,13 @@ function Workspace({ health, account, transactions, transactionsFailed, retryTra
 
   const onAct = useCallback((act: Act) => {
     if (act === "refresh") onRefresh();
-    else if (act === "connect") window.location.href = `${API_BASE}/auth/gmail/connect`;
+    // First connection goes through the setup's trust step (what Google will ask, and why) before Google's own screen.
+    else if (act === "connect") navigate("/setup?step=trust");
     else if (act === "copy") void copyDetails();
     else if (act === "pause") backfill.pause();
     else if (act === "resume") void backfill.start(false);
     else if (act === "past") readOlder();
-  }, [onRefresh, copyDetails, backfill, readOlder]);
+  }, [onRefresh, copyDetails, backfill, readOlder, navigate]);
 
   /* ---------- selection ---------- */
   const rescue = useCallback(() => {

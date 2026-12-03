@@ -16,6 +16,9 @@ export const users = sqliteTable("users", {
   displayName: text("display_name").notNull(),
   avatarUrl: text("avatar_url"),
   createdAt: text("created_at").notNull(),
+  // First-run setup state as JSON text (migration 0016), see services/onboarding.ts. NULL = never loaded:
+  // the first GET /onboarding fills it in (new user: the start; existing user: already complete).
+  onboarding: text("onboarding"),
 });
 
 export const authIdentities = sqliteTable("auth_identities", {

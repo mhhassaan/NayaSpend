@@ -22,6 +22,7 @@ import { useSessionUser } from "../lib/session";
 import type { Budget } from "../types/transaction";
 import "../components/dashboard/month-dashboard.css";
 import "../components/budgets/budgets.css";
+import { PageHint } from "../components/onboarding/PageHint";
 
 // The Budgets page, built from draft D3 "Shelves": three shelves side by side, and a plan opens as a wide sheet
 // that grows out of its card (?plan=<id> in the URL, so browser Back closes it).
@@ -164,6 +165,7 @@ export function Budgets() {
     <>
       <div className="nd bd" ref={pageRef} data-busy={monthLoading}>
         {header(greeting, !failed && !!view && plans.length > 0)}
+        <PageHint page="budgets" when={!failed && !!view} />
         {ruler}
         {body}
       </div>

@@ -25,6 +25,7 @@ import { useBillActions, type BillInput } from "../components/bills/useBillActio
 import type { Bill } from "../types/transaction";
 import "../components/dashboard/month-dashboard.css";
 import "../components/bills/bills.css";
+import { PageHint } from "../components/onboarding/PageHint";
 
 // The Bills page, built from draft L4 "Calm calendar": two totals on top, a small dates-only calendar beside a list that
 // starts as "the next 14 days", and one sheet for a bill's details, changes and delete (?bill=<id> or ?bill=new in the
@@ -211,6 +212,7 @@ export function Bills() {
     body = (
       <>
         {head(true)}
+        <PageHint page="bills" />
         <Tiles month={mon} isCur={isCur} paid={s.paid} toPay={s.toPay} total={s.total} toPayN={s.toPayN} winTotal={winTotal} winN={win.length} from={today} to={winEnd} windowDays={WINDOW} />
         <p className="bl-sr" role="status">{settled.kind === "day" ? long(settled.date!) : settled.kind === "win" ? `Next ${WINDOW} days` : `All of ${mon}`}: {settled.items.length} {settled.items.length === 1 ? "bill" : "bills"}</p>
         <div className="bl-g">
