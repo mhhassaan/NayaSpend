@@ -1,6 +1,6 @@
 /* Scroll companion: a slim progress path under the sticky header with a runner that walks along it and reacts per section.
    Transform and opacity only. Hover is gated to fine pointers. */
-.landing .nlane{--pad:40px;--wh:40px;position:fixed;left:0;right:0;top:0;height:var(--lane);z-index:29;opacity:0;transform:translateY(-8px);pointer-events:none;touch-action:pan-y;cursor:pointer;
+.landing .nlane{--pad:40px;--wh:40px;position:fixed;left:0;right:0;top:0;height:calc(var(--lane) + env(safe-area-inset-top,0px));padding:0 env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);z-index:29;opacity:0;transform:translateY(-8px);pointer-events:none;touch-action:pan-y;cursor:pointer;
   background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 84%,transparent),color-mix(in srgb,var(--bg) 62%,transparent));-webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5);box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent);
   transition:opacity 240ms var(--ease-out),transform 240ms var(--ease-out)}
 .landing .nlane.show{opacity:1;transform:none;pointer-events:auto}

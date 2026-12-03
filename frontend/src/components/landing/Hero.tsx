@@ -1,6 +1,7 @@
 import { HeroFrame } from "./HeroFrame";
 import { useArmed } from "./hooks";
 import { Check, cx, vars } from "./primitives";
+import { SpecularButton } from "./SpecularButton";
 
 const TRUST = ["Read-only Gmail", "Free", "Not affiliated with NayaPay"];
 
@@ -17,8 +18,8 @@ export function Hero({ reduce }: { reduce: boolean }) {
         <h1 id="hero-title" {...pre(0, 700, 20, "hx-h1")}>Your monthly NayaPay spending, <em>sorted for you.</em></h1>
         <p {...pre(70, 600, 12, "hx-lead")}>NayaSpend reads your NayaPay emails and shows what is left, what is due and what renews.</p>
         <div {...pre(130, 600, 10, "hx-actions")}>
-          <a className="btn p cta" href="/login">Sign in with Google</a>
-          <a className="btn ghost" href="#problem">See how it works</a>
+          <SpecularButton href="/login">Sign in with Google</SpecularButton>
+          <SpecularButton href="#problem" variant="quiet">See how it works</SpecularButton>
         </div>
         <ul {...pre(180, 500, 8, "hx-trust")}>{TRUST.map(item => <li key={item}><Check />{item}</li>)}</ul>
       </div>

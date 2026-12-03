@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Bills } from "./Bills";
 import { renderWithProviders, mockFetch, jsonResponse } from "../../test/helpers";
 import { showError, showSuccess } from "../components";
+import { resetLogoCache } from "../components/MerchantLogo";
 import type { Bill } from "../types/transaction";
 
 vi.mock("../components", async (importOriginal) => {
@@ -68,7 +69,7 @@ describe("Bills: the page", () => {
     setup({ bills: [bill({ id: 1 }), bill({ id: 2, vendor: "PTCL", expectedAmount: 200000, nextDueDate: "2026-06-25" })] });
     show();
     expect(screen.getByTestId("bills-skeleton")).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Bills");
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Next up: Netflix in 5 days. Plenty of time."));
     expect(screen.getByText("June total")).toBeInTheDocument();
     expect(screen.getAllByText("Rs. 3,500", { selector: ".bl-tv" })).toHaveLength(2);
     expect(screen.getByText("Next 14 days", { selector: ".bl-label" })).toBeInTheDocument();
@@ -137,6 +138,68 @@ describe("Bills: the page", () => {
     show();
     expect(await within(await screen.findByRole("region", { name: "Bills" })).findByText(long)).toBeInTheDocument();
     expect(screen.getAllByText("Rs. 99,999,999").length).toBeGreaterThan(0);
+  });
+});
+
+describe("Bills: the greeting", () => {
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+  const says = async (text: string) => { await waitFor(() => expect(h1().textContent?.replace(/\s+/g, " ")).toContain(text)); };
+
+  test("says hello while loading, then keeps the Add a bill action beside the sentence", async () => {
+    setup({ bills: [bill()] });
+    show();
+    expect(h1()).toHaveTextContent("Getting your bills ready.");
+    await says("Next up");
+    expect(screen.getByRole("button", { name: "Add a bill" })).toHaveClass("nd-btn", "is-primary");
+  });
+  test("a failed load says so kindly", async () => {
+    setup({ bills: "fail" });
+    show();
+    await says("We couldn’t load your bills.");
+  });
+  test("past the date comes first, even with something due today", async () => {
+    setup({ bills: [bill({ vendor: "K-Electric", nextDueDate: "2026-06-12" }), bill({ vendor: "PTCL", nextDueDate: "2026-06-15" })] });
+    show();
+    await says("K-Electric slipped past its date. Let’s sort it.");
+    expect(h1().textContent).not.toMatch(/overdue|late|unpaid/i);
+  });
+  test("two past their dates", async () => {
+    setup({ bills: [bill({ vendor: "K-Electric", nextDueDate: "2026-06-12" }), bill({ vendor: "PTCL", nextDueDate: "2026-06-13" })] });
+    show();
+    await says("K-Electric and 1 more slipped past their dates. Let’s sort it.");
+  });
+  test("due today names the bill and the amount", async () => {
+    setup({ bills: [bill({ vendor: "PTCL", expectedAmount: 589000, nextDueDate: "2026-06-15" }), bill({ nextDueDate: "2026-06-20" })] });
+    show();
+    await says("PTCL is due today — Rs. 5,890.");
+    expect(h1().querySelector("mark.nd-fx")).toHaveTextContent("PTCL is due today");
+  });
+  test("the next one within 14 days, with how far off it is", async () => {
+    setup({ bills: [bill({ vendor: "PTCL", nextDueDate: "2026-06-19" }), bill({ nextDueDate: "2026-06-25" })] });
+    show();
+    await says("Next up: PTCL in 4 days. Plenty of time.");
+    expect(h1().querySelector("mark.nd-fx")).toHaveTextContent("PTCL in 4 days");
+  });
+  test("a bill due tomorrow is 'almost here'", async () => {
+    setup({ bills: [bill({ vendor: "PTCL", nextDueDate: "2026-06-16" })] });
+    show();
+    await says("Next up: PTCL tomorrow. Almost here.");
+  });
+  test("everything paid this month", async () => {
+    setup({ bills: [bill({ vendor: "PTCL", nextDueDate: "2026-07-10" })], transactions: [tx(1, "PTCL", 2000, "2026-06-10")] });
+    show();
+    await says("Everything’s paid this month. Smug is allowed.");
+  });
+  test("bills exist but none is near", async () => {
+    setup({ bills: [bill({ nextDueDate: "2026-07-20" })] });
+    show();
+    await says("Nothing due for a while. Enjoy the quiet.");
+  });
+  test("no bills yet", async () => {
+    setup({ bills: [] });
+    show();
+    await says("No bills yet. Add one and we’ll nudge you before it’s due.");
+    expect(screen.getByRole("button", { name: "Add a bill" })).toBeInTheDocument();
   });
 });
 
@@ -322,5 +385,67 @@ describe("Bills: mark as paid", () => {
     await user().click(await screen.findByRole("button", { name: "Mark Landlord as paid" }));
     expect(await within(await screen.findByRole("dialog")).findByText(/pick the next date yourself/)).toBeInTheDocument();
     expect(calls(spy, "PATCH")).toHaveLength(0);
+  });
+});
+
+describe("Bills: bills found in a NayaPay email", () => {
+  const LOGO = "UPLOAD_DIRECTORY/MERCHANT/ROUND/5ecf8447a1bc536926c9d86c.png";
+  const logoRoute = { test: (u: string) => u.includes("/logos"), respond: () => new Response(new Blob(["png"], { type: "image/png" }), { status: 200 }) };
+  beforeEach(() => {
+    resetLogoCache();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:biller-logo", revokeObjectURL: () => {} }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("an email-created bill reads like any other, with a quiet 'Found in your email' note and the biller's logo; a typed one has neither", async () => {
+    const spy = setup({
+      bills: [bill({ id: 1, vendor: "PTCL", expectedAmount: 589000, nextDueDate: "2026-06-19", source: "email", logoFileId: LOGO }), bill({ id: 2, vendor: "Netflix", source: "manual", nextDueDate: "2026-06-20" })],
+      extra: [logoRoute],
+    });
+    show();
+    const ptcl = await screen.findByRole("button", { name: /^PTCL/ });
+    expect(ptcl).toHaveTextContent("Rs. 5,890");
+    expect(within(ptcl).getByText("Found in your email")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /^Netflix/ })).queryByText("Found in your email")).toBeNull();
+    await waitFor(() => expect(ptcl.querySelector("img")).toHaveAttribute("src", "blob:biller-logo"));
+    expect(screen.getByRole("button", { name: /^Netflix/ }).querySelector(".ml")).toBeNull();     // the illustration stays
+    const logoCalls = spy.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/logos"));
+    expect(logoCalls).toHaveLength(1);
+    expect(logoCalls[0]).toContain(`/logos?f=${LOGO}`);
+  });
+
+  test("the bill's sheet carries the same note and logo, and offers the usual Mark as paid and Edit", async () => {
+    setup({ bills: [bill({ id: 3, vendor: "PTCL", expectedAmount: 589000, nextDueDate: "2026-06-19", source: "email", logoFileId: LOGO })], extra: [logoRoute] });
+    show("/bills?bill=3");
+    const dlg = await screen.findByRole("dialog", { name: "PTCL details" });
+    expect(within(dlg).getByText("Found in your email")).toBeInTheDocument();
+    await waitFor(() => expect(dlg.querySelector("header img")).toHaveAttribute("src", "blob:biller-logo"));
+    expect(within(dlg).getByRole("button", { name: "Mark as paid" })).toBeInTheDocument();
+    expect(within(dlg).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  });
+
+  test("with no logo the illustration shows and nothing is fetched; a bill from before the new fields still renders", async () => {
+    const spy = setup({ bills: [bill({ id: 4, vendor: "K-Electric", source: "email", logoFileId: null }), bill({ id: 5, vendor: "Jazz" })], extra: [logoRoute] });
+    show();
+    const row = await screen.findByRole("button", { name: /^K-Electric/ });
+    expect(within(row).getByText("Found in your email")).toBeInTheDocument();
+    expect(row.querySelector(".ml")).toBeNull();
+    expect(row.querySelector("img")).not.toBeNull();
+    expect(spy.mock.calls.some(([u]) => String(u).includes("/logos"))).toBe(false);
+    expect(within(screen.getByRole("button", { name: /^Jazz/ })).queryByText("Found in your email")).toBeNull();
+  });
+
+  test("editing and deleting an email-created bill work as usual", async () => {
+    const spy = setup({ bills: [bill({ id: 6, vendor: "PTCL", expectedAmount: 589000, source: "email" })] });
+    show("/bills?bill=6");
+    const u = user();
+    const dlg = await screen.findByRole("dialog", { name: "PTCL details" });
+    await u.click(within(dlg).getByRole("button", { name: "Edit" }));
+    const amount = await screen.findByLabelText(/amount/i);
+    await u.clear(amount);
+    await u.type(amount, "6100");
+    await u.click(screen.getByRole("button", { name: /^save/i }));
+    await waitFor(() => expect(calls(spy, "PATCH")).toHaveLength(1));
+    expect(calls(spy, "PATCH")[0].body).toEqual({ expectedAmount: 610000 });
   });
 });

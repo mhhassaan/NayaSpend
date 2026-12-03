@@ -407,6 +407,7 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
               <input
                 type="text"
                 inputMode="decimal"
+                enterKeyHint="done"
                 placeholder="0"
                 aria-label="Amount in rupees"
                 autoComplete="off"
@@ -426,7 +427,7 @@ function Card({ item, rows, categories, actions, busy, dir, month, onDecided, on
 
             <label className="tx-fld">
               <span>Who or where</span>
-              <input type="text" placeholder="Name or shop" aria-label="Who or where" autoComplete="off" value={who} disabled={busy} onChange={(e) => setWho(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />
+              <input type="text" enterKeyHint="done" autoCapitalize="words" placeholder="Name or shop" aria-label="Who or where" autoComplete="off" value={who} disabled={busy} onChange={(e) => setWho(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />
             </label>
 
             <div className="tx-fld">

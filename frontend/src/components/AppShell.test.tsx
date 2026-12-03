@@ -63,7 +63,7 @@ describe("AppShell", () => {
 
   test("keeps the desktop sidebar pinned to the viewport height (slot) while the sidebar itself can expand over the page", () => {
     const { container } = bare();
-    expect(container.querySelector(".app-sidebar-slot")).toHaveClass("md:sticky", "md:top-0", "md:h-screen");
+    expect(container.querySelector(".app-sidebar-slot")).toHaveClass("md:sticky", "md:top-0", "md:h-dvh");
     expect(container.querySelector(".app-sidebar-slot > aside.app-sidebar")).toBeInTheDocument();
   });
 

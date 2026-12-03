@@ -8,7 +8,7 @@ import { cx } from "./primitives";
 import "./Tour.css";
 
 /** The scroll path's height (--lane): the pinned stage sits just below it, since the header scrolls away. */
-const laneHeight = (el: Element) => parseFloat(getComputedStyle(el).getPropertyValue("--lane")) || 70;
+const laneHeight = (el: Element) => document.querySelector<HTMLElement>(".nlane")?.offsetHeight || parseFloat(getComputedStyle(el).getPropertyValue("--lane")) || 70; // the lane element includes the notch inset
 /** How far an illustration drifts against its card, in px, from one side of the screen to the other. */
 const DRIFT = 24;
 const N = TOUR_CARDS.length;

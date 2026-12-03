@@ -53,6 +53,13 @@ html[data-mode="dark"] .bl .bl-chip.alt { color: #ff7a4d; }
 html[data-mode="dark"] .bl .bl-art, html[data-mode="dark"] .bl-layer .bl-art { background: var(--track); }
 .bl .bl-art img, .bl-layer .bl-art img { width: 100%; height: 100%; object-fit: cover; }
 .bl-layer .bl-art.lg { width: 56px; height: 56px; border-radius: 16px; }
+/* The biller's real logo fills the tile (MerchantLogo draws its own 40px chip; here the tile is the chip). */
+.bl .bl-art .ml, .bl-layer .bl-art .ml { width: 100%; height: 100%; border: 0; border-radius: 0; }
+html[data-mode="dark"] .bl .bl-art .ml, html[data-mode="dark"] .bl-layer .bl-art .ml { background: #fff; }
+/* "Found in your email": a quiet note on a bill NayaSpend created from a NayaPay bill email. */
+.bl .bl-found, .bl-layer .bl-found { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.bl .bl-found svg, .bl-layer .bl-found svg { flex: none; width: 14px; height: 14px; color: var(--faint); }
+.bl-layer .bl-found.in-sheet { display: flex; margin-top: 6px; }
 
 /* ---------- header, totals ---------- */
 .bl .bl-head { position: relative; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-bottom: clamp(14px, 1.6vw, 22px); }

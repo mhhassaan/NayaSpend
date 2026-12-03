@@ -1,10 +1,20 @@
 import { landingArt } from "../landing/art";
+import { MerchantLogo } from "../MerchantLogo";
 import { artFor } from "./model";
 
-/** The illustrated tile for a bill, picked from its vendor name. */
-export function BillArt({ vendor, className = "" }: { vendor: string; className?: string }) {
+/** The tile for a bill: the biller's real logo when the bill came from a NayaPay notice, else the illustration picked from its vendor name. */
+export function BillArt({ vendor, logoFileId, className = "" }: { vendor: string; logoFileId?: string | null; className?: string }) {
   const src = landingArt(artFor(vendor));
-  return <span className={`bl-art ${className}`.trim()}>{src && <img src={src} alt="" draggable={false} />}</span>;
+  return (
+    <span className={`bl-art ${className}`.trim()}>
+      <MerchantLogo fileId={logoFileId}>{src && <img src={src} alt="" draggable={false} />}</MerchantLogo>
+    </span>
+  );
+}
+
+/** The small note on a bill that was created from a NayaPay bill email. */
+export function FoundInEmail({ className = "" }: { className?: string }) {
+  return <span className={`bl-found ${className}`.trim()}><MailIcon /><span>Found in your email</span></span>;
 }
 
 /** Loose illustration (empty states). */

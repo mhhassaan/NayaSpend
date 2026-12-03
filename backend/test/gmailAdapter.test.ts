@@ -667,7 +667,7 @@ describe("runCaptureSweep", () => {
     expect(JSON.parse(row.provenance).quarantineReason).toBeTruthy();
   });
 
-  test("a failed transaction and a bill notice are skipped with their own reasons", async () => {
+  test("a failed transaction and a bill notice are skipped with their own reasons (a notice that cannot be read says why)", async () => {
     const db = drizzle(env.DB);
     const bodies = {
       failed: msg("failed", { subject: "An online transaction of Rs.621.79 at Some Shop failed", bodyText: "Your online transaction of Rs. 621.79 at Some Shop failed because of insufficient funds." }),
@@ -675,7 +675,7 @@ describe("runCaptureSweep", () => {
     };
     await runCaptureSweep(db, sweepClient(["failed", "bill"], bodies), userId);
     expect(await db.select().from(transactions)).toHaveLength(0);
-    expect((await skipRows()).map((r) => [r.gmailMessageId, r.reason]).sort()).toEqual([["bill", "bill_notice"], ["failed", "failed_transaction"]]);
+    expect((await skipRows()).map((r) => [r.gmailMessageId, r.reason]).sort()).toEqual([["bill", "bill_notice_unparsed:no_due_date"], ["failed", "failed_transaction"]]);
   });
 
   test("a 404 is permanent: recorded as message_not_found, the rest of the run continues, status stays success and it is never refetched", async () => {

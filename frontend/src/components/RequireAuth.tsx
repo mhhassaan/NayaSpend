@@ -43,7 +43,7 @@ export function RequireAuth({ children, redirectTo = "/login" }: { children: Rea
 
   if (status === "pending") {
     return (
-      <div data-testid="auth-skeleton" className="flex min-h-screen items-center justify-center">
+      <div data-testid="auth-skeleton" className="flex min-h-dvh items-center justify-center">
         <div className="h-16 w-16 animate-pulse rounded-xl bg-mid-grey" />
       </div>
     );

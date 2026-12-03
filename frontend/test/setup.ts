@@ -1,4 +1,10 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
+
+// CI runners are slower than a dev machine: findBy*/waitFor's 1 s default let a two-request save
+// (PATCH then commit) time out on GitHub Actions while passing locally. 5 s keeps real failures
+// fast enough to see and stops that flake.
+configure({ asyncUtilTimeout: 5000 });
 
 // Some Node versions expose a broken/absent `localStorage` global that shadows
 // jsdom's. Provide a small in-memory one so tests behave the same everywhere.

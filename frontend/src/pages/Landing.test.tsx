@@ -38,6 +38,8 @@ test("renders the story with one h1, working links and every section", () => {
   for (const link of screen.getAllByRole("link", { name: "Sign in with Google" })) expect(link).toHaveAttribute("href", "/login");
   expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
   expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+  expect(screen.getByRole("link", { name: /^GitHub/ })).toHaveAttribute("href", "https://github.com/mhhassaan/NayaSpend");
+  expect(screen.getByRole("link", { name: /^Contact/ })).toHaveAttribute("href", "https://github.com/mhhassaan/NayaSpend/issues");
   expect(screen.getAllByText(/Not affiliated with NayaPay/).length).toBeGreaterThan(0);
   expect(container.querySelectorAll(".pain")).toHaveLength(5);
   expect(container.querySelectorAll(".tour-card")).toHaveLength(6);
@@ -355,4 +357,76 @@ test("each how-it-works card is just a step: an icon, a title and one line", () 
   expect(steps).toHaveLength(3);
   expect([...steps].map(s => s.querySelector("h3")?.textContent)).toEqual(["Connect Gmail", "We read the emails", "Open your month"]);
   expect(container.querySelector("#how .mini")).toBeNull();
+});
+
+test("all four CTAs are specular buttons: orange sign-ins and a quiet link to #problem", () => {
+  const { container } = render(<Landing />);
+  const signIns = screen.getAllByRole("link", { name: "Sign in with Google" });
+  expect(signIns).toHaveLength(3); // header, hero, closing band
+  for (const link of signIns) { expect(link).toHaveClass("sbtn"); expect(link).toHaveAttribute("data-spec", "orange"); expect(link).toHaveAttribute("href", "/login"); }
+  expect(container.querySelector(".hdr .sbtn")).toBe(signIns[0]);
+  expect(container.querySelector(".fin-in .sbtn")).toHaveClass("lg");
+  const quiet = screen.getByRole("link", { name: "See how it works" });
+  expect(quiet).toHaveClass("sbtn");
+  expect(quiet).toHaveAttribute("data-spec", "quiet");
+});
+
+test("the footer: tagline, wordmark, legal and project links, back to top, fine print, no repeated brand or trust line", () => {
+  const { container } = render(<Landing />);
+  const band = container.querySelector<HTMLElement>("#start")!;
+  expect(within(band).getByRole("heading", { level: 2, name: "Make sense of your spending." })).toBeInTheDocument();
+  expect(within(band).getByRole("img", { name: "NayaSpend" })).toBeInTheDocument();
+  expect(band.querySelectorAll(".wordmark .wl")).toHaveLength(9);
+  expect(band.querySelector(".wordmark")!.textContent).toBe("NayaSpend");
+  const legal = within(band).getByRole("navigation", { name: "Legal" });
+  const project = within(band).getByRole("navigation", { name: "Project" });
+  // the links area carries links and back-to-top only: no brand lockup, no trust line, no arrow glyphs on links
+  const bar = band.querySelector<HTMLElement>(".fbar")!;
+  expect(bar.querySelector(".fb-brand, .fb-trust, .fb-name")).toBeNull();
+  expect(within(bar).queryByText(/Read-only Gmail/)).toBeNull();
+  expect(bar.textContent).not.toContain("NayaSpend");
+  expect(legal.querySelectorAll("svg")).toHaveLength(0);
+  expect(project.querySelectorAll("svg")).toHaveLength(0);
+  expect(project.textContent).not.toMatch(/[↗→]/);
+  const github = within(project).getByRole("link", { name: /GitHub/ });
+  const contact = within(project).getByRole("link", { name: /Contact/ });
+  for (const a of [github, contact]) {
+    expect(a).toHaveAttribute("target", "_blank");
+    expect(a).toHaveAttribute("rel", "noopener noreferrer");
+    expect(a).toHaveTextContent("(opens in a new tab)");
+  }
+  expect(within(band).getByText(/not affiliated with NayaPay/)).toBeInTheDocument();
+  expect(within(band).getByText(/Amounts shown are illustrative/)).toBeInTheDocument();
+  expect(within(band).getByText(`© ${new Date().getFullYear()} NayaSpend`)).toBeInTheDocument();
+  expect(container.querySelector(".fin-wm")).toBeNull();
+});
+
+test("back to top glides through Lenis", () => {
+  render(<Landing />);
+  fireEvent.click(screen.getByRole("button", { name: "Back to top" }));
+  expect(lenis.scrollTo).toHaveBeenCalledWith(0, expect.objectContaining({ duration: expect.any(Number) }));
+});
+
+test("the wordmark letters scatter when the band enters and assemble exactly at the page end", () => {
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 5000 });
+  const { container } = render(<Landing />);
+  const letters = [...container.querySelectorAll<HTMLElement>(".wordmark .wl")];
+  act(() => { vi.advanceTimersByTime(50); });
+  expect(letters.every(l => l.style.opacity !== "" && Number(l.style.opacity) < 1)).toBe(true);
+  expect(letters.every(l => l.style.translate !== "" && l.style.rotate !== "")).toBe(true);
+  Object.defineProperty(window, "scrollY", { configurable: true, value: 5000 - window.innerHeight });
+  fireEvent.scroll(window);
+  act(() => { vi.advanceTimersByTime(50); });
+  expect(letters.every(l => l.style.translate === "" && l.style.rotate === "" && l.style.scale === "" && l.style.opacity === "" && l.style.filter === "")).toBe(true);
+  Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+  Reflect.deleteProperty(document.documentElement, "scrollHeight");
+});
+
+test("with reduced motion the wordmark stays assembled and static", () => {
+  vi.mocked(useReducedMotion).mockReturnValue(true);
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 5000 });
+  const { container } = render(<Landing />);
+  act(() => { vi.advanceTimersByTime(100); });
+  for (const l of container.querySelectorAll<HTMLElement>(".wordmark .wl")) expect(l.getAttribute("style")).not.toMatch(/translate|rotate|scale|opacity|filter/);
+  Reflect.deleteProperty(document.documentElement, "scrollHeight");
 });

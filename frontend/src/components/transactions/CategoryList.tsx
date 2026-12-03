@@ -54,6 +54,9 @@ export function CategoryList({ current, rows, exceptId, categories, disabled, au
     <div className="tx-cl" role="group" aria-label={label} ref={wrapRef}>
       <input
         type="search"
+        enterKeyHint="search"
+        autoCapitalize="none"
+        autoCorrect="off"
         className="tx-cl-q"
         placeholder="Search categories"
         aria-label="Search categories"

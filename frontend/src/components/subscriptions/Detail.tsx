@@ -81,7 +81,7 @@ function AmountBox({ s, actions, text }: { s: Row; actions: SubscriptionActions;
     <div className="sp-rev">
       <p>{text}</p>
       <div className="sp-row2">
-        <label className="sp-field">Rs.<input data-amt inputMode="decimal" placeholder="e.g. 2,000" aria-label="Amount in rupees" value={v} onChange={(e) => { setV(e.target.value); setErr(""); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submit(); } }} /></label>
+        <label className="sp-field">Rs.<input data-amt inputMode="decimal" enterKeyHint="done" placeholder="e.g. 2,000" aria-label="Amount in rupees" value={v} onChange={(e) => { setV(e.target.value); setErr(""); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submit(); } }} /></label>
         <button type="button" className="sp-btn sp-sm" disabled={actions.busy === s.id} onClick={() => void submit()}>Save amount</button>
       </div>
       {err && <p className="sp-err" role="alert">{err}</p>}
@@ -109,9 +109,9 @@ function EditForm({ s, actions, onClose }: { s: Row; actions: SubscriptionAction
   const own = actions.error && actions.error.id === s.id ? actions.error.message : "";
   return (
     <form className="sp-eform" onSubmit={(e) => void submit(e)} noValidate aria-label={`Edit ${s.displayName}`}>
-      <label className="sp-fld"><span>Name</span><input name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" maxLength={200} autoFocus /></label>
+      <label className="sp-fld"><span>Name</span><input name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoCapitalize="words" enterKeyHint="next" maxLength={200} autoFocus /></label>
       <div className="sp-fld2">
-        <label className="sp-fld"><span>{trial ? "Price after the trial (Rs.)" : "Amount (Rs.)"}</span><input name="amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoComplete="off" /></label>
+        <label className="sp-fld"><span>{trial ? "Price after the trial (Rs.)" : "Amount (Rs.)"}</span><input name="amount" inputMode="decimal" enterKeyHint="done" value={amount} onChange={(e) => setAmount(e.target.value)} autoComplete="off" /></label>
         <label className="sp-fld"><span>How often</span>
           <select name="interval" value={interval} onChange={(e) => setInterval(e.target.value as Interval | "")}>
             <option value="">Not set</option>

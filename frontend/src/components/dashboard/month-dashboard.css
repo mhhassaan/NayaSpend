@@ -29,7 +29,7 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 /* The legacy dashboard.css still styles the compare panel, share modal and empty states; stop its
    global link underline, selected-tab underline and button opacity hover leaking into this layout. */
 .nd a.nd-btn, .nd .nd-strip-more, .nd .nd-panel-head a, .nd .nd-menu a, .nd .nd-s a, .nd .nd-review a { text-decoration: none; }
-.nd .nd-s a:hover, .nd .nd-panel-head a:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) { .nd .nd-s a:hover, .nd .nd-panel-head a:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .nd .nd-seg [role="tab"]::after { content: none; }
 @media (hover: hover) and (pointer: fine) { .nd .nd-seg button:hover, .nd .nd-lg:hover, .nd .nd-pbars button:hover, .nd .nd-step:hover, .nd .nd-btn:hover { opacity: 1; } }
 .nd .nd-m, .nd .nd-lg, .nd .nd-pbars button { min-height: 0; }

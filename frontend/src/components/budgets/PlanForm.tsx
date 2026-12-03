@@ -73,6 +73,7 @@ export function PlanForm({ target, categories, actions, onClose, onSaved }: { ta
             <input
               aria-label="Monthly plan"
               inputMode="decimal"
+              enterKeyHint="done"
               autoComplete="off"
               placeholder="e.g. 10,000"
               value={limit}

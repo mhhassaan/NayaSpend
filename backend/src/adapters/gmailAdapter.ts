@@ -11,6 +11,8 @@ import { runDedupCheck } from "../services/dedupEngine";
 import { GmailApiError, NAYAPAY_QUERY, NAYAPAY_SENDER_QUERY } from "./gmailClient";
 import type { GmailClient, GmailMessage } from "./gmailClient";
 import { defaultCategoryFor, parseNayaPayEmail, type ParsedTransaction, type QuarantineHint } from "./parseNayaPayEmail";
+import { parseBillNotice } from "./parseBillNotice";
+import { BILL_NOTICE_APPLIED, BILL_NOTICE_PENDING, BILL_NOTICE_UNPARSED, freshBillEvents, planBillChanges, type BillEvent } from "../services/billNotices";
 import { decideScope, matchesNayaPayScope, subjectKey } from "./nayapayScope";
 import { karachiDateFromInternalDate, karachiToday } from "../utils/karachiDate";
 
@@ -141,6 +143,8 @@ type BuildResult = {
   rows: TransactionInsert[];
   authorizations: AuthorizationInsert[];
   skips: SkipInsert[];
+  /** Bill notices read and payments captured in this chunk; they change the Bills page when the chunk commits. */
+  billEvents: BillEvent[];
   committedCount: number;
   quarantinedCount: number;
   /** Messages fetched and examined (not 404s, not the one that aborted the run). */
@@ -163,7 +167,7 @@ type BuildResult = {
 // network, expired token) says Gmail may well have the mail, so the chunk stops
 // here and the caller keeps its checkpoint where it was.
 async function fetchAndBuildRows(db: DrizzleD1Database, client: GmailClient, userId: number, ids: string[]): Promise<BuildResult> {
-  const result: BuildResult = { rows: [], authorizations: [], skips: [], committedCount: 0, quarantinedCount: 0, scannedCount: 0, fetchFailedCount: 0, notFoundCount: 0, newestReceiptMs: null };
+  const result: BuildResult = { rows: [], authorizations: [], skips: [], billEvents: [], committedCount: 0, quarantinedCount: 0, scannedCount: 0, fetchFailedCount: 0, notFoundCount: 0, newestReceiptMs: null };
   const noteReceipt = (message: GmailMessage) => {
     const ms = Number(message.internalDate);
     if (Number.isFinite(ms)) result.newestReceiptMs = Math.max(result.newestReceiptMs ?? ms, ms);
@@ -206,12 +210,26 @@ async function fetchAndBuildRows(db: DrizzleD1Database, client: GmailClient, use
       continue;
     }
 
+    // A bill notice is no transaction: it feeds the Bills page. Read, it is recorded as applied (which also keeps it from
+    // being fetched again); unreadable, it is recorded with the reason so a template change shows up in the census.
+    if (scope.kind === "bill") {
+      const read = parseBillNotice(message);
+      if (read.ok) {
+        result.billEvents.push({ type: "notice", messageId: message.id, receivedMs: read.notice.receivedMs, notice: read.notice });
+        result.skips.push(skipRow(userId, message, BILL_NOTICE_APPLIED));
+      } else {
+        result.skips.push(skipRow(userId, message, `${BILL_NOTICE_UNPARSED}:${read.code}`));
+      }
+      continue;
+    }
+
     const parsed = parseNayaPayEmail(message);
     if (parsed.confidence === "skip") {
       result.skips.push(skipRow(userId, message, parsed.code));
     } else if (parsed.confidence === "high") {
       const category = await categoryFor(db, userId, parsed);
       result.rows.push({ ...buildCommittedRow(message, category, parsed), userId });
+      if (parsed.kind === "bill_paid") result.billEvents.push({ type: "paid", messageId: message.id, receivedMs: Number(message.internalDate) || 0, vendor: parsed.vendorRaw, date: parsed.date });
       result.committedCount++;
       noteReceipt(message);
     } else {
@@ -262,12 +280,27 @@ async function commitChunk(
   const authorizationStatements = built.authorizations.map((values) =>
     db.insert(cardAuthorizations).values(values).onConflictDoNothing({ target: [cardAuthorizations.userId, cardAuthorizations.gmailMessageId] }).returning({ id: cardAuthorizations.id })
   );
-  const skipStatements = built.skips.map((values) =>
+  // Bills: a notice creates or moves a bill, a captured bill payment marks one paid. Planned before the batch (so "already
+  // captured" can be told from "inserted now") and run inside it, so the bill change and the idempotency record
+  // (the skip record, or the new transaction row) are committed together. If planning fails the notices go back to
+  // "not looked at yet" for the catch-up and the capture itself carries on.
+  let billStatements: BatchItem<"sqlite">[] = [];
+  let skips = built.skips;
+  if (built.billEvents.length > 0) {
+    try {
+      const fresh = await freshBillEvents(db, userId, built.billEvents);
+      billStatements = (await planBillChanges(db, userId, fresh)).statements;
+    } catch (err) {
+      logError("capture.bills", err, { userId });
+      skips = skips.map((skip) => (skip.reason === BILL_NOTICE_APPLIED ? { ...skip, reason: BILL_NOTICE_PENDING } : skip));
+    }
+  }
+  const skipStatements = skips.map((values) =>
     db.insert(captureSkippedMessages).values(values).onConflictDoNothing({ target: [captureSkippedMessages.userId, captureSkippedMessages.gmailMessageId] })
   );
   const checkpointUpdate = db.update(captureRuns).set(checkpoint).where(and(eq(captureRuns.id, runId), eq(captureRuns.userId, userId)));
 
-  const statements = [...insertStatements, ...authorizationStatements, ...skipStatements, checkpointUpdate] as BatchItem<"sqlite">[];
+  const statements = [...insertStatements, ...authorizationStatements, ...skipStatements, ...billStatements, checkpointUpdate] as BatchItem<"sqlite">[];
   const batchResults = await db.batch(statements as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
   const insertResults = batchResults.slice(0, insertStatements.length) as { id: number; reviewStatus: string }[][];
   await queueSuggestions(db, userId, insertResults.flat().map((row) => row.id), options);

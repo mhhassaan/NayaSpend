@@ -70,7 +70,7 @@ export function BillForm({ bill, vendor: vendor0 = "", date: date0 = "", hint, t
       {hint === "pay" && bill && <p className="bl-note">We can’t tell when “{bill.expectedInterval}” comes round, so pick the next date yourself.</p>}
       <label className="bl-fld">
         <span>Who is it for?</span>
-        <input ref={vendorRef} aria-label="Vendor" name="vendor" autoComplete="off" placeholder="K-Electric, Nayatel, landlord" value={vendor} aria-invalid={!!errors.vendor} onChange={(e) => { setVendor(e.target.value); clear("vendor"); }} />
+        <input ref={vendorRef} aria-label="Vendor" name="vendor" autoComplete="off" autoCapitalize="words" enterKeyHint="next" placeholder="K-Electric, Nayatel, landlord" value={vendor} aria-invalid={!!errors.vendor} onChange={(e) => { setVendor(e.target.value); clear("vendor"); }} />
       </label>
       <p className="bl-err" role="alert">{errors.vendor}</p>
       {!bill && !vendor && (
@@ -82,7 +82,7 @@ export function BillForm({ bill, vendor: vendor0 = "", date: date0 = "", hint, t
         <span>Amount you usually pay</span>
         <span className="bl-money" data-invalid={!!errors.amount}>
           <i aria-hidden="true">Rs.</i>
-          <input ref={amountRef} aria-label="Expected amount" name="amount" inputMode="decimal" autoComplete="off" placeholder="8,000" value={amount} aria-invalid={!!errors.amount} onChange={(e) => { setAmount(e.target.value); clear("amount"); }} />
+          <input ref={amountRef} aria-label="Expected amount" name="amount" inputMode="decimal" enterKeyHint="next" autoComplete="off" placeholder="8,000" value={amount} aria-invalid={!!errors.amount} onChange={(e) => { setAmount(e.target.value); clear("amount"); }} />
         </span>
       </label>
       <p className="bl-err" role="alert">{errors.amount}</p>
@@ -93,7 +93,7 @@ export function BillForm({ bill, vendor: vendor0 = "", date: date0 = "", hint, t
             <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); if (k === "other") requestAnimationFrame(() => otherRef.current?.focus()); }}>{t}</button>
           ))}
         </div>
-        {kind === "other" && <input ref={otherRef} className="bl-oth" aria-label="Expected interval" name="other" autoComplete="off" placeholder="e.g. every 2 months" value={other} aria-invalid={!!errors.other} onChange={(e) => { setOther(e.target.value); clear("other"); }} />}
+        {kind === "other" && <input ref={otherRef} className="bl-oth" aria-label="Expected interval" name="other" autoComplete="off" enterKeyHint="done" placeholder="e.g. every 2 months" value={other} aria-invalid={!!errors.other} onChange={(e) => { setOther(e.target.value); clear("other"); }} />}
         <p className="bl-err" role="alert">{errors.other}</p>
       </fieldset>
       <div className="bl-fld">

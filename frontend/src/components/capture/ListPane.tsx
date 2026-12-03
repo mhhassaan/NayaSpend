@@ -208,6 +208,9 @@ export function ListPane(p: Props) {
             value={q}
             autoComplete="off"
             spellCheck={false}
+            enterKeyHint="search"
+            autoCapitalize="none"
+            autoCorrect="off"
             placeholder="Search emails or merchants"
             aria-label="Search emails or merchants"
             onChange={(e) => p.onQuery(e.target.value)}

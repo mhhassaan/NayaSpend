@@ -1,0 +1,72 @@
+/* Closing band + footer (F3b3). Every rule is scoped under .landing.
+   Motion: useWordmark writes translate / rotate / scale / opacity / filter on the nine letters only; useGrow writes --p.
+   Reduced motion: the band is full width and the letters stay assembled and static. */
+.landing .fin{padding-top:clamp(8px,2vw,24px)}
+.landing .finc{--p:1;position:relative;width:100%;overflow:hidden;background:var(--ink);color:#fff;
+  clip-path:inset(0 calc((1 - var(--p)) * 6vw) 0 calc((1 - var(--p)) * 6vw) round calc((1 - var(--p)) * 52px));will-change:clip-path}
+.landing .finc:before{content:"";position:absolute;inset:auto -10% -55% -10%;height:95%;background:radial-gradient(50% 60% at 50% 100%,#ff501845,transparent 70%);pointer-events:none}
+/* stacking: scattered letters (z 1) stay BEHIND every text block (z 2); .foot is static so its children join the band's stack */
+.landing .fin-in{position:relative;z-index:2;display:grid;justify-items:center;text-align:center;max-width:900px;margin:0 auto;padding:clamp(52px,7vw,96px) 24px clamp(32px,4vw,56px)}
+.landing .fin .foot{position:static;max-width:1400px;margin:0 auto;padding:0 max(24px,env(safe-area-inset-right,0px)) 0 max(24px,env(safe-area-inset-left,0px));font-size:14px;color:#cdb9c4}
+.landing .fin .wmwrap{position:relative;z-index:1;container-type:inline-size}
+
+.landing .fin-brand{display:inline-flex;align-items:center;gap:14px;color:#fcf9fb;font:600 clamp(28px,3.2vw,42px) Poppins,system-ui,sans-serif;letter-spacing:-.05em;line-height:1}
+.landing .fin-brand svg{width:clamp(46px,5vw,64px);height:auto;display:block}
+.landing .fin-in h2{margin-top:clamp(18px,2.4vw,28px);font-size:clamp(36px,5.2vw,76px);line-height:1.02;letter-spacing:-.06em;max-width:14ch}
+.landing .fin-in>p{margin-top:14px;color:#cdb9c4;max-width:46ch}
+.landing .fin-in .sbtn{margin-top:clamp(24px,3vw,34px)}
+
+/* wordmark: scattered letters show their palette tint (--sk), then settle to the ghost fill; pointer lifts them (--k) once assembled */
+.landing .wordmark{display:block;font:600 calc(100cqw / 5.75)/.86 Poppins,system-ui,sans-serif;letter-spacing:-.05em;white-space:nowrap;text-align:center;user-select:none;-webkit-user-select:none;touch-action:pan-y;cursor:default;padding-bottom:.12em}
+.landing .wl{position:relative;display:inline-block;color:#ffffff1c;pointer-events:none;transform:translateY(calc(var(--k,0) * -.05em));transition:transform 220ms var(--ease-out)}
+.landing .wl:after{content:attr(data-c);position:absolute;left:0;top:0;color:var(--c);opacity:max(var(--k,0),var(--sk,0));pointer-events:none}
+
+/* links area: Legal and Project on the wordmark's 1400px measure with "Back to top" at the far end, aligned to the last link's baseline; then the fine print */
+.landing .fbar{position:relative;z-index:2;margin-top:clamp(18px,2.6vw,36px);padding:clamp(24px,3vw,36px) 0 clamp(22px,2.6vw,30px);border-top:1px solid #ffffff2e;
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px clamp(24px,4vw,64px);align-items:end;
+  grid-template-areas:"legal project top"}
+.landing .fb-col{display:grid;gap:2px;align-content:start;align-self:start}
+.landing .fb-col:nth-of-type(1){grid-area:legal}
+.landing .fb-col:nth-of-type(2){grid-area:project;justify-self:center}
+.landing .fb-h{margin:0 0 6px;font:600 12px/1.4 'DM Sans',system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#bfa9b6}
+.landing .fb-col ul{display:grid;margin:0;padding:0;list-style:none}
+
+/* a link (and Back to top): resting hairline underline; an orange one wipes in from the left on hover / focus and leaves to the right.
+   #ff5018 on the band #381d2a is 4.66:1, above the 4.5:1 floor for 15px text. */
+.landing .fl2{position:relative;display:inline-flex;align-items:center;gap:6px;width:fit-content;min-height:36px;padding:8px 0;border:0;background:none;font:inherit;font-size:15px;line-height:20px;color:#e9dce3;border-radius:6px;cursor:pointer;
+  transition:transform 160ms var(--ease-out),color 160ms ease}
+.landing .fl2:before,.landing .fl2:after{content:"";position:absolute;left:0;right:0;bottom:5px;height:1px}
+.landing .fl2:before{background:#ffffff3d}
+.landing .fl2:after{background:var(--orange);transform:scaleX(0);transform-origin:right;transition:transform 300ms var(--ease-out)}
+.landing .fl2 svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform 220ms var(--ease-out)}
+.landing .fl2:active{transform:scale(.97)}
+.landing .fl2:focus-visible{outline:2px solid #fff;outline-offset:4px;color:var(--orange)}
+.landing .fl2:focus-visible:after{transform:scaleX(1);transform-origin:left}
+.landing .totop{grid-area:top;justify-self:end;align-self:end;touch-action:manipulation}
+@media(hover:hover) and (pointer:fine){
+  .landing .fl2:hover{color:var(--orange)}
+  .landing .fl2:hover:after{transform:scaleX(1);transform-origin:left}
+  .landing .totop:hover svg{transform:translateY(-3px)}
+}
+
+/* fine print: its own quiet row under a lighter rule */
+.landing .fb-fine{position:relative;z-index:2;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 32px;padding:18px 0 clamp(24px,3vw,34px);border-top:1px solid #ffffff1a;font-size:13px;line-height:1.55;color:#cdb9c4}
+.landing .fb-fine p{max-width:62ch}
+
+@media(max-width:600px){
+  .landing .fbar{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"legal project" "top top";gap:6px 16px;padding-top:24px;align-items:start}
+  .landing .fb-col:nth-of-type(2){justify-self:start}
+  .landing .fb-col{gap:0}
+  .landing .fl2{min-height:44px;padding:12px 0}
+  .landing .fl2:before,.landing .fl2:after{bottom:9px}
+  .landing .totop{justify-self:start}
+  .landing .fb-fine{flex-direction:column}
+  .landing .fin-in .sbtn{justify-self:stretch}
+}
+@media(prefers-reduced-motion:reduce){
+  .landing .finc{clip-path:none;will-change:auto}
+  .landing .wl,.landing .fl2,.landing .fl2:after,.landing .fl2 svg{transition:none}
+  .landing .fl2:active{transform:none}
+  .landing .wl{transform:none}
+  .landing .wl:after{opacity:0}
+}

@@ -1,4 +1,4 @@
-import { BillArt, CheckIcon, Spot } from "./parts";
+import { BillArt, CheckIcon, FoundInEmail, Spot } from "./parts";
 import { addDays, long, looksPaid, plural, rel, rs, short, subText, type Ctx, type Item } from "./model";
 import type { Bill } from "../../types/transaction";
 
@@ -13,10 +13,11 @@ function Row({ it, ctx, paying, onOpen, onPay }: { it: Item; ctx: Ctx; paying: n
   return (
     <div className="bl-lr" data-row data-st={`${it.kind}${it.projected ? " proj" : ""}`} data-paying={paying === b.id}>
       <button type="button" className="bl-lc" data-bill-id={b.id} onClick={(e) => onOpen(b, e.currentTarget)}>
-        <BillArt vendor={b.vendor} />
+        <BillArt vendor={b.vendor} logoFileId={b.logoFileId} />
         <span className="bl-lm">
           <b>{b.vendor}</b>
           <small>{subText(it, ctx.today)}</small>
+          {b.source === "email" && <FoundInEmail />}
           {lp && <span className="bl-lk">Looks paid · {rs(lp.amount)} on {short(lp.tx.date)}</span>}
         </span>
         <span className="bl-la">{rs(b.expectedAmount)}</span>

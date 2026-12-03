@@ -4,7 +4,6 @@ export function BillsSkeleton() {
     <div role="status" aria-busy="true" aria-label="Getting your bills ready" data-testid="bills-skeleton">
       <span className="bl-sr">Getting your bills ready…</span>
       <div aria-hidden="true" className="bl-skwrap">
-        <header className="bl-head"><span className="bl-sk" style={{ display: "block", height: 30, width: "min(260px,60%)" }} /></header>
         <div className="bl-tiles">
           <div className="bl-tile"><span className="bl-sk" style={{ display: "block", height: 62 }} /></div>
           <div className="bl-tile"><span className="bl-sk" style={{ display: "block", height: 62 }} /></div>
