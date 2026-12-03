@@ -1,6 +1,10 @@
-import { useLayoutEffect, useEffect, useRef } from "react";
-import { clamp } from "./hooks";
+import { useLayoutEffect, useEffect, useRef, type RefObject } from "react";
+import type Lenis from "lenis";
+import { clamp, easeOut } from "./hooks";
 import { LogoMark } from "./primitives";
+import { SpecularButton } from "./SpecularButton";
+import { useWordmark } from "./useWordmark";
+import "./Footer.css";
 
 /** The closing card grows to the full width of the screen as it scrolls into view, whatever the screen size or zoom. */
 function useGrow(card: React.RefObject<HTMLDivElement>, reduce: boolean) {
@@ -23,7 +27,7 @@ function useGrow(card: React.RefObject<HTMLDivElement>, reduce: boolean) {
 }
 
 /** A gentle nudge on the sign-in button while it is on screen, until the visitor touches it. */
-function useNudge(button: React.RefObject<HTMLAnchorElement>, reduce: boolean) {
+function useNudge(button: RefObject<HTMLElement>, reduce: boolean) {
   useEffect(() => {
     const el = button.current;
     if (!el || reduce || !el.animate || typeof IntersectionObserver === "undefined") return;
@@ -42,23 +46,49 @@ function useNudge(button: React.RefObject<HTMLAnchorElement>, reduce: boolean) {
   }, [button, reduce]);
 }
 
-export function Footer({ reduce }: { reduce: boolean }) {
+const WORD = "NayaSpend".split("");
+const TINTS = ["#ff5018", "#ffc6d4", "#c4b8ff", "#9048c4"];
+const GITHUB = "https://github.com/mhhassaan/NayaSpend";
+const NewTab = () => <span className="sr"> (opens in a new tab)</span>;
+
+/** The closing band: sign-in, the NayaSpend wordmark assembling as the page ends, and the links. */
+export function Footer({ reduce, lenis }: { reduce: boolean; lenis?: RefObject<Lenis | null> }) {
   const card = useRef<HTMLDivElement>(null);
-  const cta = useRef<HTMLAnchorElement>(null);
+  const wordmark = useRef<HTMLDivElement>(null);
+  const cta = useRef<HTMLElement>(null);
   useGrow(card, reduce);
   useNudge(cta, reduce);
+  useWordmark(card, wordmark, reduce);
+  const toTop = () => {
+    const l = lenis?.current;
+    if (l) l.scrollTo(0, { duration: clamp(.45 + window.scrollY * .00018, .45, 1.15), easing: easeOut });
+    else window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+  };
   return <section className="fin" id="start" aria-labelledby="finale-title">
     <div className="finc" ref={card}>
       <div className="fin-in">
-        <div className="fin-brand"><LogoMark light /><span>NayaSpend</span></div>
-        <div className="fin-wm" aria-hidden="true">NayaSpend</div>
-        <h2 id="finale-title">Make sense of<br />your spending.</h2>
-        <p>Less sorting. More of your month. Read-only Gmail access, and you stay in control.</p>
-        <a className="btn" href="/login" ref={cta}>Sign in with Google</a>
+        <div className="fin-brand" data-avoid><LogoMark light /><span>NayaSpend</span></div>
+        <h2 id="finale-title" data-avoid>Make sense of<br />your spending.</h2>
+        <p data-avoid>Less sorting. More of your month. Read-only Gmail access, and you stay in control.</p>
+        <SpecularButton href="/login" size="lg" ref={cta} data-avoid>Sign in with Google</SpecularButton>
       </div>
-      <footer>
-        <span>NayaSpend. Independent spending companion. Not affiliated with NayaPay. Amounts shown are illustrative.</span>
-        <div className="fl"><a href="/terms">Terms of Service</a><a href="/privacy">Privacy Policy</a><a href="#top">Back to top</a></div>
+      <footer className="foot">
+        <div className="wmwrap">
+          <div className="wordmark" ref={wordmark} role="img" aria-label="NayaSpend">
+            {WORD.map((c, i) => <span key={i} className="wl" aria-hidden="true" data-c={c} style={{ "--i": i, "--c": TINTS[i % 4] } as React.CSSProperties}>{c}</span>)}
+          </div>
+        </div>
+        <div className="fbar">
+          <nav className="fb-col" data-avoid aria-labelledby="fh-legal"><h3 className="fb-h" id="fh-legal">Legal</h3>
+            <ul><li><a className="fl2" href="/terms">Terms of Service</a></li><li><a className="fl2" href="/privacy">Privacy Policy</a></li></ul></nav>
+          <nav className="fb-col" data-avoid aria-labelledby="fh-proj"><h3 className="fb-h" id="fh-proj">Project</h3>
+            <ul><li><a className="fl2" href={GITHUB} target="_blank" rel="noopener noreferrer">GitHub<NewTab /></a></li><li><a className="fl2" href={`${GITHUB}/issues`} target="_blank" rel="noopener noreferrer">Contact<NewTab /></a></li></ul></nav>
+          <button className="fl2 totop" type="button" data-avoid onClick={toTop}>Back to top<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" /></svg></button>
+        </div>
+        <div className="fb-fine" data-avoid>
+          <p>NayaSpend is an independent spending companion and is not affiliated with NayaPay. Amounts shown are illustrative.</p>
+          <p>&copy; {new Date().getFullYear()} NayaSpend</p>
+        </div>
       </footer>
     </div>
   </section>;

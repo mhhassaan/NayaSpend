@@ -3,6 +3,7 @@ import { useReducedMotion } from "motion/react";
 import { Faq } from "../components/landing/Faq";
 import { Features } from "../components/landing/Features";
 import { Footer } from "../components/landing/Footer";
+import { SpecularButton } from "../components/landing/SpecularButton";
 import { Hero } from "../components/landing/Hero";
 import { HowItWorks } from "../components/landing/HowItWorks";
 import { Problem } from "../components/landing/Problem";
@@ -12,6 +13,7 @@ import { Tour } from "../components/landing/Tour";
 import { timeOfDayTheme, useAura } from "../components/landing/hooks";
 import { LogoMark } from "../components/landing/primitives";
 import { useLenis } from "../components/landing/useLenis";
+import { THEME_COLOR, setThemeColor } from "../lib/display";
 import "./Landing.css";
 
 /** The public page at /welcome: the problem, how NayaSpend answers it, the features, how to start, and the FAQ. */
@@ -23,6 +25,7 @@ export function Landing() {
   const theme = useMemo(() => timeOfDayTheme(), []);
   useLayoutEffect(() => {
     document.documentElement.classList.add("nayaspend-landing-scroll");
+    setThemeColor(THEME_COLOR.public); // the landing is light-only, whatever the OS scheme
     return () => document.documentElement.classList.remove("nayaspend-landing-scroll");
   }, []);
   return <div ref={root} id="top" className="landing js" data-theme={theme} data-reduced-motion={reduce ? "true" : undefined}>
@@ -31,10 +34,10 @@ export function Landing() {
       <a className="brand" href="#top" aria-label="NayaSpend home"><LogoMark size={32} />NayaSpend</a>
       <nav className="nav-r" aria-label="Main navigation">
         <a href="#problem">Why</a><a href="#experience">The fix</a><a href="#toolkit">Features</a><a href="#faq">FAQ</a>
-        <a className="btn p cta" href="/login">Sign in with Google</a>
+        <SpecularButton href="/login">Sign in with Google</SpecularButton>
       </nav>
     </div></header>
-    <main><Hero reduce={reduce} /><Problem reduce={reduce} /><Tour reduce={reduce} lenis={lenis} /><Features reduce={reduce} /><Trust /><HowItWorks /><Faq /><Footer reduce={reduce} /></main>
+    <main><Hero reduce={reduce} /><Problem reduce={reduce} /><Tour reduce={reduce} lenis={lenis} /><Features reduce={reduce} /><Trust /><HowItWorks /><Faq /><Footer reduce={reduce} lenis={lenis} /></main>
     <ScrollPath reduce={reduce} lenis={lenis} />
   </div>;
 }

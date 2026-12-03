@@ -5,10 +5,6 @@
 .landing .hx-h1 em{display:inline}
 .landing .hx-lead{font-size:clamp(16px,1.9vw,19px);color:var(--muted);max-width:52ch}
 .landing .hx-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center}
-.landing .btn.ghost{background:transparent;border-color:transparent;color:var(--ink);padding:0 10px;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ink) 30%,transparent);text-underline-offset:4px}
-@media(hover:hover) and (pointer:fine){
-  .landing .btn.ghost:hover{background:transparent;text-decoration-color:var(--ink)}
-}
 .landing .hx-trust{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin:0;padding:0;list-style:none;font-size:13.5px;color:var(--muted)}
 .landing .hx-trust li{display:inline-flex;align-items:center;gap:6px}
 .landing .hx-trust svg{width:15px;height:15px;fill:none;stroke:var(--good);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
