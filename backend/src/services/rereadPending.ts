@@ -11,6 +11,7 @@ import { normalize } from "./categorizationEngine";
 import { runDedupCheck } from "./dedupEngine";
 import { queueSuggestions, type SuggestionOptions } from "./llmSuggestionService";
 import { refreshSubscriptions } from "./subscriptionService";
+import { applyBillEvents, type BillEvent } from "./billNotices";
 import { karachiDateFromMs, karachiToday } from "../utils/karachiDate";
 
 // Re-read of pending email rows. Capture quarantines an email the parser could not read (for
@@ -106,7 +107,7 @@ export async function runPendingReread(
     }
 
     const now = new Date().toISOString();
-    const updates: { row: Row; run: BatchItem<"sqlite">; commit: boolean }[] = [];
+    const updates: { row: Row; run: BatchItem<"sqlite">; commit: boolean; bill?: BillEvent }[] = [];
     const guard = (row: Row) => and(eq(transactions.id, row.id), eq(transactions.userId, userId), isNull(transactions.deletedAt),
       eq(transactions.reviewStatus, "pending_review"), eq(transactions.amount, 0), eq(transactions.category, "Uncategorized"),
       eq(transactions.vendorRaw, row.vendorRaw), eq(transactions.date, row.date), eq(transactions.provenance, row.provenance),
@@ -144,20 +145,28 @@ export async function runPendingReread(
         ...kept, ...JSON.parse(built.provenance as string),
         rereadParserVersion: PARSER_VERSION, rereadAt: now, rereadOutcome: "committed", rereadFrom: quarantineReason,
       });
-      updates.push({ row, commit: true, run: db.update(transactions).set({
+      const bill: BillEvent | undefined = parsed.kind === "bill_paid"
+        ? { type: "paid", messageId: row.gmailMessageId!, receivedMs: Number(message.internalDate) || 0, vendor: parsed.vendorRaw, date: parsed.date } : undefined;
+      updates.push({ row, commit: true, bill, run: db.update(transactions).set({
         amount: built.amount, date: built.date, vendorRaw: built.vendorRaw, vendorNormalized: built.vendorNormalized, category,
         reviewStatus: "committed", logoFileId: built.logoFileId, provenance, suggestion: null, suggestionStatus: null,
       }).where(guard(row)).returning({ id: transactions.id }) as unknown as BatchItem<"sqlite"> });
     }
 
     const committedIds: number[] = [];
+    const billEvents: BillEvent[] = [];
     if (updates.length > 0) {
       const batch = await db.batch(updates.map((u) => u.run) as unknown as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]) as { id: number }[][];
       // A guarded update that matched nothing means the user edited the row in the meantime: it is theirs now.
-      updates.forEach((u, i) => { if (u.commit && batch[i].length > 0) committedIds.push(u.row.id); });
+      updates.forEach((u, i) => { if (u.commit && batch[i].length > 0) { committedIds.push(u.row.id); if (u.bill) billEvents.push(u.bill); } });
     }
     result.committed = committedIds.length;
     result.edited = updates.filter((u) => u.commit).length - committedIds.length;
+
+    // A bill payment that is only now readable marks its bill paid, once: only a row this run moved out of review counts.
+    if (billEvents.length > 0) {
+      try { await applyBillEvents(db, userId, billEvents); } catch (err) { logError("capture.bills", err, { userId }); }
+    }
 
     if (committedIds.length > 0) {
       await queueSuggestions(db, userId, committedIds, options);

@@ -3,7 +3,7 @@ import { errorText } from "../../api/errors";
 import { nameOf } from "../transactions/model";
 import type { Bill } from "../../types/transaction";
 import { BillForm } from "./BillForm";
-import { BillArt, CheckIcon, CloseIcon, MailIcon } from "./parts";
+import { BillArt, CheckIcon, CloseIcon, FoundInEmail, MailIcon } from "./parts";
 import {
   amountOf, days, deltaText, diff, intervalLabel, long, looksPaid, looksText, markedInfo, nextAfterPay, rel, reminderText, rs, short, statusOf, step,
   type Ctx,
@@ -84,10 +84,11 @@ export function BillSheet({ bill, start, vendor, date, hint, open, ctx, onClose,
         <div className="bl-grab" aria-hidden="true" />
         <div className="bl-sh-in">
           <header className="bl-sh-h">
-            {!editing && bill && <BillArt vendor={bill.vendor} className="lg" />}
+            {!editing && bill && <BillArt vendor={bill.vendor} logoFileId={bill.logoFileId} className="lg" />}
             <div className="bl-sh-id">
               <h2>{title}</h2>
               {editing ? (bill && <p className="bl-sh-sub">{bill.vendor}</p>) : status && <span className="bl-pill" data-tone={status.tone}>{status.word}</span>}
+              {!editing && bill?.source === "email" && <FoundInEmail className="in-sheet" />}
             </div>
             <button type="button" className="bl-sx" aria-label="Close" onClick={onClose}><CloseIcon /></button>
           </header>

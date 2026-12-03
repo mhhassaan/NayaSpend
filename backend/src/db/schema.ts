@@ -194,6 +194,10 @@ export const bills = sqliteTable("bills", {
   expectedInterval: text("expected_interval").notNull(),
   nextDueDate: text("next_due_date").notNull(),
   lastReminderSentForDueDate: text("last_reminder_sent_for_due_date"),
+  // 'manual' (typed in the app) or 'email' (created from a NayaPay bill notice, migration 0015).
+  source: text("source", { enum: ["manual", "email"] }).notNull().default("manual"),
+  // NayaPay's biller logo fileId from the notice (migration 0015), served via /logos. NULL = none known.
+  logoFileId: text("logo_file_id"),
 }, (table) => ({
   expectedAmountIsPositiveInteger: check(
     "expected_amount_is_positive_integer",

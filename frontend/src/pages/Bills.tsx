@@ -6,6 +6,9 @@ import { toast } from "sonner";
 import { errorText } from "../api/errors";
 import { showError, showSuccess } from "../components";
 import { fetchBills, fetchTransactions } from "../components/nav/queries";
+import { Greeting } from "../components/dashboard/Greeting";
+import { useSessionUser } from "../lib/session";
+import { billsGreeting, billsWaiting } from "../components/bills/greeting";
 import { BillSheet, type SheetMode } from "../components/bills/BillSheet";
 import { CalendarCard } from "../components/bills/CalendarCard";
 import { ListCard, type ListView } from "../components/bills/ListCard";
@@ -32,6 +35,8 @@ const reduced = () => typeof matchMedia !== "function" || matchMedia("(prefers-r
 type Start = { start: SheetMode; vendor?: string; date?: string; hint?: "pay" };
 
 export function Bills() {
+  const user = useSessionUser();
+  const [hour] = useState(() => new Date().getHours());
   const [today] = useState(todayIso);
   const nowP = parts(today);
   const [cursor, setCursor] = useState({ y: nowP.y, m: nowP.m });
@@ -177,16 +182,22 @@ export function Bills() {
   const pick = (date: string) => { setSel((cur) => (cur === date ? null : date)); setHov(null); };
 
   /* ---------- the page ---------- */
+  const greeting = billsQuery.data ? billsGreeting(hour, user?.displayName, bills, ctx) : billsWaiting(hour, user?.displayName, billsQuery.isError);
+  const gkey = billsQuery.data ? `${bills.length}|${greeting.fx}|${greeting.post}` : billsQuery.isError ? "err" : "load";
   const head = (add: boolean) => (
-    <header className="bl-head">
-      <h1 className="bl-title">Bills <span>· by date</span></h1>
-      {add && <button type="button" className="bl-btn primary" data-add-bill onClick={(e) => openNew(undefined, sel ?? undefined, e.currentTarget)}><PlusIcon /> Add a bill</button>}
+    <header className="nd-head">
+      <div className="nd-head-l"><Greeting key={gkey} g={greeting} /></div>
+      {add && (
+        <div className="nd-acts">
+          <button type="button" className="nd-btn is-primary" data-add-bill onClick={(e) => openNew(undefined, sel ?? undefined, e.currentTarget)}><PlusIcon /> Add a bill</button>
+        </div>
+      )}
     </header>
   );
 
   let body: React.ReactNode;
   if (billsQuery.isPending) {
-    return <div className="nd bl"><BillsSkeleton /></div>;
+    return <div className="nd bl">{head(false)}<BillsSkeleton /></div>;
   } else if (billsQuery.isError) {
     body = <>{head(false)}<LoadError message={errorText(billsQuery.error)} onRetry={() => void billsQuery.refetch()} /></>;
   } else if (!bills.length) {

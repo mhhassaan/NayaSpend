@@ -9,7 +9,7 @@ export type NayaPayEmailKind =
   | "bill_paid"
   // A merchant refund (money in): the amount is usually in the table as "Total Amount Refunded".
   | "refund"
-  // Not money movement: a declined/failed attempt and a "new bill is ready" notice.
+  // Not money movement: a declined/failed attempt and a "new bill is ready" (or "bill is due tomorrow") notice.
   | "failed" | "bill";
 
 export type ParsedTransaction = {
@@ -38,6 +38,9 @@ const LEADING_YOU = /^\s*you\b/i;
 const BILL_PAID_SUBJECT = /^\s*You paid your\s+(.+?)\s+bill\b/i;
 const CHALLAN_SUBJECT = /^\s*You paid a traffic challan of\s+(?:Rs\.?|PKR)/i;
 const REFUND_SUBJECT = /^\s*Refund for your transaction at\s+(.+)$/i;
+// "Your PTCL bill is due tomorrow", "Bill Due Tomorrow": a reminder about a bill already announced (never opens with "You ...").
+const BILL_DUE_SUBJECT = /\bbill\b[^\n]*\bdue\b/i;
+export const isBillReminderSubject = (subject: string) => !LEADING_YOU.test(subject) && BILL_DUE_SUBJECT.test(subject);
 
 // The subject is the only scope key the Gmail query and the local rule share,
 // so keep them aligned with NAYAPAY_QUERY in gmailClient.ts.
@@ -48,6 +51,7 @@ export function classifyNayaPaySubject(subject: string): NayaPayEmailKind | null
   if (REFUND_SUBJECT.test(subject)) return "refund";
   if (/\breversed\b/i.test(subject)) return "reversal";
   if (/\bnew bill\b/i.test(subject) || /\bbill from\b/i.test(subject)) return "bill";
+  if (isBillReminderSubject(subject)) return "bill";
   // "You spent Rs. 5 at FAILED BANK" is a spend: only subjects that do not open
   // with a "You ..." phrase can be a failed attempt.
   if (!LEADING_YOU.test(subject) && /\bfailed\b/i.test(subject)) return "failed";
@@ -219,17 +223,22 @@ function lineAboveDate(body: string): string | undefined {
 }
 
 // Tax and government billers read better as their own name ("PITB Token Tax"), not "<name> bill".
-const TAX_OR_GOVERNMENT = /\b(?:tax|fbr|revenue|government|govt|pitb|excise)\b/i;
+export const TAX_OR_GOVERNMENT = /\b(?:tax|fbr|revenue|government|govt|pitb|excise)\b/i;
+
+/** The biller as the app names it: whitespace tidied, "Invoice/Voucher" aggregator suffixes dropped, the FBR's usual short name. */
+export function billerName(raw: string | undefined): string | undefined {
+  const name = raw?.replace(/\s+/g, " ").trim().replace(/\s+(?:invoice|voucher)(?:\s*\/\s*(?:invoice|voucher))?$/i, "");
+  if (!name) return undefined;
+  return /^federal board of revenue$/i.test(name) ? "FBR" : name;
+}
 
 /** "PTCL" -> "PTCL bill"; tax/government billers and aggregators that already say bill keep their name; the FBR gets its usual short name. */
 function billPaidVendor(subjectText: string, bodyText: string): string | undefined {
   if (CHALLAN_SUBJECT.test(subjectText)) return "Traffic challan";
-  const biller = subjectText.match(BILL_PAID_SUBJECT)?.[1]
-    ?? bodyText.match(/Destination Acc\. Title\s+(.+?)(?:\n|$)/i)?.[1];
-  const name = biller?.replace(/\s+/g, " ").trim().replace(/\s+(?:invoice|voucher)(?:\s*\/\s*(?:invoice|voucher))?$/i, "");
+  const name = billerName(subjectText.match(BILL_PAID_SUBJECT)?.[1]
+    ?? bodyText.match(/Destination Acc\. Title\s+(.+?)(?:\n|$)/i)?.[1]);
   if (!name) return undefined;
-  if (/^federal board of revenue$/i.test(name)) return "FBR";
-  return TAX_OR_GOVERNMENT.test(name) || /bill/i.test(name) ? name : name + " bill";
+  return name === "FBR" || TAX_OR_GOVERNMENT.test(name) || /bill/i.test(name) ? name : name + " bill";
 }
 
 /** "Refund: <merchant>", the merchant from the subject (the body's Merchant Details as a fallback). */
@@ -322,6 +331,7 @@ export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
   const kind = classifyNayaPaySubject(email.subject);
   if (!kind) return { confidence: "low", reason: "Unrecognised email layout: the subject does not match a supported NayaPay transaction." };
   if (kind === "failed") return { confidence: "skip", code: "failed_transaction", reason: "A failed or declined attempt: no money moved, so there is nothing to record." };
+  // The notice itself is read by parseBillNotice.ts (it feeds the Bills page, never a transaction).
   if (kind === "bill") return { confidence: "skip", code: "bill_notice", reason: "A bill-ready notice, not a payment: nothing was paid yet." };
   if (kind === "authorization") return { confidence: "low", reason: "Card authorizations carry no amount and are stored separately." };
   if (kind === "refund") return parseRefund(email);

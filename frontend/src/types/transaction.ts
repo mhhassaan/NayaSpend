@@ -39,5 +39,9 @@ export type Bill = {
   expectedInterval: string;
   nextDueDate: string;
   lastReminderSentForDueDate: string | null;
+  /** 'email' when the bill was created from a NayaPay bill notice; 'manual' (or absent) when the user typed it. */
+  source?: "manual" | "email";
+  /** NayaPay's biller logo fileId (from the notice), shown through MerchantLogo. */
+  logoFileId?: string | null;
 };
 
