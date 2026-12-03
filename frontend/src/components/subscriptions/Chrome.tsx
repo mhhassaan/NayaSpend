@@ -97,9 +97,9 @@ export function AddDialog({ actions, onClose, onAdded }: { actions: Subscription
         <form onSubmit={(e) => void submit(e)} noValidate>
           <h2 id="sp-addt">Add a subscription</h2>
           <p className="sp-muted">For anything we haven't found. It counts toward your totals straight away.</p>
-          <label className="sp-fld"><span>Name</span><input name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" placeholder="Netflix, gym, Nayatel" maxLength={200} autoFocus /></label>
+          <label className="sp-fld"><span>Name</span><input name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoCapitalize="words" enterKeyHint="next" placeholder="Netflix, gym, Nayatel" maxLength={200} autoFocus /></label>
           <div className="sp-fld2">
-            <label className="sp-fld"><span>Amount (Rs.)</span><input name="amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoComplete="off" placeholder="1,100" /></label>
+            <label className="sp-fld"><span>Amount (Rs.)</span><input name="amount" inputMode="decimal" enterKeyHint="done" value={amount} onChange={(e) => setAmount(e.target.value)} autoComplete="off" placeholder="1,100" /></label>
             <label className="sp-fld"><span>How often</span>
               <select name="interval" value={interval} onChange={(e) => setInterval(e.target.value as Interval)}>{INTERVALS.map((k) => <option key={k} value={k}>{IV_LABEL[k]}</option>)}</select>
             </label>

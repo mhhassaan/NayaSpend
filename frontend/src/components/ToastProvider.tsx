@@ -9,6 +9,7 @@ import { Toaster, toast } from "sonner";
 export function ToastProvider() {
   return (
     <Toaster
+      mobileOffset={{ left: 16, right: 16, bottom: "calc(80px + env(safe-area-inset-bottom, 0px))" }}
       toastOptions={{
         classNames: {
           toast: "rounded-lg shadow-[var(--shadow-md)]",

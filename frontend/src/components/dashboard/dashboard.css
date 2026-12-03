@@ -1393,9 +1393,16 @@
 
 @media(prefers-reduced-motion:reduce) {
 
-  .ns-dashboard button:active,.ns-dashboard a:active,.ns-dashboard .ns-tile-trigger:hover {
+  .ns-dashboard button:active,.ns-dashboard a:active {
     transform: none;
     opacity: .75;
+  }
+
+  @media(hover:hover) and (pointer:fine) {
+    .ns-dashboard .ns-tile-trigger:hover {
+      transform: none;
+      opacity: .75;
+    }
   }
 
   .ns-ring-spend,.ns-ring-time,.ns-mini i,.ns-column-track i {

@@ -97,7 +97,7 @@ html[data-app][data-mode="dark"] :is(.ns-hero, .ink-panel) {
 /* ---------- sidebar: pinned or auto-retract rail ---------- */
 .app-sidebar-slot { display: none; }
 @media (min-width: 768px) {
-  .app-sidebar-slot { display: block; position: sticky; top: 0; height: 100vh; flex-shrink: 0; width: 232px; z-index: 30; }
+  .app-sidebar-slot { display: block; position: sticky; top: 0; height: 100vh; height: 100dvh; flex-shrink: 0; width: 232px; z-index: 30; }
 }
 .app-sidebar {
   position: absolute; inset: 0 auto 0 0; width: 100%;

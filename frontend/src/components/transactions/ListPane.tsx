@@ -111,6 +111,9 @@ export function ListPane(p: Props) {
             value={q}
             autoComplete="off"
             spellCheck={false}
+            enterKeyHint="search"
+            autoCapitalize="none"
+            autoCorrect="off"
             placeholder="Search purchases"
             aria-label="Search purchases"
             role="combobox"

@@ -67,7 +67,7 @@ function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, onClose
         {typeToConfirm && (
           <label className="grid gap-1 text-[13px] text-text-secondary">
             Type {typeToConfirm} to confirm
-            <input ref={inputRef} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false}
+            <input ref={inputRef} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="done"
               className="min-h-11 rounded-md border border-border bg-bg-surface px-3 text-[16px] text-text-primary" />
           </label>
         )}

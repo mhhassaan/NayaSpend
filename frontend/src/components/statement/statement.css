@@ -60,7 +60,7 @@ html[data-mode="dark"] .su .su-btn.ghost { color: #ff8a5c; }
 .su[data-drag="true"] .su-drop { transform: scale(1.01); }
 .su .su-accept { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
 .su .su-accept li { display: inline-flex; align-items: center; gap: 6px; }
-.su .su-dropnote { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; padding: 12px 18px; border-radius: 14px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600; box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.4); animation: su-in 200ms var(--ease-out); pointer-events: none; }
+.su .su-dropnote { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 60; padding: 12px 18px; border-radius: 14px; background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 600; box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.4); animation: su-in 200ms var(--ease-out); pointer-events: none; }
 
 /* ---------- file card, problems, notes ---------- */
 .su .su-file { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border); min-width: 0; }

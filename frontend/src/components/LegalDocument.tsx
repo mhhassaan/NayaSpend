@@ -17,7 +17,7 @@ export function LegalDocument({ title, lead, sections }: {
   const wrap = "mx-auto max-w-[1160px] px-5 sm:px-8";
   const linkStyle = "underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-deep-violet focus-visible:outline-offset-4";
   return (
-    <div className="min-h-screen bg-bg-surface font-body text-text-primary">
+    <div className="min-h-dvh bg-bg-surface font-body text-text-primary">
       <a href="#content" className="sr-only focus:not-sr-only focus:absolute focus:left-5 focus:top-3 focus:z-20 focus:bg-bg-surface focus:p-3">Skip to content</a>
       <header className="border-b border-border print:hidden">
         <div className={`${wrap} flex min-h-[90px] flex-wrap items-center justify-between gap-6 py-5`}>

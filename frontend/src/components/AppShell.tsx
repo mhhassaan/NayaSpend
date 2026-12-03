@@ -138,8 +138,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const user = useSessionUser();
   return (
     <NavStatusProvider>
-    <div className="flex min-h-screen flex-col md:flex-row">
-      <div className="app-sidebar-slot md:sticky md:top-0 md:h-screen">
+    <div className="flex min-h-dvh flex-col md:flex-row">
+      <div className="app-sidebar-slot md:sticky md:top-0 md:h-dvh">
         <Sidebar onSignOut={signOut} signOutError={signOutError} />
       </div>
 

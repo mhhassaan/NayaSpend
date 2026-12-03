@@ -37,6 +37,31 @@ body {
   background-color: var(--color-deep-grey);
 }
 
+/* Mobile-native baseline. No overscroll-behavior on html/body: the app is a scrolling document, so
+   pull-to-refresh stays welcome (inner scrollers and overlays set `contain` themselves). */
+html {
+  -webkit-tap-highlight-color: transparent; /* the app draws its own :active feedback */
+  -webkit-text-size-adjust: 100%;           /* no font inflation in landscape */
+}
+/* Skip the double-tap-zoom wait so taps fire at once (pinch zoom is untouched). */
+button, a, [role="button"], summary, label {
+  touch-action: manipulation;
+}
+/* Controls are not content: no long-press text selection on them. Body text stays selectable. */
+button, [role="button"], [role="tab"], [role="radio"], summary {
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* iOS zooms the page on focus when a text field renders under 16px. Fields that set their own size
+   (>= 16px, or the big Log amount) win by specificity; this catches the ones inheriting 13-15px. */
+@media (pointer: coarse) {
+  input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"])),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
 /* Reserve the scrollbar's lane up front so content doesn't reflow when a
    scrollbar appears/disappears, and let the page scroll smoothly for any
    in-page anchor/programmatic scrolls. */
@@ -64,9 +89,11 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   opacity: 0.7;
   transition: opacity 0.15s;
 }
-input[type="date"]::-webkit-calendar-picker-indicator:hover,
-input[type="time"]::-webkit-calendar-picker-indicator:hover {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  input[type="date"]::-webkit-calendar-picker-indicator:hover,
+  input[type="time"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+  }
 }
 
 /* Sonner toast tone classes, matching frontend-design-system.md's Toast

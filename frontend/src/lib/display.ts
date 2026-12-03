@@ -53,17 +53,25 @@ export function resolveMode(mode: ModePref, prefersDark: boolean): "light" | "da
   return mode === "auto" ? (prefersDark ? "dark" : "light") : mode;
 }
 
+// Browser chrome colour = the colour at the very top of the page. The app's phone app bar (.mtop) sits on
+// --color-bg-surface; the landing/login are light-only. index.html carries one <meta> per OS scheme; the app's own
+// mode can differ from the OS, so JS sets every theme-color meta to the active colour.
+export const THEME_COLOR = { appLight: "#ffffff", appDark: "#231520", public: "#f9f6f8" } as const;
+export function setThemeColor(color: string) {
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute("content", color));
+}
+
 export function applyDisplay(root: HTMLElement, display: DisplaySnapshot, prefersDark: boolean) {
   root.dataset.app = "shell";
   root.dataset.mode = resolveMode(display.mode, prefersDark);
   root.dataset.sidebar = display.sidebar;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", root.dataset.mode === "dark" ? "#150d14" : "#fff7f3");
+  setThemeColor(root.dataset.mode === "dark" ? THEME_COLOR.appDark : THEME_COLOR.appLight);
 }
 export function clearDisplay(root: HTMLElement) {
   delete root.dataset.app;
   delete root.dataset.mode;
   delete root.dataset.sidebar;
+  setThemeColor(THEME_COLOR.public);
 }
 
 export function useDisplay() {
