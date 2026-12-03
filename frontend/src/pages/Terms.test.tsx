@@ -10,7 +10,7 @@ function renderPage() {
 test("renders Terms of Service and every major section", () => {
   renderPage();
   expect(screen.getByRole("heading", { level: 1, name: "Terms of Service" })).toBeInTheDocument();
-  for (const name of ["A companion, with clear boundaries", "Using it thoughtfully", "Your inbox, your permission", "Your data stays yours", "One person, doing their best", "A fair word about responsibility", "You can leave at any time", "If these terms change", "A real person to contact"]) {
+  for (const name of ["A companion, with clear boundaries", "Using it thoughtfully", "Your inbox, your permission", "Your data stays yours", "Check the numbers that matter", "One person, doing their best", "A fair word about responsibility", "You can leave at any time", "If these terms change", "A real person to contact"]) {
     expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
   }
 });
@@ -18,7 +18,7 @@ test("renders Terms of Service and every major section", () => {
 test("every table of contents link resolves to a section", () => {
   renderPage();
   const links = within(screen.getByRole("navigation", { name: "On this page" })).getAllByRole("link");
-  expect(links).toHaveLength(9);
+  expect(links).toHaveLength(10);
   for (const link of links) {
     const href = link.getAttribute("href")!;
     expect(href).toMatch(/^#/);

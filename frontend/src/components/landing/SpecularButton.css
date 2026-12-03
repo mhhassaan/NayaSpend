@@ -1,35 +1,35 @@
-/* Specular button (landing). Every rule is scoped under .landing. SpecularButton.tsx springs four numbers
+/* Specular button (landing). Every rule is scoped under .landing (and .login-page / .legal-page, which use the same button). SpecularButton.tsx springs four numbers
    (--sa angle, --sx/--sy sheen offset, --si intensity) onto the button; they drive rotate / translate / opacity
    on the two small layers only. The rest values below are also the reduced-motion look: highlight fixed top-left.
    Variants: orange (primary, label #1e141e on #ff5018 = 5.4:1) and quiet (white glass secondary for light surfaces). */
-.landing .sbtn{--r:12px;--bw:2px;--sa:-35deg;--sx:-84px;--sy:-26px;--si:.45;
+:is(.landing,.login-page,.legal-page) .sbtn{--r:12px;--bw:2px;--sa:-35deg;--sx:-84px;--sy:-26px;--si:.45;
   --fill:linear-gradient(180deg,#ff6a38,#ff5018 60%,#f2480f);--label:#1e141e;--base:#ff9a78;
   --arc:conic-gradient(from -60deg,transparent 0,#ffc6d400 8deg,#ffc6d4 30deg,#fff 54deg,#fff 66deg,#ffc6d4 90deg,#ffc6d400 112deg,transparent 120deg,transparent 200deg,#ffffff66 240deg,transparent 290deg);
   --blob:radial-gradient(circle,#ffffff66,#ffc6d433 45%,#ffffff00 70%);--shadow:0 18px 38px -16px #ff5018b3,0 0 0 1px #c2380a66;
   position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 22px;border-radius:var(--r);border:0;
   color:var(--label);font:700 15px/1 'DM Sans',system-ui,sans-serif;white-space:nowrap;cursor:pointer;text-decoration:none;
   -webkit-user-select:none;user-select:none;touch-action:manipulation;box-shadow:var(--shadow);transition:transform 160ms var(--ease-out)}
-.landing .sbtn.lg{min-height:52px;padding:0 32px;font-size:16px}
-.landing .sbtn:active{transform:scale(.97)}
-.landing .sbtn .s-rim,.landing .sbtn .s-in{display:block;position:absolute;overflow:hidden;pointer-events:none}
-.landing .sbtn .s-rim{inset:0;border-radius:inherit;background:var(--base);z-index:0}
-.landing .sbtn .s-rim:after{content:"";position:absolute;inset:var(--bw);border-radius:calc(var(--r) - var(--bw));background:var(--fill)}
-.landing .sbtn .s-rim b{position:absolute;left:50%;top:50%;width:200%;aspect-ratio:1;translate:-50% -50%;rotate:var(--sa);background:var(--arc);opacity:calc(.55 + var(--si) * .45);will-change:transform,opacity}
-.landing .sbtn .s-in{inset:var(--bw);border-radius:calc(var(--r) - var(--bw));z-index:1;box-shadow:inset 0 1px 0 #ffffff59}
-.landing .sbtn .s-in b{position:absolute;left:50%;top:50%;width:260px;height:260px;margin:-130px 0 0 -130px;translate:var(--sx) var(--sy);background:var(--blob);opacity:calc(.35 + var(--si) * .65);will-change:transform,opacity}
-.landing .sbtn .s-label{position:relative;z-index:2}
-.landing .sbtn:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
+:is(.landing,.login-page,.legal-page) .sbtn.lg{min-height:52px;padding:0 32px;font-size:16px}
+:is(.landing,.login-page,.legal-page) .sbtn:active{transform:scale(.97)}
+:is(.landing,.login-page,.legal-page) .sbtn .s-rim,:is(.landing,.login-page,.legal-page) .sbtn .s-in{display:block;position:absolute;overflow:hidden;pointer-events:none}
+:is(.landing,.login-page,.legal-page) .sbtn .s-rim{inset:0;border-radius:inherit;background:var(--base);z-index:0}
+:is(.landing,.login-page,.legal-page) .sbtn .s-rim:after{content:"";position:absolute;inset:var(--bw);border-radius:calc(var(--r) - var(--bw));background:var(--fill)}
+:is(.landing,.login-page,.legal-page) .sbtn .s-rim b{position:absolute;left:50%;top:50%;width:200%;aspect-ratio:1;translate:-50% -50%;rotate:var(--sa);background:var(--arc);opacity:calc(.55 + var(--si) * .45);will-change:transform,opacity}
+:is(.landing,.login-page,.legal-page) .sbtn .s-in{inset:var(--bw);border-radius:calc(var(--r) - var(--bw));z-index:1;box-shadow:inset 0 1px 0 #ffffff59}
+:is(.landing,.login-page,.legal-page) .sbtn .s-in b{position:absolute;left:50%;top:50%;width:260px;height:260px;margin:-130px 0 0 -130px;translate:var(--sx) var(--sy);background:var(--blob);opacity:calc(.35 + var(--si) * .65);will-change:transform,opacity}
+:is(.landing,.login-page,.legal-page) .sbtn .s-label{position:relative;z-index:2}
+:is(.landing,.login-page,.legal-page) .sbtn:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
 .landing .fin .sbtn:focus-visible{outline-color:#fff;outline-offset:5px}
 
 /* quiet: white glass, ink hairline rim, the peak in orange / pink at about 60% strength */
-.landing .sbtn[data-spec=quiet]{--bw:1.5px;--fill:linear-gradient(180deg,#fff,#faf5f8);--label:#381d2a;--base:#381d2a2e;
+:is(.landing,.login-page,.legal-page) .sbtn[data-spec=quiet]{--bw:1.5px;--fill:linear-gradient(180deg,#fff,#faf5f8);--label:#381d2a;--base:#381d2a2e;
   --arc:conic-gradient(from -60deg,transparent 0,#ffc6d400 8deg,#ffc6d4cc 30deg,#ff5018b3 54deg,#ff5018b3 66deg,#ffc6d4cc 90deg,#ffc6d400 112deg,transparent 120deg,transparent 200deg,#381d2a33 240deg,transparent 290deg);
   --blob:radial-gradient(circle,#ff501822,#ffc6d433 45%,#ffffff00 70%);--shadow:0 1px 2px #381d2a14,0 10px 22px -16px #381d2a55}
-.landing .sbtn[data-spec=quiet] .s-in{box-shadow:inset 0 1px 0 #ffffffcc}
-.landing .sbtn[data-spec=quiet] .s-label{font-weight:500}
+:is(.landing,.login-page,.legal-page) .sbtn[data-spec=quiet] .s-in{box-shadow:inset 0 1px 0 #ffffffcc}
+:is(.landing,.login-page,.legal-page) .sbtn[data-spec=quiet] .s-label{font-weight:500}
 
 /* off-screen: no layer hints (the JS loop also skips these buttons) */
-.landing .sbtn[data-live="0"] .s-rim b,.landing .sbtn[data-live="0"] .s-in b{will-change:auto}
+:is(.landing,.login-page,.legal-page) .sbtn[data-live="0"] .s-rim b,:is(.landing,.login-page,.legal-page) .sbtn[data-live="0"] .s-in b{will-change:auto}
 
 /* phones: the header button is 44px with 14px padding; the hero pair share the row */
 @media(max-width:600px){
@@ -39,7 +39,7 @@
   .landing .hx-actions .sbtn{flex:1 1 auto}
 }
 @media(prefers-reduced-motion:reduce){
-  .landing .sbtn{transition:none}
-  .landing .sbtn:active{transform:none}
-  .landing .sbtn .s-rim b,.landing .sbtn .s-in b{will-change:auto}
+  :is(.landing,.login-page,.legal-page) .sbtn{transition:none}
+  :is(.landing,.login-page,.legal-page) .sbtn:active{transform:none}
+  :is(.landing,.login-page,.legal-page) .sbtn .s-rim b,:is(.landing,.login-page,.legal-page) .sbtn .s-in b{will-change:auto}
 }
