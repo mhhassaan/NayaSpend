@@ -1,6 +1,9 @@
-import { type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Logo } from "./Logo";
+import { SpecularButton } from "./landing/SpecularButton";
+import { LogoMark } from "./landing/primitives";
+import { THEME_COLOR, setThemeColor } from "../lib/display";
+import "./LegalDocument.css";
 
 interface LegalSection {
   id: string;
@@ -8,56 +11,108 @@ interface LegalSection {
   content: ReactNode;
 }
 
-export function LegalDocument({ title, lead, sections }: {
+const GITHUB = "https://github.com/mhhassaan/NayaSpend";
+const longDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" });
+const num = (i: number) => String(i + 1).padStart(2, "0");
+const NewTab = () => <span className="sr"> (opens in a new tab)</span>;
+
+/** Marks the section being read in the contents list. */
+function useActiveSection(ids: string[]) {
+  const key = ids.join(",");
+  const [active, setActive] = useState<string>(ids[0]);
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const seen = new Set<string>();
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) { if (e.isIntersecting) seen.add(e.target.id); else seen.delete(e.target.id); }
+      const first = key.split(",").find((id) => seen.has(id));
+      if (first) setActive(first);
+    }, { rootMargin: "-15% 0px -70% 0px" });
+    key.split(",").forEach((id) => { const el = document.getElementById(id); if (el) io.observe(el); });
+    // the last sections can never reach the band at the page end: the bottom of the page means the last one
+    const end = () => { if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 140) setActive(key.split(",").pop()!); };
+    window.addEventListener("scroll", end, { passive: true });
+    return () => { io.disconnect(); window.removeEventListener("scroll", end); };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return active;
+}
+
+export function LegalDocument({ title, lead, sections, updated }: {
   title: "Terms of Service" | "Privacy Policy";
   lead: string;
+  /** ISO date (YYYY-MM-DD) the text last changed. */
+  updated: string;
   sections: LegalSection[];
 }) {
   const terms = title === "Terms of Service";
-  const wrap = "mx-auto max-w-[1160px] px-5 sm:px-8";
-  const linkStyle = "underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-deep-violet focus-visible:outline-offset-4";
+  const ids = sections.map((s) => s.id);
+  const active = useActiveSection(ids);
+  const list = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    document.documentElement.classList.add("legal-html");
+    setThemeColor(THEME_COLOR.public); // light-only, whatever the OS scheme
+    return () => document.documentElement.classList.remove("legal-html");
+  }, []);
+  // on phones the contents row scrolls sideways: keep the current pill in view
+  useEffect(() => {
+    const ol = list.current;
+    const a = ol?.querySelector<HTMLElement>('a[aria-current="true"]');
+    if (!ol || !a || ol.scrollWidth <= ol.clientWidth) return;
+    ol.scrollTo({ left: a.offsetLeft - ol.clientWidth / 2 + a.offsetWidth / 2, behavior: "auto" });
+  }, [active]);
   return (
-    <div className="min-h-dvh bg-bg-surface font-body text-text-primary">
-      <a href="#content" className="sr-only focus:not-sr-only focus:absolute focus:left-5 focus:top-3 focus:z-20 focus:bg-bg-surface focus:p-3">Skip to content</a>
-      <header className="border-b border-border print:hidden">
-        <div className={`${wrap} flex min-h-[90px] flex-wrap items-center justify-between gap-6 py-5`}>
-          <Link to="/welcome" aria-label="NayaSpend home" className={linkStyle}><Logo className="text-[22px]" /></Link>
-          <nav aria-label="Main navigation" className="flex flex-wrap gap-6 text-sm">
-            <Link to="/welcome" className={linkStyle}>Back to welcome</Link>
-            <NavLink to="/terms" className={`${linkStyle} aria-[current=page]:underline decoration-accent decoration-2`}>Terms of Service</NavLink>
-            <NavLink to="/privacy" className={`${linkStyle} aria-[current=page]:underline decoration-accent decoration-2`}>Privacy Policy</NavLink>
-          </nav>
-        </div>
-      </header>
+    <div className="legal-page">
+      <div className="aura" aria-hidden="true"><i /><i /><i /></div>
+      <a href="#content" className="skip">Skip to content</a>
+      <header className="hdr"><div className="wrap nav">
+        <Link className="brand" to="/welcome" aria-label="NayaSpend home"><LogoMark size={32} />NayaSpend</Link>
+        <nav className="nav-r" aria-label="Main navigation">
+          <NavLink to="/terms">Terms</NavLink>
+          <NavLink to="/privacy">Privacy</NavLink>
+          <SpecularButton href="/login">Sign in with Google</SpecularButton>
+        </nav>
+      </div></header>
       <main id="content" tabIndex={-1}>
-        <div className={`${wrap} pb-11 pt-12 sm:pt-16`}>
-          <h1 className="my-5 font-display text-[clamp(38px,5vw,60px)] font-bold leading-[1.15] tracking-[-.05em]">{title}</h1>
-          <p className="max-w-[650px] text-xl leading-relaxed">{lead}</p>
-          <p className="mt-6 text-[13px]">Updated / <time dateTime="2026-11-06">06 November 2026</time></p>
-        </div>
-        <div className={`${wrap} grid gap-7 pb-20 md:grid-cols-[240px_minmax(0,1fr)] md:gap-[70px] print:block`}>
-          <aside className="sticky top-0 z-10 max-h-[200px] self-start overflow-auto border-t-2 border-text-primary bg-bg-surface py-4 md:top-7 md:max-h-[calc(100dvh-56px)] print:hidden">
-            <nav aria-label="On this page" className="text-sm">
-              <strong>On this page</strong>
-              <ol className="mt-2 flex gap-5 md:mt-4 md:block">
-                {sections.map((section, i) => <li key={section.id} className="w-[190px] shrink-0 md:w-auto">
-                  <a href={`#${section.id}`} className={`${linkStyle} block py-2 leading-normal hover:text-danger`}><span className="mr-2 text-[11px] font-bold text-deep-violet">{String(i + 1).padStart(2, "0")}</span>{section.title}</a>
-                </li>)}
-              </ol>
-            </nav>
-          </aside>
-          <div className="min-w-0 max-w-[690px]">
-            {sections.map((section, i) => <section key={section.id} id={section.id} aria-labelledby={`${section.id}-title`} className="scroll-mt-[210px] border-t border-border py-[34px] md:scroll-mt-7 print:break-inside-avoid">
-              <span className="mb-3 block text-xs font-bold tracking-widest text-deep-violet">{String(i + 1).padStart(2, "0")}</span>
-              <h2 id={`${section.id}-title`} className="mb-[18px] font-display text-[23px] font-bold leading-snug tracking-tight">{section.title}</h2>
-              <div className="break-words text-[17px] leading-[1.75] [&>p]:mb-[18px] [&>p:last-child]:mb-0 [&_a]:underline [&_a]:underline-offset-4 [&_a:focus-visible]:outline [&_a:focus-visible]:outline-deep-violet">{section.content}</div>
-            </section>)}
+        <div className="wrap">
+          <div className="lg-head">
+            <h1>{title}</h1>
+            <p className="lg-lead">{lead}</p>
+            <p className="lg-date">Updated <time dateTime={updated}>{longDate(updated)}</time></p>
+          </div>
+          <div className="lg-grid">
+            <aside className="lg-toc">
+              <nav aria-label="On this page">
+                <strong className="lg-toc-h">On this page</strong>
+                <ol ref={list}>
+                  {sections.map((s, i) => <li key={s.id}>
+                    <a href={`#${s.id}`} aria-current={active === s.id ? "true" : undefined}><span className="num" aria-hidden="true">{num(i)}</span>{s.title}</a>
+                  </li>)}
+                </ol>
+              </nav>
+            </aside>
+            <div className="lg-doc">
+              {sections.map((s, i) => <section key={s.id} id={s.id} aria-labelledby={`${s.id}-title`} className="lg-sec">
+                <h2 id={`${s.id}-title`}><span className="num" aria-hidden="true">{num(i)}</span>{s.title}</h2>
+                <div className="lg-body">{s.content}</div>
+              </section>)}
+              <p className="lg-cross">{terms ? "Want to understand the data side too? " : "Looking for the terms of using the companion? "}<Link to={terms ? "/privacy" : "/terms"}>Read the {terms ? "Privacy Policy" : "Terms of Service"}</Link>.</p>
+            </div>
           </div>
         </div>
-        <div className={wrap}><p className="border-t border-border py-7 text-[15px]">{terms ? "Want to understand the data side too? " : "Looking for the terms of using the companion? "}<Link className={`${linkStyle} underline`} to={terms ? "/privacy" : "/terms"}>Read the {terms ? "Privacy Policy" : "Terms of Service"}</Link>.</p></div>
       </main>
-      <footer className="border-t border-border bg-bg-page py-9 text-[13px] print:hidden">
-        <div className={`${wrap} flex flex-col justify-between gap-5 sm:flex-row sm:gap-11`}><strong>NayaSpend<br />A personal spending companion.</strong><p className="max-w-[660px]">{terms ? "An independent personal project, built by one person for their own spending." : "For the service boundaries and rules of use, read the Terms of Service."}</p></div>
+      <footer className="lg-foot">
+        <div className="wrap">
+          <div className="lg-fbrand">
+            <Link className="brand" to="/welcome" aria-label="NayaSpend welcome page"><LogoMark light size={32} />NayaSpend</Link>
+            <p>{terms ? "An independent personal project, built by one person for their own spending." : "A personal spending companion. For the rules of use, read the Terms of Service."}</p>
+          </div>
+          <nav className="lg-fcol" aria-labelledby="lf-legal"><h3 id="lf-legal">Legal</h3>
+            <ul><li><Link className="fl" to="/terms">Terms of Service</Link></li><li><Link className="fl" to="/privacy">Privacy Policy</Link></li></ul></nav>
+          <nav className="lg-fcol" aria-labelledby="lf-proj"><h3 id="lf-proj">Project</h3>
+            <ul><li><a className="fl" href={GITHUB} target="_blank" rel="noopener noreferrer">GitHub<NewTab /></a></li><li><a className="fl" href={`${GITHUB}/issues`} target="_blank" rel="noopener noreferrer">Contact<NewTab /></a></li></ul></nav>
+          <button className="fl" type="button" onClick={() => window.scrollTo({ top: 0 })}>Back to top<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" /></svg></button>
+        </div>
+        <div className="lg-fine"><div className="wrap"><p>NayaSpend is independent and is not affiliated with NayaPay.</p><p>&copy; {new Date().getFullYear()} NayaSpend</p></div></div>
       </footer>
     </div>
   );

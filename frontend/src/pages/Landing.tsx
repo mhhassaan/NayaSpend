@@ -31,10 +31,11 @@ export function Landing() {
   return <div ref={root} id="top" className="landing js" data-theme={theme} data-reduced-motion={reduce ? "true" : undefined}>
     <div className="aura" aria-hidden="true"><i /><i /><i /></div>
     <header className="hdr"><div className="wrap nav">
-      <a className="brand" href="#top" aria-label="NayaSpend home"><LogoMark size={32} />NayaSpend</a>
+      <a className="brand" href="#top" aria-label="NayaSpend home"><span className="brand-mark"><LogoMark size={32} /></span>NayaSpend</a>
       <nav className="nav-r" aria-label="Main navigation">
-        <a href="#problem">Why</a><a href="#experience">The fix</a><a href="#toolkit">Features</a><a href="#faq">FAQ</a>
-        <SpecularButton href="/login">Sign in with Google</SpecularButton>
+        <a className="tl" href="#problem">The problem</a><a className="tl" href="#experience">Your month</a><a className="tl" href="#toolkit">The toolkit</a><a className="tl" href="#faq">Questions</a>
+        <a className="tl tl-login" href="/login">Log in</a>
+        <SpecularButton href="/login">Start free</SpecularButton>
       </nav>
     </div></header>
     <main><Hero reduce={reduce} /><Problem reduce={reduce} /><Tour reduce={reduce} lenis={lenis} /><Features reduce={reduce} /><Trust /><HowItWorks /><Faq /><Footer reduce={reduce} lenis={lenis} /></main>

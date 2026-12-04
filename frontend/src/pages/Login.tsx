@@ -1,63 +1,72 @@
+import type { ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { OAUTH_MESSAGES } from "../api/errors";
 import { Logo } from "../components/Logo";
 import { API_BASE } from "../api/base";
 import { FlutedLiquid } from "../components/FlutedLiquid";
-import { InkDefinitions } from "../components/ink/InkDefinitions";
-import { InkScene } from "../components/ink/InkScene";
-import { InkTrend } from "../components/ink/InkTrend";
-import { InkTrust } from "../components/ink/InkTrust";
+import { SpecularButton } from "../components/landing/SpecularButton";
+import { landingArt } from "../components/landing/art";
 import "./Login.css";
+
+/*
+ * Sign up / log in (draft r2-c, chosen 2026-12-03): one glass card over the original FlutedLiquid canvas.
+ * One button serves new and returning people; Google tells the backend which one it is.
+ */
+
+const ISSUES = "https://github.com/mhhassaan/NayaSpend/issues";
+const tell = (label: string) => <a href={ISSUES} target="_blank" rel="noopener noreferrer">{label}<span className="sr-only"> (opens in a new tab)</span></a>;
+
+type Kind = "session" | "denied" | "wait" | "ours" | "generic";
+const KINDS: Record<Kind, { title: string; body: ReactNode }> = {
+  session: { title: "You were signed out.", body: "Happens to the best of us. Sign in again and pick up where you left off." },
+  denied: { title: "No worries, you said no.", body: "Signing in only tells us who you are. Gmail comes later, read-only, and only if you say so. Ready when you are." },
+  wait: { title: "Google is having a moment.", body: "Give it a minute, then try the button again." },
+  ours: { title: "That one is on us.", body: <>Our connection to Google needs fixing, so retrying will not help yet. {tell("Tell us")} and we will sort it.</> },
+  generic: { title: "That did not go through.", body: <>Google and we missed each other. Try the button once more. Still stuck? {tell("Let us know")}.</> },
+};
+const CODES: Record<string, Kind> = {
+  session_expired: "session", not_authenticated: "session", token_revoked: "session",
+  access_denied: "denied", google_unavailable: "wait", network_timeout: "wait", client_misconfigured: "ours",
+};
+export const loginErrorKind = (code: string | null): Kind | null => (code ? CODES[code] ?? "generic" : null);
+
+const STEPS = [
+  { title: "Sign in with Google", text: "That is all we ask today." },
+  { title: "Gmail, later", text: "Read-only access." },
+  { title: "See your month", text: "Sorted, finally." },
+];
 
 // OAuth requires a full page navigation to the backend redirect.
 export function Login() {
   const [searchParams] = useSearchParams();
-  const reason = searchParams.get("error");
+  const kind = loginErrorKind(searchParams.get("error"));
+  const coin = landingArt("mascot-coin");
   return (
-    <main className="login-page bg-bg-page">
+    <main className="login-page">
       <FlutedLiquid className="login-liquid" />
-      <InkDefinitions />
-      <div className="login-stage">
-        <div className="login-split">
-          <section aria-labelledby="signin-title" className="login-signin">
-      <Logo variant="lockup" className="text-xl" />
-      <h1 id="signin-title" className="font-display text-3xl font-bold text-text-primary">A little clarity starts here.</h1>
-      <p className="font-body text-[15px] text-text-secondary">Sign in to see your spending.</p>
-      {reason && <p role="alert" className="text-sm text-danger">{OAUTH_MESSAGES[reason] ?? "Sign-in could not finish. Try signing in with Google again."}</p>}
-      <a
-        href={`${API_BASE}/auth/google/login`}
-        className="login-cta rounded-md bg-blackberry px-6 py-3 text-center font-body text-[15px] font-semibold text-hyper-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-deep-violet focus-visible:outline-offset-4"
-      >
-        Sign in with Google
-      </a>
-      <p className="text-center font-body text-xs text-text-secondary">Gmail connection uses separate, read-only consent. NayaSpend cannot send, change or delete email.</p>
-      <a href="/welcome" className="text-center text-sm text-text-secondary underline underline-offset-4">Learn more about NayaSpend</a>
-      <nav aria-label="Legal" className="flex flex-wrap justify-center gap-4 text-xs underline underline-offset-4">
-        <a href="/terms">Terms of Service</a>
-        <a href="/privacy">Privacy Policy</a>
-      </nav>
-          </section>
-          <aside aria-label="NayaSpend brand panel" className="login-brand hidden md:flex">
-            <div className="login-brand-copy">
-              <p className="login-eyebrow">A little more clarity</p>
-              <h2>Your spending.<br />A clearer picture.</h2>
-              <p className="text-text-secondary">Pick up the thread, one transaction at a time.</p>
+      <section className="login-card" aria-labelledby="signin-title">
+        {coin && <img className="login-coin" src={coin} alt="" width={112} height={112} draggable={false} />}
+        <a className="login-brand" href="/welcome" aria-label="NayaSpend home"><Logo variant="lockup" /></a>
+        <h1 id="signin-title" className="login-h1">Let us find out where it all <em>went.</em></h1>
+        <p className="login-sub">One button, whether you are new or just back. We will not ask for a password.</p>
+        <div className="login-act">
+          {kind && (
+            <div className="login-alert" role="alert" data-kind={kind}>
+              <h2>{KINDS[kind].title}</h2>
+              <p>{KINDS[kind].body}</p>
             </div>
-            <InkScene />
-            <div>
-              <div className="login-chips" aria-label="01 Connect, then 02 Sort, then 03 Plan, then 04 Understand">
-                {["01 Connect", "02 Sort", "03 Plan", "04 Understand"].map((step) => (
-                  <span key={step}>{step}</span>
-                ))}
-              </div>
-              <p className="login-small text-text-secondary">Four small steps. One clearer view.</p>
-              <p className="login-signoff text-text-secondary">Your month, made clearer.</p>
-            </div>
-          </aside>
+          )}
+          <SpecularButton href={`${API_BASE}/auth/google/login`} size="lg">Continue with Google</SpecularButton>
         </div>
-        <InkTrend />
-        <InkTrust />
-      </div>
+        <ol className="login-steps" aria-label="What happens next">
+          {STEPS.map((s) => (
+            <li key={s.title}><b>{s.title}</b><span>{s.text}</span></li>
+          ))}
+        </ol>
+        <nav className="login-legal" aria-label="Legal">
+          <a href="/terms">Terms</a>
+          <a href="/privacy">Privacy</a>
+        </nav>
+      </section>
     </main>
   );
 }

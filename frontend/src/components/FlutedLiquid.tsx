@@ -110,8 +110,8 @@ export function FlutedLiquid({
       }
       // Glass shading per flute: bright edge, soft body, darker trailing edge.
       const shade = out.createLinearGradient(0, 0, fw, 0);
-      shade.addColorStop(0, "rgba(255,255,255,0.34)");
-      shade.addColorStop(0.1, "rgba(255,255,255,0.08)");
+      shade.addColorStop(0, "rgba(255,255,255,0.26)");
+      shade.addColorStop(0.05, "rgba(255,255,255,0.08)");
       shade.addColorStop(0.55, "rgba(255,255,255,0)");
       shade.addColorStop(0.92, "rgba(56,29,42,0.10)");
       shade.addColorStop(1, "rgba(56,29,42,0.16)");
@@ -122,8 +122,9 @@ export function FlutedLiquid({
         out.fillRect(0, 0, fw, height);
         out.restore();
       }
-      out.fillStyle = "rgba(255,255,255,0.5)";
-      for (let i = 0; i < flutes; i++) out.fillRect(i * fw + fw * 0.13, 0, Math.max(1, dpr), height);
+      out.fillStyle = "rgba(255,255,255,0.42)";
+      // Hairline highlight: one device pixel (thinned at the user's request, 2026-12-03).
+      for (let i = 0; i < flutes; i++) out.fillRect(i * fw + fw * 0.13, 0, 1, height);
     };
 
     const loop = (now: number) => {

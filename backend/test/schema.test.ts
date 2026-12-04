@@ -120,6 +120,7 @@ describe("canonical D1 schema: authentication", () => {
       displayName: "Session User",
       avatarUrl: "https://example.com/avatar.png",
       createdAt: "2026-11-01T00:00:00.000Z",
+      onboarding: null, // migration 0016: NULL until the first GET /onboarding settles it
     }]);
     const sessionRows = await db.select().from(sessions);
     expect(sessionRows).toEqual([{

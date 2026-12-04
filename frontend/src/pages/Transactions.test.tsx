@@ -54,6 +54,8 @@ function installApi(initial: Transaction[], options: ApiOptions = {}) {
   const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method ?? "GET").toUpperCase();
+    // Setup state: an existing user (tips off), so no hint card joins the page under test.
+    if (method === "GET" && url.includes("/api/onboarding")) return jsonResponse({ step: "app", dismissed: true, hintsSeen: [], tipsOff: true, completedAt: "2026-01-01T00:00:00.000Z" });
     if (method === "GET" && url.includes("/api/logos")) return new Response(new Blob(["png"], { type: "image/png" }), { status: 200 });
     if (method === "GET" && url.includes("/api/budgets")) return options.budgets === "fail" ? jsonResponse({ error: { code: "bad", message: "Plans broke" } }, 400) : jsonResponse(options.budgets ?? []);
     if (method === "GET" && url.includes("/api/transactions")) return options.list ? options.list() : jsonResponse(db);
@@ -139,7 +141,7 @@ describe("Transactions", () => {
     renderPage();
     expect(await screen.findByText("Your first purchase has a home here.")).toBeInTheDocument();
     expect(screen.getByText("Three ways purchases arrive")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/capture-health");
+    expect(screen.getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/setup?step=trust");
     expect(screen.getByRole("link", { name: "Upload statement" })).toHaveAttribute("href", "/statement-upload");
     for (const link of screen.getAllByRole("link", { name: "+ Add transaction" })) expect(link).toHaveAttribute("href", "/log-transaction");
     expect(screen.queryByRole("listbox", { name: "Month" })).not.toBeInTheDocument();

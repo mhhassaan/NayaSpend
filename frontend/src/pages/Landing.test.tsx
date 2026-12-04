@@ -362,13 +362,26 @@ test("each how-it-works card is just a step: an icon, a title and one line", () 
 test("all four CTAs are specular buttons: orange sign-ins and a quiet link to #problem", () => {
   const { container } = render(<Landing />);
   const signIns = screen.getAllByRole("link", { name: "Sign in with Google" });
-  expect(signIns).toHaveLength(3); // header, hero, closing band
+  expect(signIns).toHaveLength(2); // hero, closing band
   for (const link of signIns) { expect(link).toHaveClass("sbtn"); expect(link).toHaveAttribute("data-spec", "orange"); expect(link).toHaveAttribute("href", "/login"); }
-  expect(container.querySelector(".hdr .sbtn")).toBe(signIns[0]);
+  const start = screen.getByRole("link", { name: "Start free" });
+  expect(container.querySelector(".hdr .sbtn")).toBe(start);
+  expect(start).toHaveAttribute("data-spec", "orange");
+  expect(start).toHaveAttribute("href", "/login");
   expect(container.querySelector(".fin-in .sbtn")).toHaveClass("lg");
   const quiet = screen.getByRole("link", { name: "See how it works" });
   expect(quiet).toHaveClass("sbtn");
   expect(quiet).toHaveAttribute("data-spec", "quiet");
+});
+
+test("the header: quiet section links, a Log in link and Start free, all pointing somewhere real", () => {
+  render(<Landing />);
+  const nav = screen.getByRole("navigation", { name: "Main navigation" });
+  const links = within(nav).getAllByRole("link");
+  expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+    ["The problem", "#problem"], ["Your month", "#experience"], ["The toolkit", "#toolkit"], ["Questions", "#faq"], ["Log in", "/login"], ["Start free", "/login"],
+  ]);
+  for (const id of ["problem", "experience", "toolkit", "faq"]) expect(document.getElementById(id)).not.toBeNull();
 });
 
 test("the footer: tagline, wordmark, legal and project links, back to top, fine print, no repeated brand or trust line", () => {

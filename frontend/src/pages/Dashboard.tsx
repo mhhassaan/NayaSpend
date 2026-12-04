@@ -3,9 +3,9 @@ import { showError } from "../components";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useSessionUser } from "../lib/session";
-import { fetchPendingCount } from "../components/nav/queries";
+import { fetchCaptureHealth, fetchPendingCount } from "../components/nav/queries";
 import { useReducedDashboardMotion } from "../components/dashboard/useReducedDashboardMotion";
 import { ShareRecapModal } from "../components/ShareRecapModal";
 import { DetailTabs, EverydayFeed } from "../components/dashboard/DetailTabs";
@@ -20,6 +20,10 @@ import { MoreMenu } from "../components/dashboard/MoreMenu";
 import { Greeting } from "../components/dashboard/Greeting";
 import { greetingFor, helloFor, firstName } from "../components/dashboard/greetingText";
 import { useDashboardData } from "../components/dashboard/useDashboardData";
+import { DashboardFirstRun, LiveSkeleton } from "../components/onboarding/FirstRun";
+import { PageHint } from "../components/onboarding/PageHint";
+import { SetupTop } from "../components/onboarding/SetupTop";
+import { useSetup } from "../components/onboarding/useSetup";
 import { artSrc, currentMonth, monthlyBudgets, monthName, shiftMonth, type DetailTab } from "../components/dashboard/model";
 import "../components/dashboard/dashboard.css";
 import "../components/dashboard/calm-dashboard.css";
@@ -75,6 +79,11 @@ export function Dashboard() {
     retry: false,
   });
 
+  // Setup: the saved step, the live read of Gmail, and what the checklist needs. Gmail's state is the same query the nav keeps.
+  const setup = useSetup();
+  const healthQuery = useQuery({ queryKey: ["capture-health"], queryFn: fetchCaptureHealth, retry: false });
+  const gmailConnected = !!healthQuery.data?.connectedAt;
+
   const spend = useMemo(() => {
     const out: Record<string, number> = {};
     for (const h of data.history.months) out[h.month] = h.spentCents;
@@ -91,6 +100,11 @@ export function Dashboard() {
   const budgetStatus = data.budgets.isPending ? "loading" : data.budgets.isError ? "error" : "ready";
   const billsStatus = data.bills.isPending ? "loading" : data.bills.isError ? "error" : "ready";
 
+  // A new person goes through the first screens before the dashboard (coming back from Google is the exception).
+  if (setup.toSetup) return <Navigate to="/setup" replace />;
+
+  const reading = setup.live.reading;
+  const stateLoading = setup.state === undefined;
   return (
     <div
       className="ns-dashboard nd"
@@ -106,6 +120,20 @@ export function Dashboard() {
         </div>
       </header>
 
+      <SetupTop
+        flow={setup}
+        data={{
+          ready: data.monthQuery.isSuccess && data.budgets.isSuccess && data.bills.isSuccess && data.years.isSuccess && pendingQuery.isSuccess,
+          gmailConnected,
+          hasData: !!m && !firstRun,
+          review: pendingQuery.data ?? 0,
+          budgets: data.budgets.data ?? [],
+          bills: data.bills.data ?? [],
+        }}
+      />
+
+      <PageHint page="dashboard" when={!!m?.hasData && !reading} />
+
       {loadError && !data.monthQuery.isError && (
         <div role="alert" className="ns-card ns-error">
           <p>{errorText(loadError)}</p>
@@ -113,7 +141,7 @@ export function Dashboard() {
         </div>
       )}
 
-      {data.monthQuery.isPending ? (
+      {data.monthQuery.isPending || stateLoading ? (
         <div data-testid="dashboard-skeleton" role="status" aria-label="Loading dashboard" className="ns-skeleton"><div /><div /><div /></div>
       ) : data.monthQuery.isError ? (
         <div className="ns-card ns-error" role="alert"><h2>Your spending couldn’t load.</h2><p>{errorText(data.monthQuery.error)}</p><button onClick={retry}>Retry</button></div>
@@ -121,16 +149,7 @@ export function Dashboard() {
         m && (
           <div ref={stage}>
             {firstRun ? (
-              <section className="ns-card ns-empty">
-                <img src={artSrc("empty-month")} alt="A wallet beside an empty calendar" />
-                <div>
-                  <h2>Welcome. A clear month starts with one purchase.</h2>
-                  <p>No spending recorded yet for this month.</p>
-                  <Link className="ns-primary" to="/log-transaction">Add your first transaction</Link>
-                  <p>Next step: enter the merchant, amount and purchase date, then save.</p>
-                  <Link to="/statement-upload">Or upload a statement</Link>
-                </div>
-              </section>
+              reading ? <LiveSkeleton /> : <DashboardFirstRun gmailConnected={gmailConnected} />
             ) : (
               <>
                 <SummaryCard

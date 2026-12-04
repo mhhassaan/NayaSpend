@@ -23,6 +23,7 @@ import {
 import type { Budget, Transaction } from "../types/transaction";
 import "../components/dashboard/month-dashboard.css";
 import "../components/transactions/transactions.css";
+import { PageHint } from "../components/onboarding/PageHint";
 
 // The Transactions page. First screen (draft E1): a greeting, the month ruler, a slim "N need you" strip, search and
 // a plain ledger grouped by day, with nothing open. Review (F1) takes over the whole screen, one card at a time.
@@ -273,6 +274,7 @@ function Workspace({ all, rows, budgets, hour, displayName }: { all: Transaction
     <div className="nd tx" ref={rootRef}>
       <div className="tx-bg" ref={bgRef}>
         <Header greeting={greeting} gkey={month} />
+        <PageHint page="transactions" />
 
         <div className="tx-band">
           <MonthRuler month={month} first={first} now={now} spend={spend} onChange={goMonth} />

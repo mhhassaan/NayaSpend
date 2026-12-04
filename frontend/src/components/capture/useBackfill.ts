@@ -11,7 +11,8 @@ import { backfillSummary, type BackfillTotals, type BfStatus } from "./model";
 
 const ZERO: BackfillTotals = { processed: 0, committed: 0, quarantined: 0, fetchFailed: 0 };
 
-export function useBackfill(onFinished: () => void) {
+/** `quiet`: the caller shows its own success and failure messages (the dashboard's live fill does), so no toasts here. */
+export function useBackfill(onFinished: () => void, options: { quiet?: boolean } = {}) {
   const qc = useQueryClient();
   const [status, setStatus] = useState<BfStatus>("idle");
   const [totals, setTotals] = useState<BackfillTotals>(ZERO);
@@ -22,6 +23,8 @@ export function useBackfill(onFinished: () => void) {
   const alive = useRef(true);
   const done = useRef(onFinished);
   done.current = onFinished;
+  const quiet = useRef(!!options.quiet);
+  quiet.current = !!options.quiet;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const set = useCallback(<T,>(fn: (v: T) => void, v: T) => { if (alive.current) fn(v); }, []);
@@ -60,7 +63,7 @@ export function useBackfill(onFinished: () => void) {
         if (chunk.nextPageToken === null) {
           set(setStatus, "done");
           done.current();
-          showSuccess(`Backfill complete: ${backfillSummary(r.totals)}`);
+          if (!quiet.current) showSuccess(`Backfill complete: ${backfillSummary(r.totals)}`);
           return;
         }
         if (r.stop) { set(setStatus, "paused"); return; }
@@ -69,7 +72,7 @@ export function useBackfill(onFinished: () => void) {
       const message = errorText(err, "Run backfill again to resume from the last saved page.");
       set(setError, message);
       set(setStatus, "error");
-      showError(errorText(err));
+      if (!quiet.current) showError(errorText(err));
     } finally {
       r.active = false;
     }

@@ -216,6 +216,16 @@ describe("states", () => {
   });
 });
 
+describe("declining Gmail's own screen", () => {
+  test("?error=access_denied is the kind Gmail message, not the sign-in wording", async () => {
+    api(FRESH, { account: "not_connected", rows: [] });
+    await open("/capture-health?error=access_denied");
+    const note = screen.getByRole("alert");
+    expect(note).toHaveTextContent("No problem — NayaSpend can't read anything until you say yes.");
+    expect(note).not.toHaveTextContent(/Sign in with Google/);
+  });
+});
+
 describe("band and list", () => {
   test("band numbers", async () => {
     api(HEALTHY);

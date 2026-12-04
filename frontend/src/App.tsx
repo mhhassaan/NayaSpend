@@ -16,6 +16,7 @@ import { Landing } from "./pages/Landing";
 import { Terms } from "./pages/Terms";
 import { Privacy } from "./pages/Privacy";
 import { Login } from "./pages/Login";
+import { Setup } from "./pages/Setup";
 
 // Plain data, no router instance created here -- `createBrowserRouter`
 // (main.tsx) and `createMemoryRouter` (tests) each attach their own
@@ -56,6 +57,9 @@ export const routes: RouteObject[] = [
       { path: "*", element: <NotFound /> },
     ],
   },
+  // First-run setup (welcome, then what Google will ask before it asks). Signed-in only, but outside the AppShell:
+  // main.tsx puts the auth guard on it, like on "/", so this plain structure stays ungated for tests.
+  { path: "/setup", element: <Setup /> },
   { path: "/welcome", element: <Landing /> },
   { path: "/login", element: <Login /> },
   { path: "/terms", element: <Terms /> },

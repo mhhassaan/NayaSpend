@@ -83,11 +83,15 @@ describe("Dashboard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await overview()).toBeInTheDocument();
   });
-  test("first run has transparent art and exact next step", async () => {
+  test("first run leads with Gmail, keeps the art, and offers a statement or a typed purchase as the other ways", async () => {
     setup({ empty: true });
     expect(await screen.findByRole("heading", { name: /Welcome/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Add your first transaction" })).toHaveAttribute("href", "/log-transaction");
-    expect(screen.getByText(/Next step: enter the merchant/)).toBeInTheDocument();
+    // Gmail first, through the setup's trust step (not straight to Google).
+    expect(screen.getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/setup?step=trust");
+    expect(screen.getByRole("link", { name: "Upload a statement" })).toHaveAttribute("href", "/statement-upload");
+    expect(screen.getByRole("link", { name: "Add a purchase by hand" })).toHaveAttribute("href", "/log-transaction");
+    const links = screen.getAllByRole("link").map((l) => l.textContent);
+    expect(links.indexOf("Connect Gmail")).toBeLessThan(links.indexOf("Upload a statement"));
     expect(screen.getByAltText("A wallet beside an empty calendar").getAttribute("src")).toContain("empty-month-t.webp");
   });
   test("one-line greeting names the person, highlights one figure and ends with a status emoji", async () => {

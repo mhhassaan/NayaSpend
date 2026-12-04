@@ -60,9 +60,9 @@ async function redirectToConsent(c: Context<{ Bindings: Env; Variables: { user: 
 }
 
 // Every outcome of /callback -- success or any failure -- redirects into
-// the SPA's CaptureHealth page instead of returning a bare Worker
-// response, so the reconnect round trip (CaptureHealth -> Google -> back)
-// always lands the user back inside the app.
+// the SPA (the dashboard or setup for a first connection, CaptureHealth for a
+// reconnect or a failure) instead of returning a bare Worker response, so the
+// round trip to Google always lands the user back inside the app.
 function redirectToFrontend(c: Context<{ Bindings: Env; Variables: { user: AuthUser } }>, frontendBaseUrl: string, path: string) {
   logOAuthRedirect("oauth.gmail.callback", path, c.get("user")?.id);
   c.header("Location", `${frontendBaseUrl}${path}`);
@@ -93,7 +93,13 @@ export const authGmailRoutes = new Hono<{ Bindings: Env; Variables: { user: Auth
   c.set("user", user);
   const userId = user.id;
 
-  if (c.req.query("error") === "access_denied") return toFrontend("/capture-health?error=access_denied");
+  if (c.req.query("error") === "access_denied") {
+    // Declining on Google's screen is a normal answer, not a failure. Someone setting up Gmail for the first
+    // time goes back to the setup, which says so kindly and offers the other ways in; someone who already had
+    // a connection (a reconnect from Capture Health) goes back there.
+    const [connected] = await drizzle(c.env.DB).select({ id: gmailCredentials.id }).from(gmailCredentials).where(eq(gmailCredentials.userId, userId));
+    return toFrontend(connected ? "/capture-health?error=access_denied" : "/setup?gmail=declined");
+  }
   const code = c.req.query("code");
   if (!code) {
     return toFrontend("/capture-health?error=missing_code");
@@ -196,5 +202,7 @@ export const authGmailRoutes = new Hono<{ Bindings: Env; Variables: { user: Auth
     logError("auth.gmail.callback", err, { userId });
   }
 
-  return toFrontend("/capture-health?connected=1");
+  // First connection: land on the dashboard, which fills in as the first read runs. A reconnect (credentials
+  // already existed) returns to Capture Health, where its status and the fix for a broken login are.
+  return toFrontend(existing ? "/capture-health?connected=1" : "/?connected=1");
   });

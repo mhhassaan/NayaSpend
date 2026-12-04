@@ -2,39 +2,40 @@ import { Link } from "react-router-dom";
 import { LegalDocument } from "../components/LegalDocument";
 
 export function Terms() {
-  return <LegalDocument title="Terms of Service" lead="A few clear boundaries for a small, personal spending companion. Here is what you can expect, and what I ask in return." sections={[
+  return <LegalDocument title="Terms of Service" updated="2026-12-03" lead="A few clear boundaries for a small, personal spending companion. Here is what you can expect, and what I ask in return." sections={[
     { id: "companion", title: "A companion, with clear boundaries", content: <>
-      <p>I built NayaSpend for my own spending, then made it a companion others could use. It organizes transaction records into categories, budgets and trends. It is not a bank, a financial institution, a payment service or a place to hold money.</p>
-      <p>NayaSpend is independent: it is not affiliated with, endorsed by, or an official product of NayaPay. It cannot move your money. Nothing here is financial, investment, tax or legal advice. Your decisions stay yours.</p>
+      <p>I built NayaSpend for my own spending, then opened it up for others. It sorts your NayaPay transactions into categories, budgets, bills, subscriptions and trends. It is not a bank, a payment service or a place to hold money, and it cannot move your money.</p>
+      <p>NayaSpend is independent: it is not affiliated with, endorsed by, or an official product of NayaPay. Nothing here is financial, investment, tax or legal advice. Your decisions stay yours.</p>
     </> },
     { id: "using", title: "Using it thoughtfully", content: <>
-      <p>By using NayaSpend, you agree to these terms. Use it only for accounts, emails and statements you own or have permission to access. Keep your sign-in secure and tell me through the project's GitHub if you suspect someone else has accessed your account.</p>
-      <p>Please do not use the service for unlawful activity, upload malicious files, probe other people's accounts, bypass access controls or overload the service. Do not misrepresent your identity or use someone else's spending records without permission.</p>
+      <p>By signing in, you agree to these terms. Use NayaSpend only with Google accounts, emails and statements you own or are allowed to use. Keep your sign-in secure, and tell me through the project's GitHub if you think someone else has got into your account.</p>
+      <p>Please do not use it for anything unlawful, upload harmful files, try to reach other people's data, get around its access controls or overload the service.</p>
     </> },
     { id: "connections", title: "Your inbox, your permission", content: <>
-      <p>Connecting Gmail is optional and uses read-only access with your consent; see our <Link to="/privacy">Privacy Policy</Link> for exactly what this means.</p>
+      <p>Connecting Gmail is optional. It uses read-only access, only for NayaPay emails, and only after you agree on Google's own screen. You can disconnect at any time. The <Link to="/privacy#gmail">Privacy Policy</Link> explains exactly what is read and kept.</p>
     </> },
     { id: "ownership", title: "Your data stays yours", content: <>
-      <p>You retain ownership of your emails, statements and spending records; using NayaSpend does not transfer that ownership.</p>
+      <p>You keep ownership of your emails, statements and spending records. You let NayaSpend store and process them only to run the app for you, and you can export or delete them from the Account page.</p>
+    </> },
+    { id: "accuracy", title: "Check the numbers that matter", content: <>
+      <p>NayaSpend reads emails and statements automatically, and suggests categories, sometimes with an AI helper. Any of that can be wrong: an email can be missed, a category can be off, a bill notice can be read incorrectly, a trend can be incomplete. Check important amounts against NayaPay or your statement before you rely on them.</p>
     </> },
     { id: "availability", title: "One person, doing their best", content: <>
-      <p>This is an independent personal project, not a commercial service with a support team. I try to keep it useful, but cannot promise uninterrupted availability, a response time, ongoing support or that every feature will remain available.</p>
-      <p>Parsing and categories can be wrong, imports can miss a transaction and trends can be incomplete. Check important amounts against your original statement. Features may change, pause or end; where practical, I will give notice of a significant interruption.</p>
+      <p>This is an independent personal project, not a company with a support team. I try to keep it running and useful, but cannot promise it will always be available, that I will reply by a certain time, or that every feature will stay. Features may change, pause or end; where practical, I will give notice of a significant change.</p>
     </> },
     { id: "responsibility", title: "A fair word about responsibility", content: <>
-      <p>The service is provided as available, without a promise that it will be error-free or suit every purpose. To the extent the law allows, I am not responsible for losses caused by outages, missing or incorrect records, lost data or decisions made using the service, including indirect or consequential losses.</p>
-      <p>This does not exclude responsibility that cannot legally be excluded, or take away rights you have under applicable law. Please do not rely on a personal project as your only record or as the basis for a time-sensitive financial decision.</p>
+      <p>NayaSpend is provided as it is, without a promise that it is error-free or right for every purpose. As far as the law allows, I am not responsible for losses caused by outages, missing or incorrect records, lost data, or decisions made using it, including indirect losses.</p>
+      <p>This does not remove any responsibility that cannot legally be excluded, or any rights you have under the law where you live. Please do not treat a personal project as your only record of your money.</p>
     </> },
     { id: "leaving", title: "You can leave at any time", content: <>
-      <p>You may stop using NayaSpend and delete your account at any time under these terms. The <Link to="/privacy#control">Privacy Policy</Link> explains how to revoke access and request deletion of stored data.</p>
-      <p>I may restrict or end access if an account is used abusively, compromises security or breaks these terms. I may also close the project. Where practical, I will explain the reason and give you time to retrieve your records before closure.</p>
+      <p>You may stop using NayaSpend whenever you like. The <Link to="/privacy#control">Privacy Policy</Link> explains how to disconnect Gmail, export your records and delete your data.</p>
+      <p>I may limit or end access to an account that is used abusively, puts the service at risk or breaks these terms. I may also close the project; where practical, I will explain why and give you time to export your records first.</p>
     </> },
     { id: "changes", title: "If these terms change", content: <>
-      <p>I may update these terms as the project develops. The current version will be posted here with an updated date. For a material change, I will give notice in the app before it takes effect where practical.</p>
-      <p>If you do not agree with an update, you can stop using the service and delete your data. Continued use after the updated terms take effect means you accept them.</p>
+      <p>These terms may change as the project grows. The current version always lives here with its date. For a material change, I will give notice in the app before it takes effect where practical. If you do not agree, you can stop using NayaSpend and delete your data; using it after the change means you accept it.</p>
     </> },
     { id: "contact", title: "A real person to contact", content: <>
-      <p>For questions about these terms, contact me through the project's GitHub. There is no company support desk behind NayaSpend. For data requests and private contact guidance, see the <Link to="/privacy#contact">Privacy Policy</Link>.</p>
+      <p>Questions about these terms go to me through the project's GitHub. There is no company support desk behind NayaSpend. For data requests and private contact, see the <Link to="/privacy#contact">Privacy Policy</Link>.</p>
     </> },
   ]} />;
 }

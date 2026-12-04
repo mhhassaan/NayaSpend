@@ -70,7 +70,7 @@ describe("Gmail connect remembers the mailbox", () => {
   test("a first connection stores the address (lower-cased) and starts no reset", async () => {
     stubGoogle({ emailAddress: "Sara.K@Gmail.com" });
     const res = await connect();
-    expect(res.headers.get("Location")).toBe("https://frontend.example.com/capture-health?connected=1");
+    expect(res.headers.get("Location")).toBe("https://frontend.example.com/?connected=1");
     expect((await credentials()).gmailAddress).toBe("sara.k@gmail.com");
   });
 

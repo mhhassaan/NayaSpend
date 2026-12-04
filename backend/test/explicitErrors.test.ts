@@ -31,7 +31,8 @@ test.each(["access_denied", "invalid_client", "unauthorized_client", "invalid_gr
   const res = await authGmailRoutes.request(`/callback?state=${encodeURIComponent(flow.state)}&${query}`, { headers: { Cookie: `${cookie}; ${flow.nonce}` } }, bindings);
   const expected = ["invalid_client", "unauthorized_client"].includes(reason) ? "client_misconfigured" : reason === "invalid_grant" ? "token_revoked" : reason === "temporarily_unavailable" ? "google_unavailable" : reason;
   expect(res.status).toBe(302);
-  expect(res.headers.get("Location")).toContain(`error=${expected}`);
+  // A first-time decline goes back to the setup (?gmail=declined); every other outcome names its reason.
+  expect(res.headers.get("Location")).toContain(reason === "access_denied" ? "gmail=declined" : `error=${expected}`);
 });
 
 test("capture dispatch persists Google's reason and safe structured context", async () => {

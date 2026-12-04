@@ -14,7 +14,7 @@ export function FirstRun() {
           <div className="tx-eacts">
             <Link className="tx-btn sm primary" to="/log-transaction">+ Add transaction</Link>
             <Link className="tx-btn sm" to="/statement-upload">Upload statement</Link>
-            <Link className="tx-btn sm" to="/capture-health">Connect Gmail</Link>
+            <Link className="tx-btn sm" to="/setup?step=trust">Connect Gmail</Link>
           </div>
         </div>
       </div>

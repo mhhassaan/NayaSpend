@@ -23,6 +23,7 @@ import { authGmailRoutes } from "./routes/authGmail";
 import { authGoogleRoutes } from "./routes/authGoogle";
 import { accountRoutes } from "./routes/account";
 import { logosRoutes } from "./routes/logos";
+import { onboardingRoutes } from "./routes/onboarding";
 
 type Env = ConfigEnv & {
   DB: D1Database;
@@ -56,6 +57,7 @@ const app = new Hono<{ Bindings: Env }>()
   .route("/subscriptions", subscriptionsRoutes)
   .route("/account", accountRoutes)
   .route("/logos", logosRoutes)
+  .route("/onboarding", onboardingRoutes)
   .route("/trends", trendsRoutes)
   .route("/statements", statementsRoutes)
   .route("/capture", captureRoutes)
