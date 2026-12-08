@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import { accountRoutes, sessionHandle } from "../src/routes/account";
 import {
-  bills, budgets, captureRuns, categoryRules, gmailCredentials, notificationPreferences, sessions, transactions, users,
+  bills, budgets, captureRuns, categoryRules, gmailCredentials, notificationPreferences, sessions, transactions, userCategories, users,
 } from "../src/db/schema";
 import { createSession } from "../src/services/sessionStore";
 import { evaluateBills } from "../src/services/billReminderTrigger";
@@ -224,6 +224,7 @@ describe("account routes", () => {
         await db().insert(transactions).values(txn(u));
         await db().insert(budgets).values({ userId: u, category: "Food", limitAmount: 1000, periodType: "monthly" });
         await db().insert(categoryRules).values({ userId: u, vendorNormalized: "kolachi", category: "Food" });
+        await db().insert(userCategories).values({ userId: u, name: "Ride sharing", icon: "car", color: "c1", createdAt: "2026-12-01T00:00:00Z" });
         await db().insert(gmailCredentials).values({ userId: u, encryptedAccessToken: "a", encryptedRefreshToken: "r", expiresAt: "x" });
       }
       const res = await call("/data", cookie, { method: "DELETE", body: JSON.stringify({ confirm: "DELETE" }) });
@@ -233,6 +234,7 @@ describe("account routes", () => {
         [await db().select().from(budgets).where(eq(budgets.userId, userId)), await db().select().from(budgets).where(eq(budgets.userId, other.userId))],
         [await db().select().from(categoryRules).where(eq(categoryRules.userId, userId)), await db().select().from(categoryRules).where(eq(categoryRules.userId, other.userId))],
         [await db().select().from(gmailCredentials).where(eq(gmailCredentials.userId, userId)), await db().select().from(gmailCredentials).where(eq(gmailCredentials.userId, other.userId))],
+        [await db().select().from(userCategories).where(eq(userCategories.userId, userId)), await db().select().from(userCategories).where(eq(userCategories.userId, other.userId))],
       ]) {
         expect(mine).toHaveLength(0);
         expect(theirs).toHaveLength(1);

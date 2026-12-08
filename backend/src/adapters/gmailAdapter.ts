@@ -14,7 +14,7 @@ import { defaultCategoryFor, parseNayaPayEmail, type ParsedTransaction, type Qua
 import { parseBillNotice } from "./parseBillNotice";
 import { BILL_NOTICE_APPLIED, BILL_NOTICE_PENDING, BILL_NOTICE_UNPARSED, freshBillEvents, planBillChanges, type BillEvent } from "../services/billNotices";
 import { decideScope, matchesNayaPayScope, subjectKey } from "./nayapayScope";
-import { karachiDateFromInternalDate, karachiToday } from "../utils/karachiDate";
+import { karachiDateFromInternalDate, karachiInstant, karachiToday } from "../utils/karachiDate";
 
 // Re-exported so existing callers keep one import path; the rule itself lives in nayapayScope.ts.
 export { matchesNayaPayScope };
@@ -67,6 +67,11 @@ function receivedAtOf(message: GmailMessage): { receivedAt?: string } {
   return Number.isFinite(ms) && ms > 0 ? { receivedAt: new Date(ms).toISOString() } : {};
 }
 
+/** When the transaction happened: the receipt's printed Karachi time on its date, else when Gmail received it. */
+export function occurredAtOf(message: GmailMessage, parsed?: Pick<ParsedTransaction, "date" | "time">): string | null {
+  return (parsed?.time ? karachiInstant(parsed.date, parsed.time) : null) ?? receivedAtOf(message).receivedAt ?? null;
+}
+
 /** The client always reports a logo (id or null); null is stored as '' = "checked, none" so catch-up never refetches it. */
 export function capturedLogo(message: GmailMessage): string | null {
   return message.logoFileId === undefined ? null : message.logoFileId ?? "";
@@ -76,6 +81,7 @@ export function buildCommittedRow(message: GmailMessage, category: string, parse
   return {
     amount: parsed.direction === "out" ? -parsed.amountCents : parsed.amountCents,
     date: parsed.date,
+    occurredAt: occurredAtOf(message, parsed),
     vendorRaw: parsed.vendorRaw,
     vendorNormalized: normalize(parsed.vendorRaw),
     category,
@@ -109,6 +115,7 @@ function buildQuarantinedRow(message: GmailMessage, reason: string, hint?: Quara
   return {
     amount: 0,
     date,
+    occurredAt: occurredAtOf(message),
     vendorRaw,
     vendorNormalized: normalize(vendorRaw),
     category: "Uncategorized",

@@ -70,7 +70,7 @@ describe("bill paid parsing", () => {
     ["Federal Board of Revenue", "FBR", "Uncategorized"],
   ])("biller %s becomes vendor %s, category %s, money out", (biller, vendor, category) => {
     const parsed = parseNayaPayEmail(mail(`You paid your ${biller} bill for the month ✅`, billBody(biller, "5,890")));
-    expect(parsed).toEqual({ confidence: "high", kind: "bill_paid", direction: "out", amountCents: 589000, vendorRaw: vendor, date: "2026-11-17" });
+    expect(parsed).toEqual({ confidence: "high", kind: "bill_paid", direction: "out", amountCents: 589000, vendorRaw: vendor, date: "2026-11-17", time: "11:03" });
     if (parsed.confidence === "high") expect(defaultCategoryFor(parsed)).toBe(category);
   });
 
@@ -100,7 +100,7 @@ describe("bill paid parsing", () => {
 describe("traffic challan parsing", () => {
   test("the Transaction Amount label and Total Amount give the amount; the vendor is Traffic challan; category Transport", () => {
     const parsed = parseNayaPayEmail(fixture("challan"));
-    expect(parsed).toEqual({ confidence: "high", kind: "bill_paid", direction: "out", amountCents: 201500, vendorRaw: "Traffic challan", date: "2026-08-05" });
+    expect(parsed).toEqual({ confidence: "high", kind: "bill_paid", direction: "out", amountCents: 201500, vendorRaw: "Traffic challan", date: "2026-08-05", time: "14:00" });
     if (parsed.confidence === "high") expect(defaultCategoryFor(parsed)).toBe("Transport");
   });
 
@@ -119,7 +119,7 @@ describe("traffic challan parsing", () => {
 describe("refund parsing", () => {
   test("a refund that states Total Amount Refunded is money in for that amount, vendor Refund: <merchant>", () => {
     const parsed = parseNayaPayEmail(fixture("refund"));
-    expect(parsed).toEqual({ confidence: "high", kind: "refund", direction: "in", amountCents: 522900, vendorRaw: "Refund: ALFA PAYMENT GATEWAY", date: "2026-02-10" });
+    expect(parsed).toEqual({ confidence: "high", kind: "refund", direction: "in", amountCents: 522900, vendorRaw: "Refund: ALFA PAYMENT GATEWAY", date: "2026-02-10", time: "17:06" });
     if (parsed.confidence === "high") expect(defaultCategoryFor(parsed)).toBe("Transfers");
   });
 

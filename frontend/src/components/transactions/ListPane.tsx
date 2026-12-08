@@ -1,6 +1,8 @@
 import { useMemo, useState, type KeyboardEvent, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import { categoryArt, monthName, shiftMonth } from "../dashboard/model";
+import { CatIcon } from "../categories/icons";
+import { lookOf, useCategoryLooks } from "../categories/registry";
 import { Art } from "../draft";
 import { MerchantLogo } from "../MerchantLogo";
 import {
@@ -33,6 +35,7 @@ type Props = {
 };
 
 export function ListPane(p: Props) {
+  useCategoryLooks();
   const { monthRows, filtered, tokens, q } = p;
   const [focused, setFocused] = useState(false);
   const [idx, setIdx] = useState(-1);
@@ -174,7 +177,7 @@ function Row({ t, current, onSelect }: { t: Transaction; current: boolean; onSel
       <span className="tx-rart"><MerchantLogo fileId={t.logoFileId}><Art name={categoryArt(t.category)} /></MerchantLogo></span>
       <span className="tx-rm">
         <b>{nameOf(t)}</b>
-        <small style={{ ["--cc" as string]: catVar(t.category) }}>{t.category}</small>
+        <small className="tx-rcat" style={{ ["--cc" as string]: catVar(t.category) }}><CatIcon name={lookOf(t.category).icon} size={12} />{t.category}</small>
       </span>
       <span className="tx-rend">
         {needsReview(t) ? <><i className="tx-dot" aria-hidden="true" /><span className="tx-sr">Needs review</span></>

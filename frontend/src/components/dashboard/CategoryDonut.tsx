@@ -3,6 +3,8 @@ import type { Budget } from "../../types/transaction";
 import { formatCents } from "../../utils/money";
 import { rupees } from "./greetingText";
 import type { Month } from "./model";
+import { CatIcon } from "../categories/icons";
+import { lookOf, useCategoryLooks } from "../categories/registry";
 
 // Categories tab (decided 2026-11-26, round 12 C1): a compact donut of where the money went,
 // with a legend that carries each category's progress against its plan. Hovering or focusing a
@@ -14,6 +16,7 @@ const pct = (a: number, b: number) => Math.round((a / b) * 100);
 
 export function CategoryDonut({ data, budgets, budgetsStatus }: { data: Month; budgets: Budget[]; budgetsStatus: "loading" | "error" | "ready" }) {
   const [hi, setHi] = useState<number | null>(null);
+  useCategoryLooks();
   const cats = [...data.byCategory].filter((c) => c.totalCents > 0).sort((a, b) => b.totalCents - a.totalCents);
   const total = cats.reduce((n, c) => n + c.totalCents, 0);
   const planOf = (category: string) => budgets.find((b) => b.category === category)?.limitAmount ?? null;
@@ -28,7 +31,8 @@ export function CategoryDonut({ data, budgets, budgetsStatus }: { data: Month; b
     at += len;
     return s;
   });
-  const color = (i: number) => `var(--nd-c${(i % 7) + 1})`;
+  // Built-in and custom categories keep their own colour; older free-text ones take the next colour in turn.
+  const color = (i: number) => { const look = lookOf(cats[i].category); return look.known ? `var(--nd-${look.color})` : `var(--nd-c${(i % 7) + 1})`; };
   const focused = hi === null ? null : cats[hi];
   const focusedPlan = focused ? planOf(focused.category) : null;
   const planNote = budgetsStatus === "error" ? "plans unavailable" : budgetsStatus === "loading" ? "loading plans…" : overCount ? `${overCount} ${overCount === 1 ? "category" : "categories"} over plan` : budgets.length ? "all within plan" : "no plans set";
@@ -82,7 +86,7 @@ export function CategoryDonut({ data, budgets, budgetsStatus }: { data: Month; b
                 onFocus={() => setHi(i)}
                 onBlur={() => setHi(null)}
               >
-                <span className="nd-dot" />
+                {lookOf(c.category).custom ? <span className="nd-dot nd-dot-i"><CatIcon name={lookOf(c.category).icon} size={14} /></span> : <span className="nd-dot" />}
                 <b>{c.category}</b>
                 <span className="nd-lg-amt">{formatCents(c.totalCents)}</span>
                 {p !== null && <span className="nd-mini" style={{ "--p": Math.min(100, pct(c.totalCents, p)) } as CSSProperties}><i /></span>}

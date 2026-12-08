@@ -3,6 +3,7 @@ import type { Budget, Transaction } from "../../types/transaction";
 import { maskAccountNumbers } from "../../utils/mask";
 import { firstName, helloFor, type Greeting } from "../dashboard/greetingText";
 import { monthName, monthlyBudgets } from "../dashboard/model";
+import { customNames, lookOf } from "../categories/registry";
 
 // Pure helpers for the Transactions page (T5 "Split + context"). No React in here.
 
@@ -14,7 +15,10 @@ export const flagged = (t: Transaction) => needsReview(t) || isDup(t);
 // Counted rows are in the totals. Rows waiting on a decision (review, possible duplicate) are shown but held out.
 export const counted = (t: Transaction) => live(t) && t.reviewStatus === "committed" && !isDup(t);
 export const monthOf = (t: Transaction) => t.date.slice(0, 7);
-export const byNewest = (a: Transaction, b: Transaction) => b.date.localeCompare(a.date) || b.id - a.id;
+// Within a day: the real time when known (timed rows before untimed ones), then save order.
+const timeOf = (t: Transaction) => t.occurredAt ?? "";
+export const byNewest = (a: Transaction, b: Transaction) => b.date.localeCompare(a.date) || timeOf(b).localeCompare(timeOf(a)) || b.id - a.id;
+export const byOldest = (a: Transaction, b: Transaction) => -byNewest(a, b);
 
 // Statement descriptions can carry account numbers: masked everywhere this page shows a name.
 export const nameOf = (t: Transaction) => (t.source === "statement_import" ? maskAccountNumbers(t.vendorRaw) : t.vendorRaw);
@@ -39,7 +43,7 @@ export const SOURCE_LABEL: Record<Transaction["source"], string> = {
   manual_missed: "Typed by you",
 };
 
-type Provenance = { quarantineReason?: string; subject?: string; bodyExcerpt?: string; fileRef?: string; rowIndex?: number };
+type Provenance = { quarantineReason?: string; subject?: string; bodyExcerpt?: string; fileRef?: string; rowIndex?: number; kind?: string };
 export function parseProvenance(raw: string): Provenance | null {
   try {
     const value = JSON.parse(raw);
@@ -95,20 +99,15 @@ export function spendByMonth(rows: Transaction[]): Record<string, number> {
 }
 
 /* ---------- categories ---------- */
+/** The built-ins, then the user's own (oldest first), then any older free-text category found in the data. */
 export function categoryList(all: Transaction[]): string[] {
-  const extra = [...new Set(all.map((t) => t.category))].filter((c) => c && !CANONICAL_CATEGORIES.includes(c)).sort((a, b) => a.localeCompare(b));
-  return [...CANONICAL_CATEGORIES, ...extra];
+  const own = customNames();
+  const known = new Set([...CANONICAL_CATEGORIES, ...own].map((c) => c.toLowerCase()));
+  const extra = [...new Set(all.map((t) => t.category))].filter((c) => c && !known.has(c.toLowerCase())).sort((a, b) => a.localeCompare(b));
+  return [...CANONICAL_CATEGORIES, ...own, ...extra];
 }
-const COLOR_OF: Record<string, number> = { "Food & Dining": 1, Transfers: 2, Health: 3, Transport: 4, Uncategorized: 5, Groceries: 6, Utilities: 7 };
-export function catVar(category: string): string {
-  let n = COLOR_OF[category];
-  if (!n) {
-    let h = 0;
-    for (const ch of category) h = (h * 31 + ch.charCodeAt(0)) % 997;
-    n = (h % 4) + 1; // custom categories borrow the bright colours
-  }
-  return `var(--nd-c${n})`;
-}
+/** The category's colour as a CSS variable. Built-ins and custom categories have their own; older free text keeps its name-based colour. */
+export const catVar = (category: string): string => `var(--nd-${lookOf(category).color})`;
 
 /* ---------- the header sentence ---------- */
 export function sentence(hour: number, displayName: string | null | undefined, say: { pre: string; fx: string; post: string; emoji: string }): Greeting {
@@ -199,10 +198,10 @@ export function recentCategories(rows: Transaction[], exceptId?: number, n = 3):
 export function merchantContext(t: Transaction, rows: Transaction[]) {
   const same = rows.filter((x) => x.vendorNormalized === t.vendorNormalized && live(x));
   const ym = monthOf(t);
-  const inMonth = same.filter((x) => monthOf(x) === ym).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const inMonth = same.filter((x) => monthOf(x) === ym).sort(byOldest);
   const cnt = inMonth.filter(counted);
   const total = cnt.reduce((n, x) => n + Math.abs(x.amount), 0);
-  const hist = [...same].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const hist = [...same].sort(byOldest);
   const idx = hist.findIndex((x) => x.id === t.id);
   const end = idx >= hist.length - 8 ? hist.length : idx + 1;
   const bars = hist.slice(Math.max(0, end - 8), end);

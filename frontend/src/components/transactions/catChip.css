@@ -11,3 +11,8 @@
 :is(.tx, .lt) .tx-chip.tx-cl-all svg { flex: none; transition: transform 200ms var(--ease-out); }
 :is(.tx, .lt) .tx-chip.tx-cl-all[aria-expanded="true"] svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { :is(.tx, .lt) .tx-chip, :is(.tx, .lt) .tx-chip.tx-cl-all svg { transition: none; } :is(.tx, .lt) .tx-chip:active { transform: none; } }
+/* The chip's icon sits in a tinted disc in the category's colour (the dot it replaced was 9px). */
+:is(.tx, .lt) .tx-chip i { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: -4px; color: var(--cc, var(--nd-c3)); background: color-mix(in oklab, var(--cc, var(--nd-c3)) 16%, var(--surface)); }
+:is(.tx, .lt) .tx-chip[aria-pressed="true"] i { background: color-mix(in oklab, var(--cc, var(--nd-c3)) 22%, var(--chip-on)); }
+/* "+ New category": dashed like "All categories". */
+:is(.tx, .lt) .tx-chip.tx-cl-new { gap: 6px; padding: 0 14px 0 10px; border-style: dashed; color: var(--muted); font-weight: 600; }

@@ -20,9 +20,11 @@ type Props = {
   /** How "All categories" opens: inline under the label, or as a drop-down over the surrounding card. */
   expandAs?: "inline" | "popover";
   onPick: (category: string) => void;
+  /** Adds a dashed "+ New category" chip (and offers to create what was searched for). The text typed so far is passed along. */
+  onNew?: (suggest?: string) => void;
 };
 
-export function CategoryList({ current, rows, exceptId, categories, disabled, autoFocus, label = "Category choices", lead, expandAs = "inline", onPick }: Props) {
+export function CategoryList({ current, rows, exceptId, categories, disabled, autoFocus, label = "Category choices", lead, expandAs = "inline", onPick, onNew }: Props) {
   const [q, setQ] = useState("");
   const [all, setAll] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -77,8 +79,14 @@ export function CategoryList({ current, rows, exceptId, categories, disabled, au
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
             </button>
           )}
+          {onNew && <NewChip onClick={() => onNew(term ? q.trim() : undefined)} />}
         </div>
-      ) : <p className="tx-none">No category called “{q.trim()}”.</p>}
+      ) : (
+        <div>
+          <p className="tx-none">No category called “{q.trim()}”.</p>
+          {onNew && <div className="tx-pchips" style={{ marginTop: 8 }}><NewChip label={`Create “${q.trim()}”`} onClick={() => onNew(q.trim())} /></div>}
+        </div>
+      )}
       {popOpen && (
         <div className="tx-cl-pop" role="dialog" aria-label="All categories">
           <div className="tx-cl-pop-h">
@@ -89,5 +97,15 @@ export function CategoryList({ current, rows, exceptId, categories, disabled, au
         </div>
       )}
     </div>
+  );
+}
+
+/** The dashed "+ New category" chip: opens the inline name, icon and colour form. */
+function NewChip({ onClick, label = "New category" }: { onClick: () => void; label?: string }) {
+  return (
+    <button type="button" className="tx-chip tx-cl-new" onClick={onClick}>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
+      {label}
+    </button>
   );
 }

@@ -1,4 +1,4 @@
-import { CANONICAL_CATEGORIES } from "../../../shared/categories";
+import { CANONICAL_CATEGORIES, canRemember } from "../../../shared/categories";
 import { and, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { categoryRules } from "../db/schema";
@@ -31,10 +31,11 @@ export async function categorize(
   defaultCategory?: string
 ): Promise<string> {
   const normalized = normalize(vendorNormalized);
-  const [rule] = await db
+  // An email sender is never a payee, so no rule applies to it (see canRemember).
+  const [rule] = canRemember(normalized) ? await db
     .select()
     .from(categoryRules)
-    .where(and(eq(categoryRules.userId, userId), eq(categoryRules.vendorNormalized, normalized)));
+    .where(and(eq(categoryRules.userId, userId), eq(categoryRules.vendorNormalized, normalized))) : [];
 
   return rule?.category ?? defaultCategory ?? classifyByKeyword(normalized) ?? UNCATEGORIZED;
 }
@@ -46,6 +47,7 @@ export async function correctCategory(
   userId: number
 ): Promise<void> {
   const normalized = normalize(vendorNormalized);
+  if (!canRemember(normalized)) return; // an unreadable email's sender is not a payee to remember
   const [existing] = await db
     .select()
     .from(categoryRules)

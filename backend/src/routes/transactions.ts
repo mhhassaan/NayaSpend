@@ -5,7 +5,8 @@ import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { requireAuth, type AuthUser } from "../middleware/auth";
 import { transactions } from "../db/schema";
-import { categorize, correctCategory, normalize } from "../services/categorizationEngine";
+import { categorize, normalize } from "../services/categorizationEngine";
+import { earlierCount, recategorize, resolveCategory, undoRecategorize } from "../services/categories";
 import { runDedupCheck } from "../services/dedupEngine";
 
 const RESOLVE_REVIEW_ACTIONS = ["commit", "reject"] as const;
@@ -93,7 +94,7 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
           reviewStatus ? eq(transactions.reviewStatus, reviewStatus) : undefined
         )
       )
-      .orderBy(desc(transactions.date));
+      .orderBy(desc(transactions.date), desc(transactions.occurredAt), desc(transactions.id));
 
     return c.json(rows.map(row => c.env.DEEPSEEK_API_KEY?.trim() ? row : { ...row, suggestion: null }));
   })
@@ -183,30 +184,70 @@ export const transactionsRoutes = new Hono<{ Bindings: Env; Variables: { user: A
     const [updated] = await db.select().from(transactions).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
     return c.json(updated);
   })
+  .get("/:id/earlier-count", async (c) => {
+    // Read-only: how many other payments to this payee would move if the user picked `category` and chose "Always".
+    const id = Number(c.req.param("id"));
+    const db = drizzle(c.env.DB);
+    const userId = c.get("user").id;
+    const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.id, id)));
+    if (!row) return legacyError(c, "not found", 404);
+    const category = c.req.query("category")?.trim();
+    if (!category) return legacyError(c, "category must be a non-empty string", 400);
+    return c.json({ count: await earlierCount(db, userId, row.vendorNormalized, category, row.id) });
+  })
   .patch("/:id/category", async (c) => {
     const id = Number(c.req.param("id"));
     const db = drizzle(c.env.DB);
-    const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
+    const userId = c.get("user").id;
+    const [row] = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.id, id)));
 
     if (!row) {
       return legacyError(c, "not found", 404);
     }
 
-    let body: { category?: unknown };
+    let body: { category?: unknown; remember?: unknown; applyToPast?: unknown };
     try {
       body = requireObject(await c.req.json());
     } catch {
       return legacyError(c, "Request body must be valid JSON", 400);
     }
-    const category = typeof body.category === "string" ? body.category.trim() : "";
-    if (!category) {
+    const asked = typeof body.category === "string" ? body.category.trim() : "";
+    if (!asked) {
       return legacyError(c, "category must be a non-empty string", 400);
     }
+    if ((body.remember !== undefined && typeof body.remember !== "boolean") || (body.applyToPast !== undefined && typeof body.applyToPast !== "boolean")) {
+      return legacyError(c, "remember and applyToPast must be true or false", 400);
+    }
+    const category = await resolveCategory(db, userId, asked);
+    if (!category) {
+      return legacyError(c, "That category isn't one of yours. Pick a built-in one or make your own first.", 400, "validation_failed", "Pick a category from the list.");
+    }
 
-    await db.update(transactions).set({ category, suggestion: null, suggestionStatus: "dismissed" }).where(and(eq(transactions.userId, c.get("user").id), eq(transactions.id, id)));
-    await correctCategory(db, row.vendorNormalized, category, c.get("user").id);
-
-    return c.json({ id, category });
+    // remember omitted = save the rule, as before this option existed, so older clients keep working.
+    const result = await recategorize(db, userId, { vendorNormalized: row.vendorNormalized, category, rowId: id, remember: body.remember !== false, applyToPast: body.applyToPast === true });
+    return c.json({ id, category, moved: result.moved, ids: result.ids, undo: result.undo });
+  })
+  .post("/undo-category", async (c) => {
+    // Puts back what one PATCH /:id/category (or a rule change) did, from the `undo` it returned.
+    let body: Record<string, unknown>;
+    try {
+      body = requireObject(await c.req.json());
+    } catch {
+      return legacyError(c, "Request body must be valid JSON", 400);
+    }
+    const text = (v: unknown) => (typeof v === "string" && v.trim() && v.length <= 60 ? v : null);
+    const rawChanges = Array.isArray(body.changes) ? body.changes : null;
+    const category = text(body.category);
+    const changes = rawChanges?.map((x) => (x && typeof x === "object" && Number.isSafeInteger((x as { id?: unknown }).id) && text((x as { category?: unknown }).category) ? { id: (x as { id: number }).id, category: (x as { category: string }).category } : null));
+    if (!category || !changes || changes.length > 5000 || changes.some((x) => !x)) return legacyError(c, "Send the undo you were given: category, changes and rule.", 400);
+    const rule = body.rule === null || body.rule === undefined ? null : (() => {
+      const r = body.rule as { vendor?: unknown; previous?: unknown };
+      const vendor = text(r.vendor);
+      return vendor && (r.previous === null || text(r.previous)) ? { vendor, previous: r.previous as string | null } : undefined;
+    })();
+    if (rule === undefined) return legacyError(c, "The rule in the undo is not valid.", 400);
+    const ids = await undoRecategorize(drizzle(c.env.DB), c.get("user").id, { category, changes: changes as { id: number; category: string }[], rule });
+    return c.json({ restored: ids.length, ids });
   })
   .post("/:id/resolve-review", async (c) => {
     const id = Number(c.req.param("id"));

@@ -24,6 +24,7 @@ import { authGoogleRoutes } from "./routes/authGoogle";
 import { accountRoutes } from "./routes/account";
 import { logosRoutes } from "./routes/logos";
 import { onboardingRoutes } from "./routes/onboarding";
+import { categoriesRoutes } from "./routes/categories";
 
 type Env = ConfigEnv & {
   DB: D1Database;
@@ -52,6 +53,7 @@ const app = new Hono<{ Bindings: Env }>()
   .use("*", globalAuthGate)
   .route("/transactions", transactionsRoutes)
   .route("/missed-transactions", missedTransactionsRoutes)
+  .route("/categories", categoriesRoutes)
   .route("/budgets", budgetsRoutes)
   .route("/bills", billsRoutes)
   .route("/subscriptions", subscriptionsRoutes)

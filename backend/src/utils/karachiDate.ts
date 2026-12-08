@@ -15,6 +15,13 @@ export function karachiDateFromInternalDate(internalDate: string | undefined): s
   return karachiDateFromMs(Number(internalDate));
 }
 
+/** The UTC instant (ISO) of a Karachi wall-clock date and "HH:MM" time, or null when either is not real. */
+export function karachiInstant(date: string, time: string): string | null {
+  const ms = Date.parse(`${date}T${time}:00Z`);
+  if (!/^\d{2}:\d{2}$/.test(time) || !Number.isFinite(ms)) return null;
+  return new Date(ms - KARACHI_OFFSET_MS).toISOString();
+}
+
 export function karachiToday(now = Date.now()): string {
   return karachiDateFromMs(now) ?? new Date(now).toISOString().slice(0, 10);
 }

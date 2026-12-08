@@ -16,6 +16,8 @@ export type ParsedTransaction = {
   amountCents: number;
   direction: "in" | "out";
   date: string;
+  /** The receipt's own Karachi wall-clock time, "HH:MM" (24h), when the email prints one. */
+  time?: string;
   vendorRaw: string;
   kind: NayaPayEmailKind;
 };
@@ -100,7 +102,7 @@ const NOT_THE_TRANSACTION = /(?:valid\s*(?:till|thru|through|until|upto|up to)|e
 const AMOUNT_ANCHOR = /AMOUNT DETAILS|\bAmount\s+(?:Paid|Sent|Received|Withdrawn)\b|\bTransaction Amount\b/i;
 const MAX_DAYS_FROM_RECEIVED = 3;
 
-type DateCandidate = { index: number; date: string; hasTime: boolean };
+type DateCandidate = { index: number; date: string; hasTime: boolean; time?: string };
 
 function isRealDate(year: number, month: number, day: number): string | null {
   const date = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -112,17 +114,30 @@ function monthNumber(word: string): number {
   return MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
 }
 
+/** "HH:MM" (24h) from a receipt's clock, e.g. 09:07 PM -> 21:07; undefined when absent or not a real time. */
+function clockTime(hour?: string, minute?: string, meridiem?: string): string | undefined {
+  if (hour === undefined || minute === undefined) return undefined;
+  let h = Number(hour);
+  const m = Number(minute);
+  if (meridiem) {
+    if (h < 1 || h > 12) return undefined;
+    h = (h % 12) + (/p/i.test(meridiem) ? 12 : 0);
+  }
+  if (h > 23 || m > 59) return undefined;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
 function dateCandidates(body: string): { candidates: DateCandidate[]; impossible: string | null } {
   const candidates: DateCandidate[] = [];
   let impossible: string | null = null;
-  const add = (match: RegExpExecArray, day: string, month: string, year: string, hour?: string) => {
+  const add = (match: RegExpExecArray, day: string, month: string, year: string, hour?: string, minute?: string, meridiem?: string) => {
     if (NOT_THE_TRANSACTION.test(body.slice(Math.max(0, match.index - 32), match.index))) return;
     const date = isRealDate(Number(year), monthNumber(month), Number(day));
-    if (date) candidates.push({ index: match.index, date, hasTime: hour !== undefined });
+    if (date) candidates.push({ index: match.index, date, hasTime: hour !== undefined, time: clockTime(hour, minute, meridiem) });
     else impossible ??= `${day} ${month} ${year}`;
   };
-  for (const m of body.matchAll(DAY_FIRST)) add(m, m[1], m[2], m[3], m[4]);
-  for (const m of body.matchAll(MONTH_FIRST)) add(m, m[2], m[1], m[3], m[4]);
+  for (const m of body.matchAll(DAY_FIRST)) add(m, m[1], m[2], m[3], m[4], m[5], m[6]);
+  for (const m of body.matchAll(MONTH_FIRST)) add(m, m[2], m[1], m[3], m[4], m[5], m[6]);
   for (const m of body.matchAll(/\bon\s+(\d{4})-(\d{2})-(\d{2})\b/gi)) {
     const date = isRealDate(Number(m[1]), Number(m[2]), Number(m[3]));
     if (date) candidates.push({ index: m.index ?? 0, date, hasTime: false });
@@ -132,6 +147,11 @@ function dateCandidates(body: string): { candidates: DateCandidate[]; impossible
   return { candidates, impossible };
 }
 
+/** The receipt's printed clock ("HH:MM", Karachi) for a known date, from any text that holds the stamp (e.g. a stored excerpt). */
+export function receiptClock(text: string, date: string): string | undefined {
+  return dateCandidates(text).candidates.find((c) => c.date === date && c.time)?.time;
+}
+
 /**
  * The transaction date: the receipt's own stamp (already Karachi local time, so
  * its calendar date is kept as is), anchored to the transaction block (the
@@ -139,7 +159,7 @@ function dateCandidates(body: string): { candidates: DateCandidate[]; impossible
  * date) and sanity-checked against when Gmail received the mail. With no date in
  * the body at all it falls back to the Karachi date of the receive time.
  */
-function extractDate(email: GmailMessage): { date: string } | { reason: string } {
+function extractDate(email: GmailMessage): { date: string; time?: string } | { reason: string } {
   const received = karachiDateFromInternalDate(email.internalDate);
   const { candidates, impossible } = dateCandidates(email.bodyText);
   if (candidates.length === 0) {
@@ -154,7 +174,7 @@ function extractDate(email: GmailMessage): { date: string } | { reason: string }
   if (received && daysBetween(chosen.date, received) > MAX_DAYS_FROM_RECEIVED) {
     return { reason: `The date in the email (${chosen.date}) is far from when it was received (${received}). Check the receipt and enter the purchase date.` };
   }
-  return { date: chosen.date };
+  return { date: chosen.date, ...(chosen.time ? { time: chosen.time } : {}) };
 }
 
 const AMOUNT_LABEL: Record<NayaPayEmailKind, string> = {
@@ -324,7 +344,7 @@ function parseRefund(email: GmailMessage): ParsedEmailResult {
   const cents = centsOf(amount);
   if (cents === null || cents <= 0) return { confidence: "low", reason: REFUND_NO_AMOUNT, hint };
   if ("reason" in date) return { confidence: "low", reason: date.reason, hint };
-  return { confidence: "high", kind: "refund", amountCents: cents, direction: "in", date: date.date, vendorRaw };
+  return { confidence: "high", kind: "refund", amountCents: cents, direction: "in", date: date.date, ...("time" in date && date.time ? { time: date.time } : {}), vendorRaw };
 }
 
 export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
@@ -350,5 +370,5 @@ export function parseNayaPayEmail(email: GmailMessage): ParsedEmailResult {
 
   const date = extractDate(email);
   if ("reason" in date) return { confidence: "low", reason: date.reason };
-  return { confidence: "high", kind, amountCents: amount.cents, direction: kind === "got" || kind === "reversal" ? "in" : "out", date: date.date, vendorRaw };
+  return { confidence: "high", kind, amountCents: amount.cents, direction: kind === "got" || kind === "reversal" ? "in" : "out", date: date.date, ...("time" in date && date.time ? { time: date.time } : {}), vendorRaw };
 }

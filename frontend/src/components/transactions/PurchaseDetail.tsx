@@ -6,7 +6,9 @@ import { categoryArt, monthName } from "../dashboard/model";
 import { maskAccountNumbers } from "../../utils/mask";
 import type { Budget, Transaction } from "../../types/transaction";
 import type { TransactionActions } from "./useTransactionActions";
-import { CategoryList } from "./CategoryList";
+import { CategoryChooser } from "../categories/CategoryChooser";
+import { CatIcon } from "../categories/icons";
+import { lookOf, useCategoryLooks } from "../categories/registry";
 import { useSessionUser } from "../../lib/session";
 import {
   catVar, categoryContext, dirOf, dshort, flagged, gmailLink, mailboxOf, MINUS, merchantContext, monthOf, nameOf, parseProvenance, plural, rs, rsWhole, signed, SOURCE_LABEL, weekday,
@@ -28,6 +30,7 @@ type Props = {
 };
 
 export function PurchaseDetail({ t, rows, categories, budgets, actions, onJump, onReview }: Props) {
+  useCategoryLooks();
   const dir = dirOf(t.amount);
   const prov = parseProvenance(t.provenance);
   const [tick, setTick] = useState(false);
@@ -95,19 +98,12 @@ export function PurchaseDetail({ t, rows, categories, budgets, actions, onJump, 
           aria-label={`Category: ${t.category}. Change`}
           onClick={() => setPicking((o) => !o)}
         >
-          <i /><span>{t.category}</span>
+          <i aria-hidden="true"><CatIcon name={lookOf(t.category).icon} size={13} /></i><span>{t.category}</span>
           <svg className="tx-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
         </button>
         {picking && (
           <div id={`tx-pick-${t.id}`} className="tx-pick" onKeyDown={pickKeys}>
-            <CategoryList
-              current={t.category}
-              rows={rows}
-              exceptId={t.id}
-              categories={categories}
-              autoFocus
-              onPick={(c) => { setPicking(false); void actions.setCategory(t, c); }}
-            />
+            <CategoryChooser t={t} rows={rows} categories={categories} onClose={() => setPicking(false)} />
           </div>
         )}
         {catError && <p className="tx-err" role="alert">{catError} Your change was undone.</p>}

@@ -6,7 +6,7 @@ import { requireAuth, type AuthUser } from "../middleware/auth";
 import { AppError, legacyError, requestErrorHandler, requireObject } from "../errors";
 import {
   bills, budgets, captureRuns, cardAuthorizations, categoryRules, gmailCredentials,
-  notificationPreferences, sessions, subscriptions, transactions, users,
+  notificationPreferences, sessions, subscriptions, transactions, userCategories, users,
 } from "../db/schema";
 import { isStaleAuthError } from "../services/captureState";
 import { resetCaptureStateStatement } from "../services/captureReset";
@@ -200,6 +200,7 @@ export const accountRoutes = new Hono<{ Bindings: Env; Variables: { user: AuthUs
         db.delete(captureRuns).where(eq(captureRuns.userId, userId)),
         db.delete(gmailCredentials).where(eq(gmailCredentials.userId, userId)),
         db.delete(notificationPreferences).where(eq(notificationPreferences.userId, userId)),
+        db.delete(userCategories).where(eq(userCategories.userId, userId)),
       ]);
     } catch (err) {
       throw new AppError("internal_error", 500, "We couldn't delete your data. Nothing was removed; try again in a minute.", undefined, err instanceof Error ? err.message : "delete failed");
