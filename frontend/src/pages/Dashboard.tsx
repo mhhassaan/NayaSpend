@@ -24,7 +24,7 @@ import { DashboardFirstRun, LiveSkeleton } from "../components/onboarding/FirstR
 import { PageHint } from "../components/onboarding/PageHint";
 import { SetupTop } from "../components/onboarding/SetupTop";
 import { useSetup } from "../components/onboarding/useSetup";
-import { artSrc, currentMonth, monthlyBudgets, monthName, shiftMonth, type DetailTab } from "../components/dashboard/model";
+import { artSrc, currentMonth, dueThisMonth, monthlyBudgets, monthName, shiftMonth, type DetailTab } from "../components/dashboard/model";
 import "../components/dashboard/dashboard.css";
 import "../components/dashboard/calm-dashboard.css";
 import "../components/dashboard/month-dashboard.css";
@@ -94,7 +94,7 @@ export function Dashboard() {
   const summaries = m ? tabSummaries({ transactions, budgets, byCategory: m.byCategory, days: data.daily.data?.days, bills: data.bills.data }) : undefined;
   const hour = new Date().getHours();
   const greeting = m && !firstRun
-    ? greetingFor({ hour, displayName: user?.displayName, month: m.month, isCurrent: !!isCurrent, today: new Date().toISOString().slice(0, 10), spentCents: m.spentCents, budget, budgetSpent, bills: data.bills.data })
+    ? greetingFor({ hour, displayName: user?.displayName, month: m.month, isCurrent: !!isCurrent, today: new Date().toISOString().slice(0, 10), spentCents: m.spentCents, budget, budgetSpent, bills: data.bills.data, comingCents: dueThisMonth({ today: new Date().toISOString().slice(0, 10), month: m.month, bills: data.bills.data, subscriptions: data.subscriptions.data?.subscriptions }).totalCents })
     : null;
   const helloOnly = (() => { const h = helloFor(hour), n = firstName(user?.displayName); return `${h.lead}${n ? `, ${n}` : ""}${h.question ? "?" : "."}`; })();
   const budgetStatus = data.budgets.isPending ? "loading" : data.budgets.isError ? "error" : "ready";
@@ -126,6 +126,7 @@ export function Dashboard() {
           ready: data.monthQuery.isSuccess && data.budgets.isSuccess && data.bills.isSuccess && data.years.isSuccess && pendingQuery.isSuccess,
           gmailConnected,
           hasData: !!m && !firstRun,
+          firstRunCard: !!firstRun && !reading,
           review: pendingQuery.data ?? 0,
           budgets: data.budgets.data ?? [],
           bills: data.bills.data ?? [],
@@ -162,6 +163,9 @@ export function Dashboard() {
                   budgetSpent={budgetSpent}
                   budgetStatus={budgetStatus}
                   bills={data.bills.data}
+                  subscriptions={data.subscriptions.data?.subscriptions}
+                  previousDays={data.previousDaily.data?.days}
+                  previousLoading={data.previousDaily.isPending}
                   billsStatus={billsStatus}
                   review={pendingQuery.data ?? 0}
                   updating={data.monthQuery.isPlaceholderData}

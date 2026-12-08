@@ -5,6 +5,12 @@ const base = { hour: 19, displayName: "Hassaan Ahmed", month: "2026-11", isCurre
 const sentence = (g: ReturnType<typeof greetingFor>) => `${g.hello} ${g.pre}${g.fx}${g.post}`;
 
 describe("greeting", () => {
+  test("the current month's left is after bills still due, like the stat section", () => {
+    const bills = [{ id: 1, vendor: "K-Electric", expectedAmount: 1050000, expectedInterval: "monthly", nextDueDate: "2026-11-28", lastReminderSentForDueDate: null }];
+    expect(greetingFor({ ...base, budgetSpent: 4000000, today: "2026-11-20", bills }).fx).toBe("Rs. 25,500 left");
+    expect(greetingFor({ ...base, budgetSpent: 4000000, today: "2026-11-20", comingCents: 3000000 }).fx).toBe("Rs. 6,000 left");
+    expect(greetingFor({ ...base, budgetSpent: 4000000, today: "2026-11-20", comingCents: 4000000 }).fx).toBe("Rs. 4,000 over");
+  });
   test("hello follows the hour and uses the first name", () => {
     expect(helloFor(2)).toEqual({ lead: "Still up", question: true });
     expect(helloFor(9).lead).toBe("Good morning");

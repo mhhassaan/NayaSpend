@@ -1,7 +1,7 @@
 /* Terms of Service and Privacy Policy. Light-only like the landing and login: every colour is set here, so the
    OS scheme and html[data-mode="dark"] never reach it. Every rule is scoped under .legal-page. */
 html.legal-html{background:#fcf9fb;color-scheme:light}
-@media(prefers-reduced-motion:no-preference){html.legal-html{scroll-behavior:smooth}}
+/* smooth scrolling comes from Lenis (useLenis), as on the landing; CSS smooth scroll would fight it */
 .legal-page{--ease-out:cubic-bezier(.23,1,.32,1);--ink:#381d2a;--bg:#fcf9fb;--surface:#fff;--line:#e6dde2;--muted:#5a4650;--orange:#ff5018;--soft:#f4eef2;--tint:#ffe6dc;--accent-text:#b8360c;
   position:relative;isolation:isolate;min-height:100dvh;display:flex;flex-direction:column;overflow-x:clip;background:var(--bg);color:var(--ink);color-scheme:light;
   font:17px/1.6 'DM Sans',system-ui,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
@@ -25,14 +25,28 @@ html.legal-html{background:#fcf9fb;color-scheme:light}
 /* header: the landing's glass bar */
 .legal-page .hdr{position:relative;z-index:30;padding-top:env(safe-area-inset-top,0px);background:color-mix(in srgb,var(--bg) 78%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
 .legal-page .nav{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:64px}
-.legal-page .brand{display:flex;align-items:center;gap:10px;min-height:44px;font:700 20px Poppins,system-ui,sans-serif;letter-spacing:-.04em;transition:transform 160ms var(--ease-out)}
+.legal-page .brand{display:flex;align-items:center;gap:10px;min-height:44px;font:500 20px Poppins,system-ui,sans-serif;letter-spacing:-.04em;transition:transform 160ms var(--ease-out)}
 .legal-page .brand svg{width:32px;height:32px;display:block}
 .legal-page .brand:active{transform:scale(.97)}
-.legal-page .nav-r{display:flex;align-items:center;gap:6px}
-.legal-page .nav-r a:not(.sbtn){min-height:44px;display:inline-flex;align-items:center;padding:0 14px;border-radius:99px;font-size:15px;color:var(--muted);transition:transform 160ms var(--ease-out),background-color 160ms ease,color 160ms ease}
-.legal-page .nav-r a:not(.sbtn)[aria-current=page]{color:var(--ink);font-weight:600;background:var(--soft)}
-.legal-page .nav-r a:active{transform:scale(.97)}
-@media(hover:hover) and (pointer:fine){.legal-page .nav-r a:not(.sbtn):hover{background:var(--soft);color:var(--ink)}}
+/* nav: same as the landing header (V1): quiet text links with a drawn underline, Log in, a slim Start free.
+   The current page keeps its underline. Logo: slice settles in on load, mark tilts on hover. */
+.legal-page .nav-r{display:flex;align-items:center;gap:22px}
+.legal-page .tl{position:relative;display:inline-flex;align-items:center;min-height:44px;padding:0 4px;white-space:nowrap;font-size:15px;font-weight:500;color:var(--ink);transition:transform 160ms var(--ease-out)}
+.legal-page .tl:after{content:"";position:absolute;left:4px;right:4px;bottom:9px;height:1.5px;background:currentColor;transform:scaleX(0);transform-origin:left;transition:transform 260ms var(--ease-out)}
+.legal-page .tl:active{transform:scale(.97)}
+.legal-page .tl:focus-visible:after,.legal-page .tl[aria-current=page]:after{transform:scaleX(1)}
+.legal-page .tl[aria-current=page]:after{background:#ff5018;height:2px}
+.legal-page .nav-r .sbtn{margin-left:6px}
+@media(pointer:fine){.legal-page .nav-r .sbtn{min-height:38px;padding:0 18px;font-size:14px}}
+.legal-page .brand-mark{display:block;width:32px;height:32px;transition:transform 420ms var(--ease-out)}
+.legal-page .brand-mark svg{overflow:visible}
+.legal-page .brand-mark path:nth-child(2){transform-box:fill-box;transform-origin:0 100%;transition:transform 420ms var(--ease-out);animation:lg-slice 700ms var(--ease-out) 250ms backwards}
+@keyframes lg-slice{from{transform:translate(5px,-5px) rotate(18deg);opacity:0}to{transform:none;opacity:1}}
+@media(hover:hover) and (pointer:fine){
+  .legal-page .tl:hover:after{transform:scaleX(1)}
+  .legal-page .brand:hover .brand-mark{transform:rotate(-10deg) scale(1.06)}
+  .legal-page .brand:hover .brand-mark path:nth-child(2){transform:translate(2px,-2px)}
+}
 
 /* title */
 .legal-page main{position:relative;z-index:1;flex:1}
@@ -96,7 +110,8 @@ html.legal-html{background:#fcf9fb;color-scheme:light}
   .legal-page .lg-foot .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}
   .legal-page .lg-fbrand{grid-column:1/-1}
 }
-@media(max-width:720px){.legal-page .nav-r a:not(.sbtn){display:none}}
+@media(max-width:720px){.legal-page .tl{display:none}}
+@media(max-width:420px){.legal-page .nav-r{gap:2px}.legal-page .nav-r .sbtn{margin-left:0}}
 @media(max-width:600px){
   .legal-page .wrap{padding:0 max(20px,env(safe-area-inset-right,0px)) 0 max(20px,env(safe-area-inset-left,0px))}
   .legal-page .brand{font-size:18px}
@@ -107,7 +122,7 @@ html.legal-html{background:#fcf9fb;color-scheme:light}
   .legal-page .lg-sec h2 .num{margin-top:2px}
 }
 @media(prefers-reduced-motion:reduce){
-  .legal-page .brand,.legal-page .nav-r a,.legal-page .lg-toc a,.legal-page .fl{transition:none}
+  .legal-page .brand,.legal-page .nav-r a,.legal-page .lg-toc a,.legal-page .fl,.legal-page .tl:after,.legal-page .brand-mark,.legal-page .brand-mark path{transition:none;animation:none}
   .legal-page .brand:active,.legal-page .nav-r a:active,.legal-page .lg-toc a:active,.legal-page .fl:active{transform:none}
 }
 @media print{

@@ -57,13 +57,15 @@
 .login-act { margin-top: 22px; }
 .login-act .sbtn { display: flex; width: 100%; min-height: 56px; font-size: 17px; }
 
-/* Error states: solid white, a tone bar, and the button right below is the way forward. */
+/* Error states: a softly tinted, fully rounded card (never a coloured side bar), with a small tone dot
+   before the title. The button right below is the way forward. */
 .login-alert {
   --tone: #b4343c;
-  margin: 0 0 16px; padding: 12px 14px 12px 16px; border-radius: 12px;
-  background: #fff; border: 1px solid #e6dde2; border-left: 4px solid var(--tone);
+  margin: 0 0 16px; padding: 12px 16px; border-radius: 14px;
+  background: color-mix(in srgb, var(--tone) 7%, #fff); border: 1px solid color-mix(in srgb, var(--tone) 22%, #fff);
   animation: login-in 280ms var(--ease-out) both;
 }
+.login-alert h2::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 0; border-radius: 50%; background: var(--tone); vertical-align: .12em; }
 .login-alert[data-kind="session"] { --tone: #ff5018; }
 .login-alert[data-kind="denied"] { --tone: #9048c4; }
 .login-alert[data-kind="wait"] { --tone: #a86a0b; }

@@ -8,4 +8,5 @@ You have spent {{{SUMMARY}}} on {{{CATEGORY}}} this month. {{{REMAINING_TEXT}}}
 
 Review budgets: {{{APP_URL}}}/budgets
 
-Manage email settings: {{{APP_URL}}}/account
+You get this because alerts are on in NayaSpend. Change them in Account: {{{APP_URL}}}/account
+NayaSpend is independent and not affiliated with NayaPay.

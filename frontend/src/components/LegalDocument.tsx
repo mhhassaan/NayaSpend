@@ -1,8 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { useReducedMotion } from "motion/react";
 import { SpecularButton } from "./landing/SpecularButton";
 import { LogoMark } from "./landing/primitives";
 import { THEME_COLOR, setThemeColor } from "../lib/display";
+import { useLenis } from "./landing/useLenis";
+import { useSignedIn } from "../lib/useSignedIn";
 import "./LegalDocument.css";
 
 interface LegalSection {
@@ -48,6 +51,25 @@ export function LegalDocument({ title, lead, sections, updated }: {
   const ids = sections.map((s) => s.id);
   const active = useActiveSection(ids);
   const list = useRef<HTMLOListElement>(null);
+  const reduce = !!useReducedMotion();
+  // Same smooth wheel scrolling as the landing. Sections carry scroll-margin-top (24px, 84px under the phone contents row), which Lenis honours.
+  const lenis = useLenis(reduce, 0);
+  const signedIn = useSignedIn();
+  // Contents links glide to their section (Lenis), landing below the sticky contents row on phones.
+  const glide = (e: MouseEvent<HTMLAnchorElement>, id: string) => {
+    const target = document.getElementById(id);
+    if (!lenis.current || !target || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    lenis.current.scrollTo(target);
+    history.replaceState(history.state, "", `#${id}`);
+  };
+  const { pathname, hash } = useLocation();
+  // Switching between Terms and Privacy starts the new page at the top, not where the last one was.
+  useLayoutEffect(() => {
+    if (hash) return;
+    if (lenis.current) lenis.current.scrollTo(0, { immediate: true, force: true });
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, [pathname, hash, lenis]);
   useLayoutEffect(() => {
     document.documentElement.classList.add("legal-html");
     setThemeColor(THEME_COLOR.public); // light-only, whatever the OS scheme
@@ -65,11 +87,11 @@ export function LegalDocument({ title, lead, sections, updated }: {
       <div className="aura" aria-hidden="true"><i /><i /><i /></div>
       <a href="#content" className="skip">Skip to content</a>
       <header className="hdr"><div className="wrap nav">
-        <Link className="brand" to="/welcome" aria-label="NayaSpend home"><LogoMark size={32} />NayaSpend</Link>
+        <Link className="brand" to="/welcome" aria-label="NayaSpend home"><span className="brand-mark"><LogoMark size={32} /></span>NayaSpend</Link>
         <nav className="nav-r" aria-label="Main navigation">
-          <NavLink to="/terms">Terms</NavLink>
-          <NavLink to="/privacy">Privacy</NavLink>
-          <SpecularButton href="/login">Sign in with Google</SpecularButton>
+          <NavLink className="tl" to="/terms">Terms</NavLink>
+          <NavLink className="tl" to="/privacy">Privacy</NavLink>
+          <SpecularButton href={signedIn ? "/" : "/login"}>{signedIn ? "Log in" : "Start free"}</SpecularButton>
         </nav>
       </div></header>
       <main id="content" tabIndex={-1}>
@@ -85,7 +107,7 @@ export function LegalDocument({ title, lead, sections, updated }: {
                 <strong className="lg-toc-h">On this page</strong>
                 <ol ref={list}>
                   {sections.map((s, i) => <li key={s.id}>
-                    <a href={`#${s.id}`} aria-current={active === s.id ? "true" : undefined}><span className="num" aria-hidden="true">{num(i)}</span>{s.title}</a>
+                    <a href={`#${s.id}`} onClick={(e) => glide(e, s.id)} aria-current={active === s.id ? "true" : undefined}><span className="num" aria-hidden="true">{num(i)}</span>{s.title}</a>
                   </li>)}
                 </ol>
               </nav>
@@ -110,7 +132,7 @@ export function LegalDocument({ title, lead, sections, updated }: {
             <ul><li><Link className="fl" to="/terms">Terms of Service</Link></li><li><Link className="fl" to="/privacy">Privacy Policy</Link></li></ul></nav>
           <nav className="lg-fcol" aria-labelledby="lf-proj"><h3 id="lf-proj">Project</h3>
             <ul><li><a className="fl" href={GITHUB} target="_blank" rel="noopener noreferrer">GitHub<NewTab /></a></li><li><a className="fl" href={`${GITHUB}/issues`} target="_blank" rel="noopener noreferrer">Contact<NewTab /></a></li></ul></nav>
-          <button className="fl" type="button" onClick={() => window.scrollTo({ top: 0 })}>Back to top<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" /></svg></button>
+          <button className="fl" type="button" onClick={() => (lenis.current ? lenis.current.scrollTo(0) : window.scrollTo({ top: 0 }))}>Back to top<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" /></svg></button>
         </div>
         <div className="lg-fine"><div className="wrap"><p>NayaSpend is independent and is not affiliated with NayaPay.</p><p>&copy; {new Date().getFullYear()} NayaSpend</p></div></div>
       </footer>

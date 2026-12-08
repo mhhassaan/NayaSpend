@@ -16,4 +16,5 @@ Open Capture Health: {{{APP_URL}}}/capture-health
 
 You get this operational email whatever the user's own notification settings are. It repeats at most once every 24 hours while the same problem continues.
 
-Manage email settings: {{{APP_URL}}}/account
+You get this because alerts are on in NayaSpend. Change them in Account: {{{APP_URL}}}/account
+NayaSpend is independent and not affiliated with NayaPay.

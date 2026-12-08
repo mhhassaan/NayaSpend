@@ -6,4 +6,5 @@ Good news: NayaSpend can read your Gmail again and new purchases are being captu
 
 Open Capture Health: {{{APP_URL}}}/capture-health
 
-Manage email settings: {{{APP_URL}}}/account
+You get this because alerts are on in NayaSpend. Change them in Account: {{{APP_URL}}}/account
+NayaSpend is independent and not affiliated with NayaPay.

@@ -12,7 +12,7 @@ vi.setSystemTime(new Date("2026-11-20T10:00:00"));
 afterAll(() => vi.useRealTimers());
 const month = currentMonth();
 const nextMonth = shiftMonth(month, 1);
-function setup(options: { empty?: boolean; fail?: boolean; pending?: boolean; auxiliaryFail?: boolean; review?: number } = {}) {
+function setup(options: { empty?: boolean; fail?: boolean; pending?: boolean; auxiliaryFail?: boolean; review?: number; limit?: number; noPlan?: boolean; bills?: object[] } = {}) {
   let fail = options.fail;
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
@@ -35,9 +35,9 @@ function setup(options: { empty?: boolean; fail?: boolean; pending?: boolean; au
     }
     if (url.pathname.endsWith("/daily")) return jsonResponse({ days: Array.from({ length: daysIn(month) }, (_, i) => ({ date: `${url.searchParams.get("month")}-${String(i + 1).padStart(2, "0")}`, spentCents: i === 0 ? 30000 : 0, receivedCents: 0, count: i === 0 ? 2 : 0 })) });
     if (url.pathname.endsWith("/years")) return jsonResponse({ years: options.empty ? [] : [{ year: month.slice(0, 4), spentCents: 30000, receivedCents: 60000 }] });
-    if (url.pathname.endsWith("/budgets")) return jsonResponse([{ id: 1, category: "Food & Dining", limitAmount: 25000, periodType: "monthly" }]);
+    if (url.pathname.endsWith("/budgets")) return jsonResponse(options.noPlan ? [] : [{ id: 1, category: "Food & Dining", limitAmount: options.limit ?? 25000, periodType: "monthly" }]);
     // due next month, so the greeting's "bill due soon" case never depends on today's date
-    if (url.pathname.endsWith("/bills")) return jsonResponse([{ id: 1, vendor: "Electricity", expectedAmount: 50000, nextDueDate: `${nextMonth}-28` }]);
+    if (url.pathname.endsWith("/bills")) return jsonResponse(options.bills ?? [{ id: 1, vendor: "Electricity", expectedAmount: 50000, nextDueDate: `${nextMonth}-28` }]);
     if (url.pathname.endsWith("/transactions")) {
       if (url.searchParams.get("reviewStatus") === "pending_review") return jsonResponse(Array.from({ length: options.review ?? 0 }, (_, i) => ({ id: 100 + i })));
       return jsonResponse(options.empty ? [] : [
@@ -123,14 +123,65 @@ describe("Dashboard", () => {
     await waitFor(() => expect(within(ruler).getByRole("option", { selected: true })).toHaveAccessibleName(new RegExp(`^${monthName(target)}`)));
     expect(screen.getByRole("button", { name: "Next month" })).toBeEnabled();
   });
-  test("summary card shows the plan, the next bill and four facts", async () => {
+  test("hero stats: three linked columns and a left-to-spend bar", async () => {
     setup();
     const card = await overview();
     expect(within(card).getByText(/Spent so far in/)).toBeInTheDocument();
-    expect(within(card).getByText("Left in plan").parentElement).toHaveTextContent("Rs. 50.00");
-    expect(within(card).getByText("Plan used").parentElement).toHaveTextContent("80%");
-    expect(within(card).getByText("Received").parentElement).toHaveTextContent("Rs. 300.00 kept");
-    expect(within(card).getByText(/Next bill:/)).toHaveTextContent("Electricity");
+    const spending = within(card).getByRole("link", { name: /Spending/ });
+    expect(spending).toHaveAttribute("href", "/transactions");
+    expect(spending).toHaveTextContent("Rs. 300");
+    expect(spending).toHaveTextContent("Rs. 50 left in your plan, before bills");
+    await waitFor(() => expect(spending).toHaveTextContent(/About the same as \w+ by day 20/));
+    const coming = within(card).getByRole("link", { name: /Coming up/ });
+    expect(coming).toHaveAttribute("href", "/bills");
+    expect(coming).toHaveTextContent("Nothing due before month end. Enjoy it.");
+    expect(coming).toHaveTextContent("Bills and subscriptions all settled");
+    const money = within(card).getByRole("link", { name: /Money in/ });
+    expect(money).toHaveAttribute("href", "/transactions");
+    expect(money).toHaveTextContent("Rs. 600");
+    expect(money).toHaveTextContent("Rs. 300 kept so far");
+    expect(money).toHaveTextContent("Counted from received payments");
+    const foot = within(card).getByRole("link", { name: /Left to spend after bills/ });
+    expect(foot).toHaveAttribute("href", "/budgets");
+    expect(foot).toHaveTextContent("Rs. 50");
+    expect(card.querySelector(".nd-ring")).toBeNull();
+    expect(within(card).queryByText(/Next bill:/)).not.toBeInTheDocument();
+    expect(within(card).queryByText("Plan used")).not.toBeInTheDocument();
+  });
+  test("bills and subscriptions still due come off the bar and show as coming up", async () => {
+    setup({ limit: 40000, bills: [{ id: 1, vendor: "Electricity", expectedAmount: 5000, nextDueDate: `${month}-28` }] });
+    const card = await overview();
+    const coming = within(card).getByRole("link", { name: /Coming up/ });
+    expect(coming).toHaveTextContent("Rs. 50");
+    expect(coming).toHaveTextContent("Electricity, Rs. 50 on 28 Nov");
+    expect(coming).toHaveTextContent("1 item before month end");
+    expect(within(card).getByRole("link", { name: /Left to spend after bills/ })).toHaveTextContent("Rs. 150");
+    expect(await screen.findByRole("heading", { level: 1, name: /Rs\. 150 left/ })).toBeInTheDocument();
+  });
+  test("over the plan reads calmly as over", async () => {
+    setup({ limit: 20000, bills: [{ id: 1, vendor: "Electricity", expectedAmount: 5000, nextDueDate: `${month}-28` }] });
+    const card = await overview();
+    expect(within(card).getByRole("link", { name: /Left to spend after bills/ })).toHaveTextContent("Rs. 50 over");
+  });
+  test("with no plan the bar asks for one, and the three columns still show", async () => {
+    setup({ noPlan: true });
+    const card = await overview();
+    const foot = within(card).getByRole("link", { name: /Left to spend/ });
+    expect(foot).toHaveAttribute("href", "/budgets");
+    expect(foot).toHaveTextContent("Set a plan to see it");
+    expect(within(card).getByRole("link", { name: /Spending/ })).toHaveTextContent("No plan set");
+    expect(within(card).getByRole("link", { name: /Coming up/ })).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: /Money in/ })).toBeInTheDocument();
+  });
+  test("a past month shows its final state with no coming up", async () => {
+    setup();
+    await overview();
+    const target = shiftMonth(month, -1);
+    await userEvent.click(await within(screen.getByRole("listbox", { name: "Month" })).findByRole("option", { name: new RegExp(`^${monthName(target)} ${target.slice(0, 4)}`) }));
+    await screen.findByText(`Spent in ${monthName(target)} ${target.slice(0, 4)}`);
+    const card = await overview();
+    expect(within(card).queryByRole("link", { name: /Coming up/ })).not.toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: /Left over/ })).toHaveTextContent("Rs. 50");
   });
   test("purchases awaiting review get one clear line in the card", async () => {
     setup({ review: 2 });
@@ -223,6 +274,6 @@ describe("Dashboard", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Days" }));
     expect(screen.getByRole("button", { name: "Retry day totals" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Bills" }));
-    expect(screen.getByRole("button", { name: "Retry bills" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Retry bills" }).length).toBeGreaterThan(0);
   });
 });

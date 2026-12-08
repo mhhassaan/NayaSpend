@@ -225,7 +225,7 @@ html[data-mode="dark"] .cap .cp-pn.warn { border-color: var(--amber); } html[dat
 .cap .cp-dm { margin: 12px 0 0; font-size: var(--t-head); font-weight: 500; letter-spacing: -0.03em; line-height: 1.25; overflow-wrap: anywhere; text-wrap: balance; }
 .cap .cp-sh { margin: 0 0 10px; font-family: var(--font-body); font-size: 13px; font-weight: 600; line-height: 1.2; color: var(--muted); letter-spacing: 0.01em; }
 .cap .cp-sec { margin-top: 24px; }
-.cap .cp-quote { margin: 16px 0 0; padding: 16px 18px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); border-left: 3px solid var(--border); font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; text-wrap: pretty; white-space: pre-line; }
+.cap .cp-quote { margin: 16px 0 0; padding: 16px 18px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; text-wrap: pretty; white-space: pre-line; }
 .cap .cp-qk { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--faint); }
 .cap mark.cp-hit { --hc: var(--accent); color: var(--ink); font-weight: 600; padding: 0.08em 0.3em; margin: 0 0.04em; border-radius: 6px; background: color-mix(in oklab, var(--hc) 20%, transparent); }
 .cap mark.cp-hit.m { --hc: var(--bill); } .cap mark.cp-hit.d { --hc: var(--good); }

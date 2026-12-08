@@ -93,7 +93,7 @@ describe("a new person", () => {
     expect(await screen.findByRole("heading", { name: /Let Gmail do the typing/ })).toBeInTheDocument();
     const card = await screen.findByRole("region", { name: "Getting set up" });
     expect(within(card).getByText("Bring your purchases in")).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Start" })).toHaveAttribute("href", "/setup?step=trust");
+    expect(within(card.querySelector('[data-id="connect"]') as HTMLElement).getByRole("link", { name: "Go" })).toHaveAttribute("href", "/setup?step=trust");
   });
 });
 
@@ -226,6 +226,21 @@ describe("the checklist", () => {
     // "Later" moves to the next open step instead of nagging about the same one.
     await userEvent.click(within(strip).getByRole("button", { name: "Later" }));
     expect(within(strip).getByText("Check your bills")).toBeInTheDocument();
+  });
+
+  test("on a phone the first-run welcome card stands alone: no Next up strip repeating it", async () => {
+    phone(true);
+    setup({ gmailConnected: false });
+    expect(await screen.findByRole("heading", { name: /Let Gmail do the typing/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText("Next setup step")).not.toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "Getting set up" })).not.toBeInTheDocument();
+  });
+
+  test("every checklist button reads Go", async () => {
+    setup({ hasData: true, gmailConnected: false, review: 3, budgets: [], bills: [], progress: [progress({}, { reading: false, running: false })] });
+    const card = await screen.findByRole("region", { name: "Getting set up" });
+    expect(within(card).queryByRole("link", { name: "Start" })).not.toBeInTheDocument();
+    expect(within(card).getAllByRole("link", { name: "Go" }).length).toBeGreaterThan(1);
   });
 
   test("Hide folds the card away and is saved with the account", async () => {

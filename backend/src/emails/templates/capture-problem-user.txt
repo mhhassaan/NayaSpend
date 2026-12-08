@@ -12,4 +12,5 @@ What to do: {{{FIX_TEXT}}}
 
 Last time capture worked: {{{LAST_WORKED}}}
 
-Manage email settings: {{{APP_URL}}}/account
+You get this because alerts are on in NayaSpend. Change them in Account: {{{APP_URL}}}/account
+NayaSpend is independent and not affiliated with NayaPay.

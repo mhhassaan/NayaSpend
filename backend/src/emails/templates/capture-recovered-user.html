@@ -3,41 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
 <title>Gmail capture is working again</title>
 <style>
-  @media (prefers-color-scheme: dark) {
-    .bg { background-color: #1f1319 !important; }
-    .card { background-color: #2b1a23 !important; }
-    .panel { background-color: #38222d !important; }
-    .ink { color: #fbeee8 !important; }
-    .muted { color: #c9aab8 !important; }
-    .brand { color: #ff7a4d !important; }
-  }
   @media only screen and (max-width: 620px) { .wrap { width: 100% !important; } .pad { padding: 24px 20px !important; } }
 </style>
 </head>
-<body class="bg" style="margin:0;padding:0;background-color:#fff7f3;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="bg" style="background-color:#fff7f3;">
+<body style="margin:0;padding:0;background-color:#fcf9fb;font-family:'DM Sans',Arial,Helvetica,sans-serif;">
+<span style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">NayaSpend can read your Gmail again.</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#fcf9fb" style="background-color:#fcf9fb;">
   <tr>
-    <td align="center" style="padding:24px 12px;">
+    <td align="center" style="padding:28px 12px;">
       <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;">
-        <tr><td class="brand" style="padding:0 8px 16px 8px;font-size:20px;line-height:24px;font-weight:700;color:#ff5018;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">NayaSpend</td></tr>
+        <tr><td style="padding:0 4px 20px 4px;"><a href="{{{APP_URL}}}" style="text-decoration:none;"><img src="{{{APP_URL}}}/email/nayaspend-logo.png" width="150" height="37" alt="NayaSpend" style="display:block;width:150px;height:37px;border:0;outline:none;"></a></td></tr>
         <tr>
-          <td class="card pad" style="background-color:#ffffff;border-radius:16px;padding:32px;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-              <h1 class="ink" style="margin:0 0 16px 0;font-size:24px;line-height:30px;font-weight:700;color:#381d2a;">Gmail capture is working again</h1>
-              <p class="ink" style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#381d2a;">Hi {{{DISPLAY_NAME}}},</p>
-              <p class="ink" style="margin:0 0 16px 0;font-size:16px;line-height:24px;color:#381d2a;">Good news: NayaSpend can read your Gmail again and new purchases are being captured. Nothing you did before is lost, and anything that arrived while capture was paused will be picked up.</p>
-              
-              
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px 0;"><tr><td align="center" bgcolor="#ff5018" style="border-radius:999px;background-color:#ff5018;"><a href="{{{APP_URL}}}/capture-health" style="display:inline-block;padding:14px 28px;font-size:16px;line-height:20px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">Open Capture Health</a></td></tr></table>
-              
+          <td class="pad" bgcolor="#ffffff" style="background-color:#ffffff;border:1px solid #e6dde2;border-radius:12px;padding:32px;">
+            <h1 style="margin:0 0 16px 0;font-family:'Poppins','DM Sans',Arial,Helvetica,sans-serif;font-size:24px;line-height:31px;font-weight:600;color:#381d2a;">Gmail capture is working again</h1>
+            <p style="margin:0 0 16px 0;font-family:'DM Sans',Arial,Helvetica,sans-serif;font-size:16px;line-height:25px;color:#381d2a;">Hi {{{DISPLAY_NAME}}},</p>
+            <p style="margin:0 0 16px 0;font-family:'DM Sans',Arial,Helvetica,sans-serif;font-size:16px;line-height:25px;color:#381d2a;">Good news: NayaSpend can read your Gmail again and new purchases are being captured. Nothing you did before is lost, and anything that arrived while capture was paused will be picked up.</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 8px 0;"><tr><td align="center" bgcolor="#ff5018" style="background-color:#ff5018;border-radius:12px;"><a href="{{{APP_URL}}}/capture-health" style="display:inline-block;padding:14px 28px;font-family:'DM Sans',Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:700;color:#1e141e;text-decoration:none;border-radius:12px;">Open Capture Health</a></td></tr></table>
           </td>
         </tr>
         <tr>
-          <td class="muted" style="padding:16px 8px 0 8px;font-size:12px;line-height:18px;color:#7a5a68;font-family:'DM Sans','Poppins',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-            You get this because of your NayaSpend email settings. <a href="{{{APP_URL}}}/account" style="color:#ff5018;text-decoration:underline;">Manage email settings</a>
+          <td style="padding:20px 4px 0 4px;font-family:'DM Sans',Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#6c5a5f;">
+            You get this because alerts are on in NayaSpend. Change them in <a href="{{{APP_URL}}}/account" style="color:#6c5a5f;text-decoration:underline;">Account</a>.<br>
+            NayaSpend is independent and not affiliated with NayaPay.
           </td>
         </tr>
       </table>

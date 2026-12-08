@@ -1,5 +1,5 @@
 import type { Bill } from "../../types/transaction";
-import { daysIn, monthName } from "./model";
+import { daysIn, dueThisMonth, monthName } from "./model";
 
 // The one-line greeting at the top of the dashboard (decided 2026-11-27, round 12f/12g):
 // a hello with the person's name, then one plain sentence with one highlighted figure,
@@ -33,6 +33,8 @@ export function greetingFor(input: {
   budget: number | null; // sum of monthly category plans, or null when none are set
   budgetSpent: number; // spending in the categories that have a plan
   bills?: Bill[];
+  /** Bills and subscriptions still due this month, in cents. Defaults to the bills alone. */
+  comingCents?: number;
 }): Greeting {
   const { lead, question } = helloFor(input.hour);
   const name = firstName(input.displayName);
@@ -48,7 +50,9 @@ export function greetingFor(input: {
   }
 
   if (input.budget === null) return { ...base, pre: "You’ve spent ", fx: rupees(input.spentCents), post: " so far this month.", tone: "muted", emoji: "👀" };
-  const left = input.budget - input.budgetSpent;
+  // The same "left to spend after bills" figure the dashboard's stat section shows.
+  const coming = input.comingCents ?? dueThisMonth({ today: input.today, month: input.month, bills: input.bills }).totalCents;
+  const left = input.budget - input.budgetSpent - coming;
   if (left < 0) return { ...base, pre: "You’re ", fx: `${rupees(-left)} over`, post: " your plan this month.", tone: "warn", emoji: "🫣" };
 
   const soon = [...(input.bills ?? [])]

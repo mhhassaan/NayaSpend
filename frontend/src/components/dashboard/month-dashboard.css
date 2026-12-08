@@ -28,7 +28,7 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 
 /* The legacy dashboard.css still styles the compare panel, share modal and empty states; stop its
    global link underline, selected-tab underline and button opacity hover leaking into this layout. */
-.nd a.nd-btn, .nd .nd-strip-more, .nd .nd-panel-head a, .nd .nd-menu a, .nd .nd-s a, .nd .nd-review a { text-decoration: none; }
+.nd a.nd-btn, .nd a.nd-col, .nd a.nd-foot, .nd .nd-strip-more, .nd .nd-panel-head a, .nd .nd-menu a, .nd .nd-s a, .nd .nd-review a { text-decoration: none; }
 @media (hover: hover) and (pointer: fine) { .nd .nd-s a:hover, .nd .nd-panel-head a:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .nd .nd-seg [role="tab"]::after { content: none; }
 @media (hover: hover) and (pointer: fine) { .nd .nd-seg button:hover, .nd .nd-lg:hover, .nd .nd-pbars button:hover, .nd .nd-step:hover, .nd .nd-btn:hover { opacity: 1; } }
@@ -47,7 +47,7 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd-greet[data-tone="bill"] { --tone: var(--nd-bill); }
 .nd-greet[data-tone="muted"] { --tone: var(--nd-muted); }
 .nd-fx { color: color-mix(in oklab, var(--tone) 62%, var(--nd-ink)); font-weight: 600; white-space: nowrap; background: color-mix(in oklab, var(--tone) 14%, transparent); box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--tone) 45%, transparent); padding: 0.04em 0.3em; border-radius: 0.35em 0.35em 0.2em 0.2em; }
-.nd-emoji { display: inline-block; font-size: 1.5em; line-height: 0; vertical-align: -0.1em; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; animation: nd-pop 420ms var(--nd-ease) 120ms both; }
+.nd-emoji { display: inline-block; font-size: 1.5em; line-height: 1; vertical-align: -0.28em; margin-block: -0.12em; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; animation: nd-pop 420ms var(--nd-ease) 120ms both; }
 @keyframes nd-in { from { opacity: 0; transform: translateY(4px); } }
 @keyframes nd-pop { from { opacity: 0; transform: scale(0.8) rotate(-10deg); } }
 .nd-acts { display: flex; align-items: center; gap: 8px; }
@@ -91,9 +91,40 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd-meter i.is-over { background: var(--nd-warn); }
 .nd-meter-row { display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--nd-muted); }
 .nd-meter-row b { color: var(--nd-ink); font-weight: 600; }
-.nd-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 24px; padding-top: 4px; border-top: 1px solid var(--nd-line); }
-.nd-stat { display: grid; align-content: start; padding: 18px 20px 2px 0; }
-.nd-stat + .nd-stat { padding-left: 20px; border-left: 1px solid var(--nd-line); }
+/* hero stat section: the left-to-spend ring with the working line, and three linked facts */
+.nd-hero { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--nd-line); }
+/* Every column has inner padding so its text never touches the hover highlight; the list is pulled out by the
+   same 16px so the first column's text still lines up with the figures above. */
+.nd .nd-cols { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); margin: 0 -16px; padding: 0; list-style: none; }
+.nd .nd-cols > li { display: block; min-width: 0; }
+/* Columns after the first sit 24px off their divider. Matched as specifically as the link rule above,
+   which otherwise resets padding-left to 0 and puts the text flush against the line. */
+.nd-cols > li + li .nd-col, .ns-dashboard .nd-cols > li + li a.nd-col[href]:not(.ns-btn) { padding-left: 24px; border-left: 1px solid var(--nd-line); border-radius: 0; }
+.nd-col, .ns-dashboard a.nd-col[href]:not(.ns-btn) { display: grid; grid-template-columns: minmax(0, 1fr) 16px; column-gap: 8px; align-content: start; align-items: start; height: 100%; min-height: 64px; padding: 10px 16px 14px 16px; border-radius: 14px; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; transition: transform 140ms var(--nd-ease), background-color 160ms ease; }
+.nd-col:active { transform: scale(0.97); }
+.nd-col.is-static:active { transform: none; }
+.nd-col:focus-visible { outline: 2px solid var(--nd-chip); outline-offset: -2px; }
+.nd-col > * { grid-column: 1; }
+.nd-col .nd-chev { grid-column: 2; grid-row: 1; margin-top: 4px; color: var(--nd-faint); transition: transform 180ms var(--nd-ease); }
+.nd-rk { font-size: 14px; color: var(--nd-muted); }
+.nd-cv { font-family: var(--font-display); font-weight: 500; font-size: clamp(24px, 2.6vw, 34px); line-height: 1.15; letter-spacing: -0.04em; color: var(--nd-ink); overflow-wrap: anywhere; }
+.nd-rsub { margin-top: 4px; font-size: 14px; color: var(--nd-ink); text-wrap: pretty; }
+.nd-rsub2 { margin-top: 0; font-size: 13px; color: var(--nd-muted); text-wrap: pretty; }
+.nd-rsub2 b, .nd-rsub b { font-weight: 600; }
+.nd-rsub2 b.tone-good { color: var(--nd-good); }
+.nd-rsub2 b.tone-warn { color: var(--nd-warn); }
+.nd .nd-foot, .ns-dashboard a.nd-foot[href]:not(.ns-btn) { display: flex; align-items: center; gap: 12px; margin-top: 10px; min-height: 52px; padding: 0 16px; border-radius: 16px; background: var(--nd-tint); font-size: 14px; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; transition: transform 140ms var(--nd-ease), background-color 160ms ease; }
+.nd-foot:active { transform: scale(0.97); }
+.nd-foot.is-static:active { transform: none; }
+.nd-foot span { flex: 1; color: var(--nd-muted); }
+.nd-foot b { font-family: var(--font-display); font-weight: 500; font-size: 17px; letter-spacing: -0.03em; color: var(--nd-ink); }
+.nd-foot b.is-over { color: var(--nd-warn); }
+.nd-foot .nd-chev { color: var(--nd-faint); transition: transform 180ms var(--nd-ease); }
+@media (hover: hover) and (pointer: fine) {
+  a.nd-col:hover { background: var(--nd-tint); }
+  a.nd-col:hover .nd-chev, a.nd-foot:hover .nd-chev { transform: translateX(3px); }
+  a.nd-foot:hover { background: color-mix(in oklab, var(--nd-accent) 10%, var(--nd-tint)); }
+}
 .nd-label { font-size: 13px; color: var(--nd-muted); }
 .nd-label b { color: var(--nd-ink); font-weight: 600; }
 .nd-v { margin-top: 4px; font-family: var(--font-display); font-weight: 500; font-size: 22px; line-height: 1.2; letter-spacing: -0.025em; color: var(--nd-ink); overflow-wrap: anywhere; }
@@ -186,6 +217,8 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 .nd .nd-lg { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; width: 100%; text-align: left; padding: 12px 8px; border-radius: 14px; background: transparent; color: var(--nd-ink); transition: background-color 160ms ease, opacity 200ms var(--nd-ease); }
 .nd .nd-lg:active { transform: none; }
 .nd-dot { width: 10px; height: 10px; border-radius: 99px; background: var(--c); }
+/* A custom category shows its icon where the dot would be. */
+.nd-dot.nd-dot-i { width: 14px; height: 14px; margin: -2px; border-radius: 0; background: none; color: var(--c); display: inline-grid; place-items: center; }
 .nd-lg b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nd-lg-amt { font-weight: 600; white-space: nowrap; }
 .nd-mini { grid-column: 2 / -1; height: 4px; border-radius: 9px; background: var(--nd-track); overflow: hidden; }
@@ -252,9 +285,8 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
 
 /* ---------- responsive ---------- */
 @media (max-width: 1000px) {
-  .nd-facts { grid-template-columns: 1fr 1fr; }
-  .nd-stat:nth-child(3) { padding-left: 0; border-left: 0; }
-  .nd-stat:nth-child(n + 3) { border-top: 1px solid var(--nd-line); margin-top: 14px; }
+  .nd .nd-cols { grid-template-columns: minmax(0, 1fr); }
+  .nd-cols > li + li .nd-col, .ns-dashboard .nd-cols > li + li a.nd-col[href]:not(.ns-btn) { padding-left: 16px; padding-top: 14px; border-left: 0; border-top: 1px solid var(--nd-line); border-radius: 0; }
 }
 @media (max-width: 900px) { .nd-groups { grid-template-columns: 1fr; } }
 @media (max-width: 560px) {
@@ -263,10 +295,6 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
   .nd-band { margin: -4px -4px 18px; padding: 4px; }
   .nd-ruler { grid-template-columns: 34px minmax(0, 1fr) 34px; }
   .nd-step { width: 34px; }
-  .nd-stat { padding-right: 10px; }
-  .nd-stat + .nd-stat { padding-left: 12px; }
-  .nd-stat:nth-child(3) { padding-left: 0; }
-  .nd-v { font-size: 19px; }
   .nd .nd-seg button { font-size: 14px; padding: 0 2px; }
   .nd-pbars { height: 160px; }
 }
@@ -275,6 +303,7 @@ html[data-mode="dark"] .nd { --nd-accent: #ff6a3a; --nd-good: #6fd3a3; --nd-warn
   .nd-emoji { animation: nd-fade 200ms ease both; }
   .nd-menu { animation: nd-fade 120ms ease; }
   .nd-thumb, .nd-meter i { transition: none; }
+  .nd-col:active, .nd-foot:active { transform: none; }
   .nd-pbars button i { animation: none; }
   .nd-slice { animation: none; }
   .nd-btn:active, .nd-back:active, .nd-step:active:not(:disabled) { transform: none; }

@@ -78,7 +78,7 @@ describe("StatementUpload", () => {
     setup();
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1).toHaveClass("nd-greet");
-    await waitFor(() => expect(h1).toHaveTextContent(/^Good (morning|afternoon|evening|night). Drop a NayaPay statement to fill in what the emails missed./));
+    await waitFor(() => expect(h1).toHaveTextContent(/^(Good (morning|afternoon|evening|night)\.|Still up\?) Drop a NayaPay statement to fill in what the emails missed\./));
   });
 
   test("the greeting line counts what statements added and when the latest purchase was, from the loaded transactions", async () => {

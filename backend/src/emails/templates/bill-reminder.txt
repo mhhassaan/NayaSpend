@@ -4,6 +4,9 @@ Hi {{{DISPLAY_NAME}}},
 
 Your {{{VENDOR}}} bill of about {{{AMOUNT}}} is due {{{DUE_TEXT}}}.
 
+A quick nudge so it doesn't sneak up on you.
+
 Open bills: {{{APP_URL}}}/bills
 
-Manage email settings: {{{APP_URL}}}/account
+You get this because alerts are on in NayaSpend. Change them in Account: {{{APP_URL}}}/account
+NayaSpend is independent and not affiliated with NayaPay.
