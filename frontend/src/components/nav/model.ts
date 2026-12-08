@@ -7,14 +7,14 @@ import { dshort, weekday } from "../transactions/model";
 // Pure helpers behind the navigation: the groups, the counts, the next bill and the capture row.
 // No React in here, so each rule can be tested on its own.
 
-export type NavId = "dashboard" | "transactions" | "budgets" | "bills" | "subscriptions" | "dedup" | "capture";
+export type NavId = "dashboard" | "transactions" | "categories" | "budgets" | "bills" | "subscriptions" | "dedup" | "capture";
 export type NavItem = { id: NavId; to: string; label: string; tile: string };
 export type NavGroup = { id: string; heading: string; items: NavItem[] };
 
 // Tile art follows the round-2 legend (design/dashboard-drafts/navbar/round2.html).
 const ITEM = (id: NavId, to: string, label: string, tile: string): NavItem => ({ id, to, label, tile });
 export const NAV_GROUPS: NavGroup[] = [
-  { id: "money", heading: "Money", items: [ITEM("dashboard", "/", "Dashboard", "pace-ring"), ITEM("transactions", "/transactions", "Transactions", "ic-wallet"), ITEM("budgets", "/budgets", "Budgets", "budget-progress")] },
+  { id: "money", heading: "Money", items: [ITEM("dashboard", "/", "Dashboard", "pace-ring"), ITEM("transactions", "/transactions", "Transactions", "ic-wallet"), ITEM("categories", "/categories", "Categories", "categories"), ITEM("budgets", "/budgets", "Budgets", "budget-progress")] },
   { id: "coming", heading: "Coming up", items: [ITEM("bills", "/bills", "Bills", "bills-due"), ITEM("subscriptions", "/subscriptions", "Subscriptions", "ic-cal")] },
   { id: "right", heading: "Keep it right", items: [ITEM("dedup", "/dedup-review", "Dedup Review", "ic-cloud"), ITEM("capture", "/capture-health", "Capture Health", "ic-inbox")] },
 ];

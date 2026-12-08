@@ -8,7 +8,7 @@ import { seedUserAndSession } from "./helpers/authedRequest";
 
 const today = "2026-11-19";
 function charge(vendor: string, date: string, amount = -100000, id = 1): typeof transactions.$inferSelect {
-  return { id, userId: 1, amount, date, vendorRaw: vendor, vendorNormalized: vendor.toLowerCase(), category: "Uncategorized", source: "gmail_email", provenance: "{}", reviewStatus: "committed", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: null, logoFileId: null, statementRowKey: null, suggestion: null, suggestionStatus: null };
+  return { id, userId: 1, amount, date, vendorRaw: vendor, vendorNormalized: vendor.toLowerCase(), category: "Uncategorized", source: "gmail_email", provenance: "{}", reviewStatus: "committed", dedupGroupId: null, dedupResolution: null, deletedAt: null, gmailMessageId: null, logoFileId: null, statementRowKey: null, suggestion: null, suggestionStatus: null, occurredAt: null };
 }
 function auth(merchant = "GitHub, Inc", authorizedOn = "2026-09-01", isHold = 0): typeof cardAuthorizations.$inferSelect {
   return { id: 1, userId: 1, gmailMessageId: "auth-1", merchantRaw: merchant, originalRaw: merchant, merchantNormalized: merchant.toLowerCase(), authorizedOn, isHold, phone: null, country: "US", cardLabel: "Visa Virtual-6548", createdAt: today };

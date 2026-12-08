@@ -165,7 +165,7 @@ export function Budgets() {
     <>
       <div className="nd bd" ref={pageRef} data-busy={monthLoading}>
         {header(greeting, !failed && !!view && plans.length > 0)}
-        <PageHint page="budgets" when={!failed && !!view} />
+        <PageHint page="budgets" when={!failed && !!view && plans.length > 0} />
         {ruler}
         {body}
       </div>

@@ -19,6 +19,8 @@ export type Transaction = {
   gmailMessageId: string | null;
   statementRowKey: string | null;
   logoFileId?: string | null;
+  /** When it happened (UTC ISO), for ordering within a day; null for statement and hand-logged rows. */
+  occurredAt?: string | null;
   suggestion?: TransactionSuggestion | null;
   suggestionStatus?: "pending" | "dismissed" | null;
 };
@@ -43,5 +45,36 @@ export type Bill = {
   source?: "manual" | "email";
   /** NayaPay's biller logo fileId (from the notice), shown through MerchantLogo. */
   logoFileId?: string | null;
+  /** When it happened (UTC ISO), for ordering within a day; null for statement and hand-logged rows. */
+  occurredAt?: string | null;
 };
 
+
+/** GET /categories: the built-ins (id null, fixed look) and the user's own. `color` is a palette id, c1..c7. */
+export type Category = {
+  id: number | null;
+  name: string;
+  icon: string;
+  color: string;
+  builtin: boolean;
+  /** How many "always" rules point here. */
+  rules: number;
+};
+
+/** GET /categories/rules: one payee that always goes to one category. `vendor` is the normalised key, `name` what to show. */
+export type CategoryRule = {
+  id: number;
+  vendor: string;
+  name: string;
+  category: string;
+  /** Committed payments to this payee, in any category. */
+  payments: number;
+};
+
+/** What a category change did, and what puts it back (POST /transactions/undo-category takes this as is). */
+export type CategoryUndo = {
+  category: string;
+  changes: { id: number; category: string }[];
+  rule: { vendor: string; previous: string | null } | null;
+};
+export type CategoryChange = { id?: number; category: string; moved: number; ids: number[]; undo: CategoryUndo | null };

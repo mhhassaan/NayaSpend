@@ -77,6 +77,9 @@ export const transactions = sqliteTable("transactions", {
   suggestionStatus: text("suggestion_status", { enum: ["pending", "dismissed"] }),
   // NayaPay's merchant/service logo fileId for gmail_email rows (migration 0012), served via /logos.
   logoFileId: text("logo_file_id"),
+  // When it happened (UTC ISO), for ordering within a day (migration 0017). Gmail rows: the receipt's own
+  // time, else when Gmail received the email. Statement and hand-logged rows have none (NULL sorts last).
+  occurredAt: text("occurred_at"),
 }, (table) => ({
   amountIsInteger: check(
     "amount_is_integer",
@@ -256,3 +259,18 @@ export const notificationPreferences = sqliteTable("notification_preferences", {
   trialCheckins: integer("trial_checkins").notNull().default(0),
   updatedAt: text("updated_at").notNull(),
 });
+
+// A user's own categories (migration 0018). transactions/budgets/category_rules keep the category as text and hold
+// this name, so renaming or deleting one rewrites those columns for the user (routes/categories.ts).
+export const userCategories = sqliteTable("user_categories", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull().references(() => users.id),
+  // 1-24 characters, unique per user ignoring case.
+  name: text("name").notNull(),
+  // One of CATEGORY_ICONS and CATEGORY_COLORS in shared/categories.ts.
+  icon: text("icon").notNull(),
+  color: text("color").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => ({
+  namePerUserUnique: uniqueIndex("user_categories_user_name_unique").on(table.userId, sql`lower(${table.name})`),
+}));

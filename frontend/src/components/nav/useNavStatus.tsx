@@ -5,6 +5,7 @@ import { groupPairs } from "../../utils/dedupPairs";
 import { fetchBills, fetchCaptureHealth, fetchPendingCount, fetchTransactions } from "./queries";
 import { connectingPoll } from "../capture/model";
 import type { CaptureHealthData } from "../capture/model";
+import { useCategories } from "../categories/useCategories";
 import { captureRow, nextBill, today, type CaptureRow, type NextBill } from "./model";
 
 export type NavStatus = { pending: number; pairs: number; bill: NextBill | null; capture: CaptureRow | null };
@@ -15,6 +16,8 @@ export const useNavStatus = () => useContext(Ctx);
 // Reads the same query keys the pages use, so the caches are shared. Anything loading or failed is
 // simply left out (a zero count, no row); the navigation never raises an error of its own.
 function Live({ children }: { children: ReactNode }) {
+  // The user's own categories load once here, so their icons and colours show on every page.
+  useCategories();
   const pendingQ = useQuery({ queryKey: ["transactions", "pending-count"], queryFn: fetchPendingCount });
   const txQ = useQuery({ queryKey: ["transactions"], queryFn: fetchTransactions });
   const billsQ = useQuery({ queryKey: ["bills"], queryFn: fetchBills });

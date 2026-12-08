@@ -160,6 +160,23 @@ describe("Budgets states", () => {
   });
 });
 
+describe("Budgets tip card", () => {
+  const onboarding = { test: (u: string) => u.includes("/api/onboarding"), respond: () => jsonResponse({ step: "app", dismissed: false, hintsSeen: [], tipsOff: false, completedAt: null }) };
+
+  test("stays out of the way while the first-run card says the same thing", async () => {
+    setup({ budgets: [], trendsFor: () => trends([]), extra: [onboarding] });
+    show();
+    expect(await screen.findByText(/no spending from earlier months/)).toBeInTheDocument();
+    expect(screen.queryByRole("note", { name: "Tip" })).not.toBeInTheDocument();
+  });
+
+  test("shows once there are plans", async () => {
+    setup({ extra: [onboarding] });
+    show();
+    expect(await screen.findByRole("note", { name: "Tip" })).toHaveTextContent("Pick a limit, any limit.");
+  });
+});
+
 describe("Budgets create, change, delete", () => {
   test("creating posts the amount in cents; zero is refused first", async () => {
     const spy = setup({ extra: [{ test: (u, m) => u.includes("/api/budgets") && m === "POST", respond: () => jsonResponse(b(9, "Transfers", 500000), 201) }] });

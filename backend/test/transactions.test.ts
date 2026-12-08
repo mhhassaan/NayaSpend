@@ -134,6 +134,17 @@ describe("transactions routes", () => {
     expect(body[1].date).toBe("2026-10-01");
   });
 
+  test("GET / orders a day by when things happened, not by save order; untimed rows last", async () => {
+    const db = drizzle(env.DB);
+    // Saved newest-first, as one capture run does: the 21:19 challan before the 21:07 transfer.
+    const challan = await seed(db, userId, { date: "2026-12-04", vendorRaw: "Traffic challan", source: "gmail_email", occurredAt: "2026-12-04T16:19:00.000Z" });
+    const transfer = await seed(db, userId, { date: "2026-12-04", vendorRaw: "Bank Alfalah-0797", source: "gmail_email", occurredAt: "2026-12-04T16:07:00.000Z" });
+    const manual = await seed(db, userId, { date: "2026-12-04", vendorRaw: "Chai" });
+    const res = await transactionsRoutes.request("/", { headers: { Cookie: cookie } }, env);
+    const body = (await res.json()) as { id: number }[];
+    expect(body.map((r) => r.id)).toEqual([challan.id, transfer.id, manual.id]);
+  });
+
   test("GET /?reviewStatus=pending_review filters to only that status", async () => {
     const db = drizzle(env.DB);
     await seed(db, userId, { reviewStatus: "committed" });
@@ -168,16 +179,16 @@ describe("transactions routes", () => {
 
     const res = await transactionsRoutes.request(
       `/${row.id}/category`,
-      { method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify({ category: "Coffee" }) },
+      { method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify({ category: "Health" }) },
       env
     );
 
     expect(res.status).toBe(200);
     const [updated] = await db.select().from(transactions).where(eq(transactions.id, row.id));
-    expect(updated.category).toBe("Coffee");
+    expect(updated.category).toBe("Health");
 
     const { categorize } = await import("../src/services/categorizationEngine");
-    expect(await categorize(db, "starbucks", userId)).toBe("Coffee");
+    expect(await categorize(db, "starbucks", userId)).toBe("Health");
   });
 
   test("PATCH /:id/category for a nonexistent id returns 404", async () => {

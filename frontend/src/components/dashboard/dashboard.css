@@ -268,8 +268,9 @@
   align-items: center;
   gap: 10px;
   margin-top: 16px;
-  padding-left: 12px;
-  border-left: 2px solid var(--color-vivid-violet);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-vivid-violet) 8%, transparent);
 }
 
 .ns-insight>svg {

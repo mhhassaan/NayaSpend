@@ -43,6 +43,8 @@ html[data-mode="dark"] .ob-arch.is-flat img { filter: brightness(0.86); }
 .ob-arch img { max-height: 100%; object-fit: contain; animation: ob-bob 3.2s var(--nd-ease-io) infinite alternate; }
 @keyframes ob-bob { to { transform: translateY(-6px); } }
 @keyframes ob-enter { from { opacity: 0; transform: translateY(8px); } }
+/* phones and small tablets: start near the top instead of floating mid-screen with a gap above */
+@media (max-width: 899px) { .ob-stage { align-content: start; padding-top: clamp(8px, 4vh, 32px); } }
 @media (min-width: 900px) {
   .ob-stage { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 56px; }
   .ob-side { display: block; }
@@ -59,6 +61,8 @@ html[data-mode="dark"] .ob-arch.is-flat img { filter: brightness(0.86); }
 .ob-det[open] summary::after { content: "\2013"; }
 .ob-det p { padding: 0 0 10px; color: var(--nd-muted); font-size: 14px; }
 .ob-det a { color: var(--color-link, var(--nd-accent)); }
+/* an inline link in a sentence: padding grows the tap area to 44px tall without moving a single line of text */
+.ob-det p a { padding-block: 13px; margin-block: -13px; }
 .ob-opts { display: grid; gap: 10px; }
 .ob-opt { display: grid; grid-template-columns: 56px 1fr; gap: 14px; align-items: center; text-align: left; width: 100%; min-height: 72px; padding: 12px 14px; border-radius: 18px; border: 1px solid var(--nd-border); background: var(--nd-surface); color: var(--nd-ink); text-decoration: none; transition: transform 140ms var(--nd-ease), background-color 160ms ease; }
 .ob-opt b { display: block; font-weight: 600; }

@@ -1,16 +1,23 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
+import type { SubscriptionRow } from "../../api/subscriptions";
 import type { Bill } from "../../types/transaction";
-import { formatCents } from "../../utils/money";
 import { FirstLoadMoney } from "./FirstLoadMoney";
 import { rupees } from "./greetingText";
-import { artSrc, daysIn, elapsed, monthName, type Month } from "./model";
+import { againstLastMonth, artSrc, daysIn, dueThisMonth, elapsed, leftToSpend, monthName, shiftMonth, type Day, type Month } from "./model";
 
 type Status = "loading" | "error" | "ready";
-const short = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en", { day: "numeric", month: "short", timeZone: "UTC" });
+const Chev = () => (
+  <svg className="nd-chev" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+);
+const when = (iso: string) => {
+  const t = new Date().toISOString().slice(0, 10);
+  const n = Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${t}T00:00:00Z`)) / 86400000);
+  return n <= 0 ? "today" : n === 1 ? "tomorrow" : `on ${new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`;
+};
 
 // The month summary (round 12 D3 layout): the month ruler on top, then the answer (what was
-// spent), the plan bar, four labelled facts on one grid, and a review line when something waits.
+// spent), the plan bar, the hero stat section (left to spend ring + three linked facts), and a review line when something waits.
 export function SummaryCard({
   ruler,
   data,
@@ -21,6 +28,9 @@ export function SummaryCard({
   budgetSpent,
   budgetStatus,
   bills,
+  subscriptions,
+  previousDays,
+  previousLoading,
   billsStatus,
   review,
   updating,
@@ -37,6 +47,9 @@ export function SummaryCard({
   budgetSpent: number;
   budgetStatus: Status;
   bills?: Bill[];
+  subscriptions?: SubscriptionRow[];
+  previousDays?: Day[];
+  previousLoading?: boolean;
   billsStatus: Status;
   review: number;
   updating: boolean;
@@ -51,10 +64,12 @@ export function SummaryCard({
   const used = budget ? Math.round((budgetSpent / budget) * 100) : null;
   const delta = previous?.spentCents ? Math.round(((data.spentCents - previous.spentCents) / previous.spentCents) * 100) : null;
   const kept = data.receivedCents - data.spentCents;
-  const pace = isCurrent && days >= 7 && data.spentCents > 0 ? Math.round((data.spentCents / days) * daysIn(shown)) : null;
   const today = new Date().toISOString().slice(0, 10);
-  const next = bills && [...bills].filter((b) => b.nextDueDate >= today).sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate))[0];
-  const planText = budgetStatus === "error" ? "Unavailable" : budgetStatus === "loading" ? "Loading…" : "Not set";
+  const due = dueThisMonth({ today, month: shown, bills, subscriptions });
+  const next = due.items[0];
+  const lts = leftToSpend({ budget, budgetSpent, comingCents: due.totalCents, isCurrent, today, month: shown });
+  const planLeft = budget === null ? 0 : budget - budgetSpent;
+  const vs = againstLastMonth({ thisCents: data.spentCents, day: days, previousDays });
 
   return (
     <section className="nd-card" aria-label="Monthly spending overview">
@@ -95,46 +110,67 @@ export function SummaryCard({
           </div>
           <div className="nd-meter-row">
             <span><b>{rupees(budgetSpent)}</b> of {rupees(budget)}</span>
-            {isCurrent && (billsStatus === "error" ? (
-              <button type="button" className="nd-retry" onClick={onRetryBills}>Retry bills</button>
-            ) : next ? (
-              <span>Next bill: <b>{next.vendor}, {short(next.nextDueDate)}</b></span>
-            ) : null)}
           </div>
         </div>
       )}
 
-      <div className="nd-facts nd-swap">
-        <div className="nd-stat">
-          <span className="nd-label">Plan used</span>
-          <span className="nd-v">{used !== null ? `${used}%` : planText}</span>
-          <span className="nd-s">
-            {used !== null ? "of the monthly plan" : budgetStatus === "error" ? <button type="button" className="nd-retry" onClick={onRetryBudgets}>Retry budgets</button> : budgetStatus === "ready" ? <Link to="/budgets">Set a monthly plan</Link> : " "}
-          </span>
-        </div>
-        <div className="nd-stat">
-          <span className="nd-label">{left !== null && left < 0 ? "Over plan" : "Left in plan"}</span>
-          <span className="nd-v">{left !== null ? formatCents(Math.abs(left)) : planText}</span>
-          <span className="nd-s">{left === null ? " " : isCurrent ? "for the rest of the month" : left < 0 ? "the month went over" : "the month came in under"}</span>
-        </div>
-        <div className="nd-stat">
-          <span className="nd-label">Received</span>
-          <span className="nd-v">{formatCents(data.receivedCents)}</span>
-          <span className="nd-s">{data.receivedCents === 0 ? "nothing recorded" : kept >= 0 ? `${formatCents(kept)} kept` : `${formatCents(-kept)} more went out`}</span>
-        </div>
-        <div className="nd-stat">
-          <span className="nd-label">{isCurrent ? "Month-end pace" : "Month total"}</span>
-          <span className="nd-v">{isCurrent ? (pace !== null ? formatCents(pace) : "Too early") : formatCents(data.spentCents)}</span>
-          <span className={`nd-s${pace !== null && budget !== null && pace > budget ? " is-warn" : ""}`}>
-            {isCurrent
-              ? pace === null
-                ? "after the first week"
-                : budget !== null
-                  ? `${formatCents(Math.abs(pace - budget))} ${pace > budget ? "above" : "under"} plan`
-                  : `by ${daysIn(shown)} ${monthName(shown, true)}`
-              : `across all ${daysIn(shown)} days`}
-          </span>
-        </div>
+      <div className="nd-hero nd-swap">
+        <ul className="nd-cols" style={{ "--n": isCurrent ? 3 : 2 } as CSSProperties}>
+          <li>
+            <Link className="nd-col" to="/transactions">
+              <span className="nd-rk">Spending</span>
+              <span className="nd-cv">{rupees(data.spentCents)}</span>
+              <span className="nd-rsub">
+                {budget === null ? (budgetStatus === "error" ? "Plan unavailable" : budgetStatus === "loading" ? " " : "No plan set") : planLeft >= 0 ? `${rupees(planLeft)} left in your plan${isCurrent ? ", before bills" : ""}` : `${rupees(-planLeft)} over your plan`}
+              </span>
+              <span className="nd-rsub2">
+                {vs === null ? (previousLoading ? " " : `${monthName(shiftMonth(shown, -1))}’s days did not load.`) : vs.same ? (
+                  <>About the same as {monthName(shiftMonth(shown, -1))} by day {days}</>
+                ) : (
+                  <><b className={vs.diffCents < 0 ? "tone-good" : "tone-warn"}>{rupees(Math.abs(vs.diffCents))} {vs.diffCents < 0 ? "less" : "more"}</b> than {isCurrent ? "last month" : monthName(shiftMonth(shown, -1))} by day {days}</>
+                )}
+              </span>
+              <Chev />
+            </Link>
+          </li>
+          {isCurrent && (
+            <li>
+              {billsStatus === "error" ? (
+                <div className="nd-col is-static">
+                  <span className="nd-rk">Coming up</span>
+                  <span className="nd-cv">Unavailable</span>
+                  <span className="nd-rsub"><button type="button" className="nd-retry" onClick={onRetryBills}>Retry bills</button></span>
+                </div>
+              ) : (
+                <Link className="nd-col" to="/bills">
+                  <span className="nd-rk">Coming up</span>
+                  <span className="nd-cv">{billsStatus === "loading" ? "…" : rupees(due.totalCents)}</span>
+                  <span className="nd-rsub">{billsStatus === "loading" ? " " : next ? `${next.name}, ${rupees(next.cents)} ${when(next.date)}` : "Nothing due before month end. Enjoy it."}</span>
+                  <span className="nd-rsub2">{billsStatus === "loading" ? " " : due.items.length ? `${due.items.length} ${due.items.length === 1 ? "item" : "items"} before month end` : "Bills and subscriptions all settled"}</span>
+                  <Chev />
+                </Link>
+              )}
+            </li>
+          )}
+          <li>
+            <Link className="nd-col" to="/transactions">
+              <span className="nd-rk">Money in</span>
+              <span className="nd-cv">{data.receivedCents === 0 ? "None yet" : rupees(data.receivedCents)}</span>
+              <span className="nd-rsub">{data.receivedCents === 0 ? "Income shows up once a payment lands." : kept >= 0 ? `${rupees(kept)} kept${isCurrent ? " so far" : ""}` : `${rupees(-kept)} ${isCurrent ? "short so far" : "more went out than came in"}`}</span>
+              <span className="nd-rsub2">{data.receivedCents === 0 ? "Nothing to compare yet" : "Counted from received payments"}</span>
+              <Chev />
+            </Link>
+          </li>
+        </ul>
+        {budgetStatus === "error" ? (
+          <div className="nd-foot is-static"><span>Left to spend</span><button type="button" className="nd-retry" onClick={onRetryBudgets}>Retry budgets</button></div>
+        ) : (
+        <Link className="nd-foot" to="/budgets">
+          <span>{lts === null ? "Left to spend" : !isCurrent ? (lts.over ? "Over by" : "Left over") : "Left to spend after bills"}</span>
+          <b className={lts?.over ? "is-over" : ""}>{lts === null ? (budgetStatus === "loading" ? "…" : "Set a plan to see it") : `${rupees(Math.abs(lts.leftCents))}${lts.over && isCurrent ? " over" : ""}`}</b>
+          <Chev />
+        </Link>
+        )}
       </div>
 
       {isCurrent && review > 0 && (

@@ -33,7 +33,6 @@ html.lenis,html.lenis body{height:auto}
 .landing .tl:after{content:"";position:absolute;left:4px;right:4px;bottom:9px;height:1.5px;background:currentColor;transform:scaleX(0);transform-origin:left;transition:transform 260ms var(--ease-out)}
 .landing .tl:active{transform:scale(.97)}
 .landing .tl:focus-visible:after{transform:scaleX(1)}
-.landing .tl-login{margin-left:6px}
 .landing .nav-r .sbtn{margin-left:6px}
 /* header button slimmer than the hero one: 38px tall on mouse screens; touch keeps 44px (SpecularButton.css phone rule) */
 @media(pointer:fine){.landing .nav-r .sbtn{min-height:38px;padding:0 18px;font-size:14px}}
@@ -61,11 +60,11 @@ html.lenis,html.lenis body{height:auto}
  .landing{scroll-behavior:auto}
 }
 @media(max-width:860px){
- .landing .tl:not(.tl-login){display:none}
+ .landing .tl{display:none}
 }
 @media(max-width:420px){
  .landing .nav-r{gap:2px}
- .landing .tl-login,.landing .nav-r .sbtn{margin-left:0}
+ .landing .nav-r .sbtn{margin-left:0}
 }
 @media(max-width:600px){
  .landing .wrap{padding:0 max(20px,env(safe-area-inset-right,0px)) 0 max(20px,env(safe-area-inset-left,0px))}

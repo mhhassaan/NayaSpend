@@ -27,7 +27,7 @@ describe("NayaPay receipt kinds", () => {
   test("preserves existing spends and PKR amounts", () => {
     expect(parseNayaPayEmail(cleanTransactionEmail)).toEqual({ confidence: "high", kind: "spent", direction: "out", amountCents: 125000, vendorRaw: "Starbucks", date: "2026-10-27" });
     expect(parseNayaPayEmail(pkrFormatEmail)).toMatchObject({ confidence: "high", direction: "out", amountCents: 50000, vendorRaw: "Daraz Online Store" });
-    expect(parseNayaPayEmail(realWorldSpendEmail)).toEqual({ confidence: "high", kind: "spent", direction: "out", amountCents: 247100, vendorRaw: "KHAYABAN PHARMACYY Lahore PK", date: "2026-11-04" });
+    expect(parseNayaPayEmail(realWorldSpendEmail)).toEqual({ confidence: "high", kind: "spent", direction: "out", amountCents: 247100, vendorRaw: "KHAYABAN PHARMACYY Lahore PK", date: "2026-11-04", time: "19:26" });
     expect(parseNayaPayEmail({ ...realWorldSpendEmail, bodyText: realWorldSpendEmail.bodyText.replace("TRANSACTION DETAILS", "Please reply to this email. TRANSACTION DETAILS") })).toMatchObject({ vendorRaw: "KHAYABAN PHARMACYY Lahore PK" });
   });
   test.each(emailKindFixtures)("quarantines missing labels or excessive precision for $email.id", ({ email }) => {
@@ -82,4 +82,19 @@ test.each([
   ["You spent Rs. 10.00 at Store", "Transaction Amount Rs. 9.00 Total Amount Rs. 11.00", "Ambiguous foreign transaction total"],
 ])("quarantine reason is plain and specific for %s", (subject, bodyText, reason) => {
   expect(parseNayaPayEmail({ id: "id", threadId: "thread", subject, bodyText, from: "no-reply@nayapay.com", internalDate: "1793491200000" })).toMatchObject({ confidence: "low", reason: expect.stringContaining(reason) });
+});
+
+describe("receipt time", () => {
+  const at = (body: string) => parseNayaPayEmail({ ...cleanTransactionEmail, id: "m-time", subject: "You got Rs. 10,000 from Bank Alfalah-0797", internalDate: String(Date.parse("2026-12-04T16:07:34Z")), bodyText: `Incoming Fund Transfer Bank Alfalah-0797 ${body} | Rs. 10,000 | AMOUNT DETAILS Amount Received Rs. 10,000` });
+  test.each([
+    ["04 Dec 2026, 09:07 PM", "21:07"], ["04 Dec 2026, 12:05 AM", "00:05"], ["04 Dec 2026, 12:30 PM", "12:30"], ["04 Dec 2026, 9:07 AM", "09:07"],
+  ])("%s reads as %s", (stamp, time) => {
+    expect(at(stamp)).toMatchObject({ confidence: "high", date: "2026-12-04", time });
+  });
+  test("no clock on the receipt: no time (the receive time is used instead)", () => {
+    expect(at("04 Dec 2026")).not.toHaveProperty("time");
+  });
+  test("an impossible clock is ignored, not guessed", () => {
+    expect(at("04 Dec 2026, 13:07 PM")).not.toHaveProperty("time");
+  });
 });

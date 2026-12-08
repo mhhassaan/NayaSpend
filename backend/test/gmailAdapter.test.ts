@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { captureRuns, captureSkippedMessages, cardAuthorizations, transactions } from "../src/db/schema";
-import { runBackfill, runCaptureSweep } from "../src/adapters/gmailAdapter";
+import { buildCommittedRow, occurredAtOf, runBackfill, runCaptureSweep } from "../src/adapters/gmailAdapter";
 import { parseNayaPayEmail } from "../src/adapters/parseNayaPayEmail";
 import {
   cleanTransactionEmail,
@@ -839,4 +839,22 @@ test("[Review Focus] identical purchases belonging to different users are never 
   expect(rows).toHaveLength(2);
   expect(rows.every(r => r.dedupGroupId === null)).toBe(true);
   expect(rows.map(r => r.userId).sort()).toEqual([userId, other.userId].sort());
+});
+
+describe("when a transaction happened", () => {
+  const message = { id: "m-at", threadId: "t-at", internalDate: String(Date.parse("2026-12-04T16:07:34Z")), subject: "You got Rs. 10,000 from Bank Alfalah-0797", from: "NayaPay <service@nayapay.com>", bodyText: "" };
+  test("the receipt's own Karachi time wins", () => {
+    expect(occurredAtOf(message, { date: "2026-12-04", time: "21:07" })).toBe("2026-12-04T16:07:00.000Z");
+  });
+  test("no printed time: when Gmail received it", () => {
+    expect(occurredAtOf(message, { date: "2026-12-04" })).toBe("2026-12-04T16:07:34.000Z");
+    expect(occurredAtOf(message)).toBe("2026-12-04T16:07:34.000Z");
+  });
+  test("nothing usable: null", () => {
+    expect(occurredAtOf({ ...message, internalDate: "" })).toBeNull();
+  });
+  test("a committed row carries it", () => {
+    const row = buildCommittedRow(message, "Transfers", { kind: "got", direction: "in", amountCents: 1000000, vendorRaw: "Bank Alfalah-0797", date: "2026-12-04", time: "21:07" });
+    expect(row.occurredAt).toBe("2026-12-04T16:07:00.000Z");
+  });
 });

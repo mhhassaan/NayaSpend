@@ -17,6 +17,8 @@ export type SetupData = {
   review: number;
   budgets: ChecklistInput["budgets"];
   bills: ChecklistInput["bills"];
+  /** The dashboard's first-run welcome card is showing; on a phone it says what the "Next up" strip would, so the strip steps aside. */
+  firstRunCard?: boolean;
 };
 
 const initialOf = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? "?";
@@ -90,7 +92,7 @@ function Row({ item }: { item: ChecklistItem }) {
     <li className={item.done ? "is-done" : ""} data-id={item.id}>
       <span className="ob-bx" aria-hidden="true"><CheckMark /></span>
       <span className="ob-m"><b>{item.title}</b><small>{item.note}</small></span>
-      {!item.done && !item.off ? <Link className="nd-btn ob-go" to={item.to}>{item.id === "connect" ? "Start" : "Go"}</Link> : <span />}
+      {!item.done && !item.off ? <Link className="nd-btn ob-go" to={item.to}>Go</Link> : <span />}
       {item.done && <span className="ob-sr">Done</span>}
     </li>
   );
@@ -168,7 +170,7 @@ export function SetupTop({ flow, data }: { flow: SetupFlow; data: SetupData }) {
 
   const finishCelebration = useCallback(() => { setCelebrating(false); patch({ completed: true }); }, [patch]);
 
-  const showList = ready && !celebrating && !allDone;
+  const showList = ready && !celebrating && !allDone && !(phone && data.firstRunCard);
   if (!live.reading && !live.failure && !(ready && celebrating) && !showList) return null;
   return (
     <div className={`ob-top${live.reading && showList && !phone ? " is-two" : ""}`}>

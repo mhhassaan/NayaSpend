@@ -2,7 +2,7 @@ import type { GmailErrorType } from "../../../../backend/src/adapters/gmailClien
 import type { GmailStatus } from "../../api/account";
 import type { Transaction } from "../../types/transaction";
 import { categoryArt } from "../dashboard/model";
-import { dshort, live, nameOf, parseProvenance, plural, rs, weekday } from "../transactions/model";
+import { byNewest, dshort, live, nameOf, parseProvenance, plural, rs, weekday } from "../transactions/model";
 import { maskAccountNumbers } from "../../utils/mask";
 
 // Pure helpers for the Capture Health page (draft C3 "Split, like Transactions"). No React in here.
@@ -360,7 +360,7 @@ export function toEmail(t: Transaction): Email {
   };
 }
 export const emailsOf = (rows: Transaction[]): Email[] =>
-  rows.filter((t) => live(t) && t.source === "gmail_email").map(toEmail).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  rows.filter((t) => live(t) && t.source === "gmail_email").map(toEmail).sort((a, b) => byNewest(a.row, b.row));
 
 /** Money that came in over the last 7 days through email, and what is held out. */
 export function weekFacts(emails: Email[], now: number) {

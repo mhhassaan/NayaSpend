@@ -374,14 +374,24 @@ test("all four CTAs are specular buttons: orange sign-ins and a quiet link to #p
   expect(quiet).toHaveAttribute("data-spec", "quiet");
 });
 
-test("the header: quiet section links, a Log in link and Start free, all pointing somewhere real", () => {
+test("the header: quiet section links and one Start free button, all pointing somewhere real", () => {
   render(<Landing />);
   const nav = screen.getByRole("navigation", { name: "Main navigation" });
   const links = within(nav).getAllByRole("link");
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
-    ["The problem", "#problem"], ["Your month", "#experience"], ["The toolkit", "#toolkit"], ["Questions", "#faq"], ["Log in", "/login"], ["Start free", "/login"],
+    ["The problem", "#problem"], ["Your month", "#experience"], ["The toolkit", "#toolkit"], ["Questions", "#faq"], ["Start free", "/login"],
   ]);
   for (const id of ["problem", "experience", "toolkit", "faq"]) expect(document.getElementById(id)).not.toBeNull();
+});
+
+test("someone already signed in sees Log in, which goes straight back into the app", async () => {
+  vi.useRealTimers();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ id: 1, email: "a@b.c", displayName: "A" }), { status: 200 })));
+  render(<Landing />);
+  const nav = screen.getByRole("navigation", { name: "Main navigation" });
+  const button = await within(nav).findByRole("link", { name: "Log in" });
+  expect(button).toHaveAttribute("href", "/");
+  expect(within(nav).queryByRole("link", { name: "Start free" })).toBeNull();
 });
 
 test("the footer: tagline, wordmark, legal and project links, back to top, fine print, no repeated brand or trust line", () => {

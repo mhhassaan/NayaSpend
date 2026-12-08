@@ -102,6 +102,8 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-rart > img { width: 36px; height: 36px; border-radius: 11px; object-fit: cover; display: block; }
 .tx .tx-rm { min-width: 0; }
 .tx .tx-rm b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.tx .tx-rm small.tx-rcat { display: flex; align-items: center; gap: 5px; }
+.tx .tx-rm small.tx-rcat svg { flex: none; color: var(--cc); }
 .tx .tx-rm small { display: block; font-size: 13px; color: var(--muted); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tx .tx-rend { display: flex; align-items: center; gap: 8px; }
 .tx .tx-amt { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -185,7 +187,7 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-ev-a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 6px 0 -10px; padding: 0 2px; font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--ink) 30%, transparent); text-underline-offset: 3px; transition: text-decoration-color 160ms ease; }
 .tx .tx-ev-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 @media (hover: hover) and (pointer: fine) { .tx .tx-ev-a:hover { text-decoration-color: currentColor; } }
-.tx .tx-ev-q { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--border); font-size: 14px; color: var(--muted); overflow-wrap: anywhere; text-wrap: pretty; }
+.tx .tx-ev-q { margin: 8px 0 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 4%, transparent); font-size: 14px; color: var(--muted); overflow-wrap: anywhere; text-wrap: pretty; }
 
 /* history and fit: collapsed until asked for */
 .tx .tx-more { margin-top: 18px; border-top: 1px solid var(--line); }
@@ -281,7 +283,7 @@ html.tx-lock { overflow: hidden; }
 .tx .tx-rev { display: grid; gap: 10px; min-width: 0; padding: 18px 20px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
 .tx .tx-rev-k { font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .tx .tx-rev-s { margin: 0; font: 600 17px/1.35 var(--font-body); overflow-wrap: anywhere; white-space: pre-wrap; }
-.tx .tx-rev-q { margin: 0; padding-left: 14px; border-left: 3px solid var(--border); font-size: 15.5px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
+.tx .tx-rev-q { margin: 0; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 4%, transparent); font-size: 15.5px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
 .tx mark.tx-hit { --hc: var(--accent); color: var(--ink); font-weight: 600; padding: 0.08em 0.3em; margin: 0 0.04em; border-radius: 6px; background: color-mix(in oklab, var(--hc) 22%, transparent); }
 .tx mark.tx-hit.m { --hc: var(--bill); } .tx mark.tx-hit.d { --hc: var(--good); }
 @media (prefers-contrast: more) { .tx mark.tx-hit { background: none; outline: 1.5px solid var(--ink); } }

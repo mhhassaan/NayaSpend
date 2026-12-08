@@ -148,7 +148,7 @@ export async function runPendingReread(
       const bill: BillEvent | undefined = parsed.kind === "bill_paid"
         ? { type: "paid", messageId: row.gmailMessageId!, receivedMs: Number(message.internalDate) || 0, vendor: parsed.vendorRaw, date: parsed.date } : undefined;
       updates.push({ row, commit: true, bill, run: db.update(transactions).set({
-        amount: built.amount, date: built.date, vendorRaw: built.vendorRaw, vendorNormalized: built.vendorNormalized, category,
+        amount: built.amount, date: built.date, occurredAt: built.occurredAt, vendorRaw: built.vendorRaw, vendorNormalized: built.vendorNormalized, category,
         reviewStatus: "committed", logoFileId: built.logoFileId, provenance, suggestion: null, suggestionStatus: null,
       }).where(guard(row)).returning({ id: transactions.id }) as unknown as BatchItem<"sqlite"> });
     }

@@ -4,6 +4,7 @@ import { SummaryStrip, type TabSummary } from "./TabStrip";
 import type { Transaction } from "../../types/transaction";
 import { formatCents } from "../../utils/money";
 import { maskAccountNumbers } from "../../utils/mask";
+import { byNewest } from "../transactions/model";
 import { artSrc, categoryArt, type DetailTab } from "./model";
 
 export const DETAIL_TABS: DetailTab[] = ["Everyday", "Categories", "Days", "Bills"];
@@ -60,7 +61,7 @@ const utcDay = (offset = 0) => new Date(Date.now() - offset * 86400000).toISOStr
 // Everyday tab (round 12 draft): today, yesterday and the days before, each day with its total,
 // one row per purchase with its category art. The strip above carries the headline and "See all".
 export function EverydayFeed({ transactions, error, loading, onRetry }: { transactions: Transaction[]; error: boolean; loading: boolean; onRetry: () => void }) {
-  const rows = transactions.filter((t) => t.amount < 0).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  const rows = transactions.filter((t) => t.amount < 0).sort(byNewest);
   const today = utcDay(0);
   const yesterday = utcDay(1);
   const groups = [

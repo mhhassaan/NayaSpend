@@ -33,12 +33,13 @@ describe("template manifest", () => {
     expect(placeholdersIn(HTML[alias]).sort()).toEqual(declared);
   });
 
-  test("every template has one button, the settings footer link and dark-mode support", () => {
+  test("every template has the logo, one button, the settings footer link and no dark-mode media query", () => {
     for (const html of Object.values(HTML)) {
-      expect(html).toContain("color-scheme");
-      expect(html).toContain("prefers-color-scheme: dark");
+      expect(html).toContain('<meta name="color-scheme" content="light">');
+      expect(html).not.toContain("prefers-color-scheme");
+      expect(html).toContain("{{{APP_URL}}}/email/nayaspend-logo.png");
       expect(html).toContain("{{{APP_URL}}}/account");
-      expect(html.match(/border-radius:999px;font-family/g)).toHaveLength(1);
+      expect(html.match(/bgcolor="#ff5018"/g)).toHaveLength(1);
     }
   });
 

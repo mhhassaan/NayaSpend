@@ -4,6 +4,7 @@ import { NotFound } from "./pages/NotFound";
 import { ErrorPage } from "./pages/ErrorPage";
 import { Dashboard } from "./pages/Dashboard";
 import { Transactions } from "./pages/Transactions";
+import { Categories } from "./pages/Categories";
 import { DedupReview } from "./pages/DedupReview";
 import { LogMissedTransaction } from "./pages/LogMissedTransaction";
 import { StatementUpload } from "./pages/StatementUpload";
@@ -46,6 +47,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <Dashboard /> },
       { path: "transactions", element: <Transactions /> },
+      { path: "categories", element: <Categories /> },
       { path: "dedup-review", element: <DedupReview /> },
       { path: "log-transaction", element: <LogMissedTransaction /> },
       { path: "statement-upload", element: <StatementUpload /> },

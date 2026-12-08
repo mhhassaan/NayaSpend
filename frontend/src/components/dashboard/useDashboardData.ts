@@ -2,7 +2,8 @@ import { ApiError } from "../../api/errors";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { apiClient } from "../../api/client";
 import type { Budget, Bill, Transaction } from "../../types/transaction";
-import { currentMonth, eligible, type Month, type Day } from "./model";
+import { subscriptionsApi } from "../../api/subscriptions";
+import { currentMonth, eligible, shiftMonth, type Month, type Day } from "./model";
 async function read<T>(response: Promise<Response>): Promise<T> {
   const res = await response;
   if (!res.ok) throw await ApiError.fromResponse(res);
@@ -26,6 +27,18 @@ export function useDashboardData(month: string) {
     }>(apiClient.trends.daily.$get({
       query: {
         month
+      }
+    })),
+    retry: false
+  });
+  // Last month's days, for "against last month by the same day".
+  const previousDaily = useQuery({
+    queryKey: ["daily", shiftMonth(month, -1)],
+    queryFn: () => read<{
+      days: Day[];
+    }>(apiClient.trends.daily.$get({
+      query: {
+        month: shiftMonth(month, -1)
       }
     })),
     retry: false
@@ -69,6 +82,12 @@ export function useDashboardData(month: string) {
     queryFn: () => read<Bill[]>(apiClient.bills.$get()),
     retry: false
   });
+  // Subscriptions join the bills in "coming up". A failure here is quiet: the section just counts bills.
+  const subscriptions = useQuery({
+    queryKey: ["subscriptions"],
+    queryFn: subscriptionsApi.list,
+    retry: false
+  });
   const transactions = useQuery({
     queryKey: ["dashboard-transactions"],
     queryFn: async () => (await read<Transaction[]>(apiClient.transactions.$get({
@@ -83,9 +102,11 @@ export function useDashboardData(month: string) {
     history,
     firstMonth,
     daily,
+    previousDaily,
     years,
     budgets,
     bills,
+    subscriptions,
     transactions
   };
 }

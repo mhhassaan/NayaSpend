@@ -8,10 +8,18 @@ import { showError } from "../components";
 import type { Budget, Transaction } from "../types/transaction";
 import { resetLogoCache } from "../components/MerchantLogo";
 import { setSessionUser } from "../lib/session";
+import { toast } from "sonner";
+import { resetCustomCategories } from "../components/categories/registry";
+import { CANONICAL_CATEGORIES } from "../../../shared/categories";
 
 vi.mock("../components", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../components")>();
   return { ...actual, showError: vi.fn(), showSuccess: vi.fn() };
+});
+
+vi.mock("sonner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("sonner")>();
+  return { ...actual, toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) };
 });
 
 // "Today" is fixed so day headings ("Yesterday") and the current month do not depend on the real date.
@@ -19,6 +27,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-28T10:00:00"));
   vi.mocked(showError).mockClear();
+  vi.mocked(toast).mockClear();
+  resetCustomCategories();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -45,17 +55,32 @@ const NO_REVIEW = BASE.filter((t) => t.id !== 3);
 const PLANS: Budget[] = [{ id: 1, category: "Food & Dining", limitAmount: 1000000, periodType: "monthly", lastAlertedThreshold: null, lastAlertedPeriodStart: null }];
 
 type Call = { url: string; method: string; body: Record<string, unknown> | undefined };
-type ApiOptions = { budgets?: Budget[] | "fail"; write?: (call: Call) => Response | undefined; list?: () => Response };
+type Rule = { id: number; vendor: string; name: string; category: string; payments: number };
+type ApiOptions = { budgets?: Budget[] | "fail"; write?: (call: Call) => Response | undefined; list?: () => Response; rules?: Rule[]; customs?: { name: string; icon: string; color: string }[] };
 
 /** A small stand-in for the backend: lists, and applies the writes the page makes so refetches see them. */
 function installApi(initial: Transaction[], options: ApiOptions = {}) {
   const db = initial.map((t) => ({ ...t }));
+  const rules: Rule[] = [...(options.rules ?? [])];
+  const customs = [...(options.customs ?? [])];
+  const categories = () => [
+    ...CANONICAL_CATEGORIES.map((name) => ({ id: null, name, icon: "tag", color: "c1", builtin: true, rules: 0 })),
+    ...customs.map((c, i) => ({ id: i + 1, ...c, builtin: false, rules: 0 })),
+  ];
   const calls: Call[] = [];
   const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method ?? "GET").toUpperCase();
     // Setup state: an existing user (tips off), so no hint card joins the page under test.
     if (method === "GET" && url.includes("/api/onboarding")) return jsonResponse({ step: "app", dismissed: true, hintsSeen: [], tipsOff: true, completedAt: "2026-01-01T00:00:00.000Z" });
+    if (method === "GET" && /\/api\/categories$/.test(url)) return jsonResponse(categories());
+    if (method === "GET" && url.includes("/api/categories/rules")) return jsonResponse(rules);
+    const earlier = url.match(/\/api\/transactions\/(\d+)\/earlier-count\?category=(.+)$/);
+    if (method === "GET" && earlier) {
+      const target = db.find((t) => t.id === Number(earlier[1]));
+      const category = decodeURIComponent(earlier[2]);
+      return jsonResponse({ count: db.filter((t) => target && t.id !== target.id && t.vendorNormalized === target.vendorNormalized && t.category !== category && t.reviewStatus === "committed").length });
+    }
     if (method === "GET" && url.includes("/api/logos")) return new Response(new Blob(["png"], { type: "image/png" }), { status: 200 });
     if (method === "GET" && url.includes("/api/budgets")) return options.budgets === "fail" ? jsonResponse({ error: { code: "bad", message: "Plans broke" } }, 400) : jsonResponse(options.budgets ?? []);
     if (method === "GET" && url.includes("/api/transactions")) return options.list ? options.list() : jsonResponse(db);
@@ -63,18 +88,40 @@ function installApi(initial: Transaction[], options: ApiOptions = {}) {
     calls.push(call);
     const custom = options.write?.(call);
     if (custom) return custom;
+    if (method === "POST" && /\/api\/categories$/.test(url)) {
+      const made = { name: String(call.body?.name), icon: String(call.body?.icon), color: String(call.body?.color) };
+      customs.push(made);
+      return jsonResponse({ id: customs.length, ...made, builtin: false, rules: 0 }, 201);
+    }
+    if (method === "POST" && url.endsWith("/api/transactions/undo-category")) {
+      const undo = call.body as { category: string; changes: { id: number; category: string }[]; rule: { vendor: string; previous: string | null } | null };
+      const ids: number[] = [];
+      for (const c of undo.changes) { const r = db.find((t) => t.id === c.id); if (r && r.category === undo.category) { r.category = c.category; ids.push(r.id); } }
+      if (undo.rule && undo.rule.previous === null) { const i = rules.findIndex((r) => r.vendor === undo.rule!.vendor); if (i >= 0) rules.splice(i, 1); }
+      return jsonResponse({ restored: ids.length, ids });
+    }
     const m = url.match(/\/api\/transactions\/(\d+)(?:\/([a-z-]+))?/);
     const row = m && db.find((t) => t.id === Number(m[1]));
     if (!m || !row) throw new Error(`installApi: unhandled ${method} ${url}`);
     const part = m[2];
-    if (method === "PATCH" && part === "category") { row.category = String(call.body?.category); row.suggestion = null; return jsonResponse({ id: row.id, category: row.category }); }
+    if (method === "PATCH" && part === "category") {
+      const was = row.category;
+      row.category = String(call.body?.category);
+      row.suggestion = null;
+      const others = call.body?.applyToPast ? db.filter((t) => t.id !== row.id && t.vendorNormalized === row.vendorNormalized && t.category !== row.category && t.reviewStatus === "committed") : [];
+      const changes = [{ id: row.id, category: was }, ...others.map((t) => ({ id: t.id, category: t.category }))];
+      others.forEach((t) => { t.category = row.category; });
+      const remember = call.body?.remember !== false;
+      if (remember && !rules.some((r) => r.vendor === row.vendorNormalized)) rules.push({ id: rules.length + 1, vendor: row.vendorNormalized, name: row.vendorRaw, category: row.category, payments: 1 });
+      return jsonResponse({ id: row.id, category: row.category, moved: others.length, ids: changes.map((c) => c.id), undo: { category: row.category, changes, rule: remember ? { vendor: row.vendorNormalized, previous: null } : null } });
+    }
     if (method === "PATCH") { Object.assign(row, call.body); return jsonResponse(row); }
     if (method === "DELETE" && part === "suggestion") { row.suggestion = null; row.suggestionStatus = "dismissed"; return jsonResponse({ suggestion: null }); }
     if (part === "resolve-review") { if (call.body?.action === "reject") { db.splice(db.indexOf(row), 1); return jsonResponse({ resolved: "reject", matched: false }); } row.reviewStatus = "committed"; return jsonResponse({ resolved: "commit", matched: false }); }
     throw new Error(`installApi: unhandled ${method} ${url}`);
   });
   vi.stubGlobal("fetch", fetchSpy);
-  return { db, calls, fetchSpy, writes: (method: string, fragment: string) => calls.filter((c) => c.method === method && c.url.includes(fragment)) };
+  return { db, calls, rules, customs, fetchSpy, writes: (method: string, fragment: string) => calls.filter((c) => c.method === method && c.url.includes(fragment)) };
 }
 
 function Where() {
@@ -393,21 +440,107 @@ describe("Transactions", () => {
   });
 
   /* ---------- the compact category picker ---------- */
-  test("the category picker offers three recent categories, saves at once with the PATCH body, and says Saved", async () => {
+  test("the category picker offers three recent categories, moves the payment at once without saving a rule, then asks", async () => {
     const api = installApi(BASE);
     await ready("/transactions?month=2026-11&id=1");
     const panel = detail("Starbucks");
     await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
     const picker = within(within(panel).getByRole("group", { name: "Category choices" }));
-    expect(picker.getAllByRole("button", { pressed: false }).map((b) => b.textContent)).toEqual(["Groceries", "Transfers"]); // recent, minus the one it already has
+    expect(picker.getAllByRole("button", { pressed: false }).map((b) => b.textContent).slice(0, 2)).toEqual(["Groceries", "Transfers"]); // recent, minus the one it already has
     expect(picker.getByRole("button", { name: "Food & Dining" })).toHaveAttribute("aria-pressed", "true");
     expect(picker.queryByRole("button", { name: "Utilities" })).not.toBeInTheDocument(); // never every chip
+    expect(picker.getByRole("button", { name: "New category" })).toBeInTheDocument();
     await userEvent.click(picker.getByRole("button", { name: "Groceries" }));
     await waitFor(() => expect(api.writes("PATCH", "/1/category")).toHaveLength(1));
-    expect(api.writes("PATCH", "/1/category")[0].body).toEqual({ category: "Groceries" });
+    expect(api.writes("PATCH", "/1/category")[0].body).toEqual({ category: "Groceries", remember: false });
     expect(within(detail("Starbucks")).getByRole("button", { name: "Category: Groceries. Change" })).toBeInTheDocument();
-    expect(await within(detail("Starbucks")).findByText("Saved")).toBeInTheDocument();
-    expect(within(panel).queryByRole("group", { name: "Category choices" })).not.toBeInTheDocument();
+    expect(await within(panel).findByRole("heading", { name: "Put every payment to Starbucks in Groceries?" })).toBeInTheDocument();
+    expect(api.rules).toHaveLength(0);
+  });
+
+  test("a shop defaults to Always and offers the earlier ones with a live count; confirming saves the rule, moves them, and Undo puts it all back", async () => {
+    const api = installApi(BASE);
+    await ready("/transactions?month=2026-11&id=1");
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Groceries" }));
+    const ask = await within(panel).findByRole("group", { name: "Remember this" });
+    expect(within(ask).getByRole("button", { name: "Always" })).toHaveAttribute("aria-pressed", "true");
+    const box = await within(ask).findByRole("checkbox", { name: "Also move the 1 earlier one" });
+    expect(within(ask).getByRole("button", { name: "Save rule" })).toBeInTheDocument();
+    await userEvent.click(box);
+    await userEvent.click(within(ask).getByRole("button", { name: "Save rule, move 1" }));
+    await waitFor(() => expect(api.writes("PATCH", "/1/category")).toHaveLength(2));
+    expect(api.writes("PATCH", "/1/category")[1].body).toEqual({ category: "Groceries", remember: true, applyToPast: true });
+    expect(api.db.find((t) => t.id === 6)?.category).toBe("Groceries");
+    expect(api.rules).toHaveLength(1);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Starbucks now goes to Groceries, 1 earlier moved.", expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) })));
+    expect(within(panel).queryByRole("group", { name: "Remember this" })).not.toBeInTheDocument();
+
+    (vi.mocked(toast).mock.calls[0][1] as unknown as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(api.writes("POST", "/transactions/undo-category")).toHaveLength(2));
+    await waitFor(() => expect(api.db.find((t) => t.id === 1)?.category).toBe("Food & Dining"));
+    expect(api.db.find((t) => t.id === 6)?.category).toBe("Food & Dining");
+    expect(api.rules).toHaveLength(0);
+  });
+
+  test("a person (a sent transfer) defaults to Just this one, and Always is one tap away", async () => {
+    const sent = tx({ id: 30, vendorRaw: "Saif Ullah", vendorNormalized: "saif ullah", category: "Transfers", provenance: JSON.stringify({ kind: "sent" }), date: "2026-11-27" });
+    const api = installApi([...BASE, sent]);
+    await ready("/transactions?month=2026-11&id=30");
+    const panel = detail("Saif Ullah");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Transfers. Change" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Groceries" }));
+    expect(await within(panel).findByRole("heading", { name: "Put every transfer to Saif Ullah in Groceries?" })).toBeInTheDocument();
+    const ask = within(panel).getByRole("group", { name: "Remember this" });
+    expect(within(ask).getByRole("button", { name: "Just this one" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(ask).queryByRole("checkbox")).not.toBeInTheDocument();
+    await userEvent.click(within(ask).getByRole("button", { name: "Done" }));
+    expect(api.writes("PATCH", "/30/category")).toHaveLength(1); // no rule request
+    expect(toast).toHaveBeenCalledWith("Moved to Groceries.", expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }));
+    expect(api.rules).toHaveLength(0);
+  });
+
+  test("a payee that already has a rule for that category just moves, with an Undo toast and no question", async () => {
+    installApi(BASE, { rules: [{ id: 1, vendor: "starbucks", name: "Starbucks", category: "Groceries", payments: 2 }] });
+    await ready("/transactions?month=2026-11&id=1");
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    await waitFor(() => expect(screen.queryByText("Counting the earlier ones…")).not.toBeInTheDocument());
+    await userEvent.click(within(panel).getByRole("button", { name: "Groceries" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Moved to Groceries.", expect.anything()));
+    expect(within(panel).queryByRole("group", { name: "Remember this" })).not.toBeInTheDocument();
+  });
+
+  test("+ New category opens the inline form; creating it files the payment there and asks", async () => {
+    const api = installApi(BASE);
+    await ready("/transactions?month=2026-11&id=1");
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "New category" }));
+    const form = within(panel).getByRole("heading", { name: "New category" }).parentElement as HTMLElement;
+    await userEvent.click(within(form).getByRole("button", { name: "Create and use it" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent("Give it a name.");
+    await userEvent.type(within(form).getByRole("textbox", { name: "Name" }), "Ride sharing");
+    await userEvent.click(within(form).getByRole("button", { name: "Bike" }));
+    await userEvent.click(within(form).getByRole("button", { name: "Violet" }));
+    await userEvent.click(within(form).getByRole("button", { name: "Create and use it" }));
+    await waitFor(() => expect(api.writes("POST", "/api/categories")).toHaveLength(1));
+    expect(api.writes("POST", "/api/categories")[0].body).toEqual({ name: "Ride sharing", icon: "bike", color: "c2" });
+    expect(await within(panel).findByRole("heading", { name: "Put every payment to Starbucks in Ride sharing?" })).toBeInTheDocument();
+    expect(api.writes("PATCH", "/1/category")[0].body).toEqual({ category: "Ride sharing", remember: false });
+  });
+
+  test("a name that is already taken is refused before anything is sent", async () => {
+    const api = installApi(BASE);
+    await ready("/transactions?month=2026-11&id=1");
+    const panel = detail("Starbucks");
+    await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "New category" }));
+    await userEvent.type(within(panel).getByRole("textbox", { name: "Name" }), "health");
+    await userEvent.click(within(panel).getByRole("button", { name: "Create and use it" }));
+    expect(within(panel).getByRole("alert")).toHaveTextContent("You already have one called that.");
+    expect(api.writes("POST", "/api/categories")).toHaveLength(0);
   });
 
   test("the category picker rolls back when saving fails, and says so", async () => {
@@ -417,9 +550,9 @@ describe("Transactions", () => {
     await userEvent.click(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" }));
     await userEvent.click(within(panel).getByRole("button", { name: /^All categories/ }));
     await userEvent.click(within(panel).getByRole("button", { name: "Health" }));
-    expect(await within(panel).findByRole("alert")).toHaveTextContent(/Could not save that.*undone/);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Could not save that")));
     expect(within(panel).getByRole("button", { name: "Category: Food & Dining. Change" })).toBeInTheDocument();
-    expect(showError).toHaveBeenCalledWith(expect.stringContaining("Could not save that"));
+    expect(within(panel).queryByRole("group", { name: "Remember this" })).not.toBeInTheDocument();
   });
 
   test("search finds a category, and custom categories in the data are there under Show all", async () => {

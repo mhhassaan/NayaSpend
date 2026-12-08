@@ -50,7 +50,7 @@ describe("AppShell", () => {
   test("renders without a query client (bare shell)", () => {
     bare();
     expect(screen.getByText("page content")).toBeInTheDocument();
-    expect(side().getAllByRole("link")).toHaveLength(7);
+    expect(side().getAllByRole("link")).toHaveLength(8);
   });
 
   test("renders the logo mark beside both wordmarks", () => {
@@ -74,7 +74,7 @@ describe("AppShell", () => {
 
   test("groups Money, Coming up and Keep it right, with the current page marked", () => {
     setup({}, "/budgets");
-    for (const [name, links] of [["Money", ["Dashboard", "Transactions", "Budgets"]], ["Coming up", ["Bills", "Subscriptions"]], ["Keep it right", ["Dedup Review", "Capture Health"]]] as const) {
+    for (const [name, links] of [["Money", ["Dashboard", "Transactions", "Categories", "Budgets"]], ["Coming up", ["Bills", "Subscriptions"]], ["Keep it right", ["Dedup Review", "Capture Health"]]] as const) {
       const group = side().getByRole("group", { name });
       expect(within(group).getAllByRole("link").map((l) => l.textContent)).toEqual([...links]);
     }
@@ -170,7 +170,7 @@ describe("AppShell", () => {
     setup({ bills: "fail", health: "fail" });
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    expect(side().getAllByRole("link")).toHaveLength(7);
+    expect(side().getAllByRole("link")).toHaveLength(8);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/Capture working|Next bill/)).not.toBeInTheDocument();
   });
